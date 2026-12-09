@@ -1,0 +1,1067 @@
+/* 휴대폰용 라면 건강 분석. 서버 없이 브라우저 안에서 모두 처리하고, 기록은 이 기기에만 남는다. */
+const $ = (id) => document.getElementById(id);
+const E = window.RamenEngine;
+const STORE = {
+  profile: "ramen-profile",
+  meals: "ramen-meals",
+  custom: "ramen-custom",
+  barcodes: "ramen-barcodes",
+  key: "ramen-gemini-key",
+};
+const MEAL_NAMES = ["아침", "점심", "저녁", "간식", "야식"];
+const GEMINI_MODELS = ["gemini-2.5-flash", "gemini-flash-latest"];
+
+const state = {
+  base: null,            // data/ramen.json
+  items: [],             // 기본 + 내가 등록한 라면
+  countries: [],
+  profile: loadJSON(STORE.profile, null) || defaultProfile(),
+  query: "",
+  country: "전체",
+  form: "전체",
+  hideAllergy: false,
+  view: "list",
+  report: null,
+  photoNote: null,
+  diary: "today",
+  day: "",
+  pending: null,         // 사진 결과에서 고를 후보
+  linking: null,         // 처음 보는 바코드
+  cameraMsg: "",
+};
+
+/* ---------- 저장소 ---------- */
+function loadJSON(key, fallback) {
+  try {
+    const raw = localStorage.getItem(key);
+    return raw == null ? fallback : JSON.parse(raw);
+  } catch (error) {
+    return fallback;
+  }
+}
+function saveJSON(key, value) { localStorage.setItem(key, JSON.stringify(value)); }
+function defaultProfile() {
+  return { sex: "남성", age: "성인 (19~64세)", condition: "없음", portion: 1, allergies: [], meal: "점심" };
+}
+function saveProfile() { saveJSON(STORE.profile, state.profile); }
+function todayStr(date) {
+  const d = date || new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+function nowTime() {
+  const d = new Date();
+  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+}
+function meals() { return loadJSON(STORE.meals, []); }
+function saveMeals(list) { saveJSON(STORE.meals, list); }
+function barcodeLinks() { return Object.assign({}, state.base ? state.base.barcodes : {}, loadJSON(STORE.barcodes, {})); }
+function linkBarcode(code, name) {
+  if (!code || !findItem(name)) return false;
+  const mine = loadJSON(STORE.barcodes, {});
+  mine[code] = name;
+  saveJSON(STORE.barcodes, mine);
+  return true;
+}
+function findItem(name) { return state.items.find((item) => item.name === name) || null; }
+function rebuildItems() {
+  const custom = loadJSON(STORE.custom, []);
+  const names = new Set(custom.map((item) => item.name));
+  state.items = [...state.base.items.filter((item) => !names.has(item.name)), ...custom];
+  const order = state.base.countries;
+  state.items.sort((a, b) => {
+    const ca = order.indexOf(a.country) < 0 ? 99 : order.indexOf(a.country);
+    const cb = order.indexOf(b.country) < 0 ? 99 : order.indexOf(b.country);
+    return ca - cb || a.name.localeCompare(b.name, "ko");
+  });
+  const present = new Set(state.items.map((item) => item.country));
+  state.countries = order.filter((country) => present.has(country));
+}
+
+/* ---------- 공통 ---------- */
+function esc(value) {
+  return String(value ?? "").replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]));
+}
+function toast(text) {
+  const node = $("toast");
+  node.hidden = false;
+  node.textContent = text;
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => { node.hidden = true; }, 2600);
+}
+function levelClass(level) { return `lv-${level || "양호"}`; }
+function hitsAllergy(item) {
+  const mine = new Set(state.profile.allergies || []);
+  return (item.allergy || []).filter((name) => mine.has(name));
+}
+
+/* ---------- 탭 · 머리 ---------- */
+function renderNav() {
+  const tabs = [["list", "찾기", "🍜"], ["camera", "촬영", "📷"], ["diary", "식단", "📅"], ["settings", "나", "👤"]];
+  const current = state.view === "detail" ? "list" : state.view;
+  $("tabbar").innerHTML = tabs.map(([id, label, icon]) => `
+    <button class="${current === id ? "on" : ""}" data-tab="${id}"><small>${icon}</small>${label}</button>`).join("");
+  $("tabbar").querySelectorAll("button").forEach((button) => {
+    button.onclick = () => { state.view = button.dataset.tab; render(); };
+  });
+}
+
+function renderTop() {
+  if (state.view === "detail" && state.report) {
+    $("top").innerHTML = `
+      <div class="brand">
+        <button class="back" id="back">← 목록</button>
+        <p class="sub">${esc(state.report.country)} · ${esc(state.report.form)}</p>
+      </div>`;
+    $("back").onclick = () => { state.view = "list"; render(); };
+    return;
+  }
+  const titles = {
+    list: ["라면", "포장을 고르면 오늘 기준 건강 영향을 계산합니다."],
+    camera: ["촬영", "바코드를 비추거나, 앞면과 영양성분표를 찍어 주세요."],
+    diary: ["식단", "먹은 라면이 오늘 나트륨에 바로 더해집니다."],
+    settings: ["내 기준", "성별, 나이, 질환에 맞춰 100% 기준이 바뀝니다."],
+  };
+  const [title, sub] = titles[state.view] || titles.list;
+  $("top").innerHTML = `<div class="brand"><div><h1>${title}</h1><p>${sub}</p></div></div>`;
+}
+
+/* ---------- 목록 ---------- */
+function filteredItems() {
+  const q = state.query.trim().toLowerCase();
+  const mine = new Set(state.profile.allergies || []);
+  return state.items.filter((item) => {
+    if (state.country !== "전체" && item.country !== state.country) return false;
+    if (state.form !== "전체" && item.form !== state.form) return false;
+    if (q && !`${item.name} ${item.brand}`.toLowerCase().includes(q)) return false;
+    if (state.hideAllergy && (item.allergy || []).some((name) => mine.has(name))) return false;
+    return true;
+  });
+}
+
+function productCard(item) {
+  const allergy = hitsAllergy(item);
+  const width = Math.min(100, Math.round((item.na / 2000) * 100));
+  return `
+    <button class="card product" data-name="${esc(item.name)}">
+      <b>${esc(item.name)}</b>
+      <div class="meta">
+        <span class="pill">${esc(item.country)}</span>
+        <span class="pill">${esc(item.form)}</span>
+        <span class="pill">${esc(item.spiciness)}</span>
+        ${item.custom ? `<span class="pill">내가 등록</span>` : ""}
+        ${allergy.length ? `<span class="pill warn">${esc(allergy.join(", "))}</span>` : ""}
+      </div>
+      <div class="nums"><span>${Math.round(item.kcal)} kcal</span><span>나트륨 ${Math.round(item.na)} mg</span></div>
+      <div class="bar"><i style="width:${width}%"></i></div>
+    </button>`;
+}
+
+function renderList() {
+  const countries = ["전체", ...state.countries];
+  const forms = ["전체", "봉지라면", "컵라면"];
+  $("main").innerHTML = `
+    <input class="search" id="q" placeholder="이름이나 제조사" value="${esc(state.query)}" enterkeyhint="search">
+    <div class="chips" id="countries">
+      ${countries.map((name) => `<button class="${state.country === name ? "on" : ""}" data-country="${esc(name)}">${esc(name)}</button>`).join("")}
+    </div>
+    <div class="chips" id="forms">
+      ${forms.map((name) => `<button class="${state.form === name ? "on" : ""}" data-form="${esc(name)}">${esc(name)}</button>`).join("")}
+      ${(state.profile.allergies || []).length ? `<button class="${state.hideAllergy ? "on" : ""}" id="hide-allergy">내 알레르기 숨김</button>` : ""}
+    </div>
+    <div id="results"></div>`;
+  // 검색창은 다시 만들지 않는다. 다시 만들면 한글 조합이 끊긴다.
+  $("q").addEventListener("input", (event) => { state.query = event.target.value; renderResults(); });
+  renderResults();
+  $("countries").onclick = (event) => {
+    const button = event.target.closest("button");
+    if (!button) return;
+    state.country = button.dataset.country;
+    renderList();
+  };
+  $("forms").onclick = (event) => {
+    const button = event.target.closest("button");
+    if (!button) return;
+    if (button.id === "hide-allergy") state.hideAllergy = !state.hideAllergy;
+    else state.form = button.dataset.form;
+    renderList();
+  };
+}
+
+function renderResults() {
+  const items = filteredItems();
+  $("results").innerHTML = `
+    <p class="sub">${items.length}개</p>
+    ${items.map(productCard).join("") || `<div class="empty">조건에 맞는 라면이 없습니다.</div>`}`;
+  $("results").querySelectorAll(".product").forEach((button) => {
+    button.onclick = () => openProduct(button.dataset.name);
+  });
+}
+
+/* ---------- 상세 분석 ---------- */
+function metric(label, value, unit, percent, level) {
+  return `
+    <div class="card metric">
+      <div class="k">${esc(label)}</div>
+      <div class="v">${esc(value)}<span style="font-size:13px;font-weight:600"> ${esc(unit)}</span></div>
+      <div class="s ${levelClass(level)}">${esc(level)}${percent === "" ? "" : ` ${esc(percent)}%`}</div>
+    </div>`;
+}
+
+function openProduct(name, note) {
+  const item = findItem(name);
+  if (!item) {
+    toast("목록에 없는 라면입니다.");
+    return;
+  }
+  const p = state.profile;
+  state.photoNote = note || null;
+  state.report = E.analyze(item, p.portion, p.sex, p.age, p.condition, (note && note.spiciness) || "");
+  state.view = "detail";
+  render();
+  $("main").scrollTop = 0;
+}
+
+function renderDetail() {
+  const report = state.report;
+  const p = state.profile;
+  const na = report.percents.na;
+  const color = na > 100 ? "#d84a32" : na > 50 ? "#d0892d" : "#2f8f62";
+  const total = report.macros.reduce((sum, item) => sum + item.kcal, 0) || 1;
+  const allergy = hitsAllergy({ allergy: report.allergy });
+  const note = state.photoNote;
+  $("main").innerHTML = `
+    <article class="card">
+      <h2>${esc(report.name)}</h2>
+      <div class="meta">
+        <span class="pill">${esc(report.brand || report.country)}</span>
+        <span class="pill">${esc(report.form)} · ${esc(report.cook)}</span>
+        <span class="pill">${esc(report.spiciness)}</span>
+      </div>
+      ${note && note.barcode && note.source === "barcode" ? `<div class="tip">바코드 ${esc(note.barcode)} 로 찾았습니다.</div>` : ""}
+      ${note && note.created ? `<div class="tip">포장 성분표를 읽어 새로 등록했습니다.</div>` : ""}
+      ${note && note.recipe ? `<div class="tip">추천 조합: ${esc(note.recipe)}</div>` : ""}
+      ${allergy.length ? `<div class="warnbox">내 알레르기와 겹칩니다: ${esc(allergy.join(", "))}</div>` : ""}
+      <div class="hero" style="margin-top:14px">
+        <div class="ring" style="--p:${Math.min(na, 100)};--c:${color}">
+          <span><strong>${na}%</strong><em>나트륨</em></span>
+        </div>
+        <div>
+          <div class="v" style="font-size:28px;font-weight:800">${report.values.na}<span style="font-size:14px"> mg</span></div>
+          <p class="sub">기준 ${report.profile.na_limit}mg · ${esc(report.grams)}g · x${report.portion.toFixed(1)}</p>
+          ${report.caption ? `<p class="sub">${esc(report.caption)}</p>` : ""}
+        </div>
+      </div>
+    </article>
+    <label class="field" id="portion-label">얼마나 먹는지 · x${Number(p.portion).toFixed(1)}</label>
+    <input class="range" id="portion" type="range" min="0.3" max="1.5" step="0.1" value="${p.portion}">
+    <div class="metrics">
+      ${metric("열량", report.values.kcal, "kcal", report.percents.kcal, report.levels.kcal)}
+      ${metric("탄수화물", report.values.carbo, "g", report.percents.carbo, report.levels.carbo)}
+      ${metric("포화지방", report.values.sat_fat, "g", report.percents.sat_fat, report.levels.sat_fat)}
+      ${metric("당류", report.values.sugar, "g", report.percents.sugar, report.levels.sugar)}
+    </div>
+    <h3>열량 구성</h3>
+    <div class="card">
+      <div class="stack">${report.macros.map((item) => `<i style="width:${(item.kcal / total) * 100}%"></i>`).join("")}</div>
+      <div class="legend">${report.macros.map((item) => `<span>${esc(item.name)} ${item.kcal}</span>`).join("")}</div>
+    </div>
+    <h3>만성질환</h3>
+    ${report.diseases.map((group) => `
+      <section class="card">
+        <b>${esc(group.title)}</b>
+        ${group.rows.map((row) => `
+          <div class="row">
+            <div class="top"><span>${esc(row.label)} ${esc(row.amount)}${esc(row.unit)}</span><b class="${levelClass(row.level)}">${esc(row.text || `${row.level} ${row.percent}%`)}</b></div>
+            <div class="bar"><i class="${levelClass(row.level)}" style="width:${Math.min(row.percent, 100)}%;background:currentColor"></i></div>
+            <div class="desc">${esc(row.desc)}</div>
+          </div>`).join("")}
+        ${group.warnings.map((text) => `<div class="warnbox">${esc(text)}</div>`).join("")}
+      </section>`).join("")}
+    <h3>원재료</h3>
+    <div class="card">
+      <p>${esc(report.ingredients || "정보 없음")}</p>
+      <p class="sub">알레르기: ${esc((report.allergy || []).join(", ") || "정보 없음")}</p>
+      ${report.note ? `<p class="sub">${esc(report.note)}</p>` : ""}
+    </div>
+    <h3>먹는 법</h3>
+    ${report.tips.map((tip) => `<div class="tip ${tip.level === "warn" ? "warn" : ""}">${esc(tip.text)}</div>`).join("")}
+    <h3>식단에 남기기</h3>
+    <div class="chips meals" id="meals">
+      ${MEAL_NAMES.map((name) => `<button class="choice ${p.meal === name ? "on" : ""}" data-meal="${name}">${name}</button>`).join("")}
+    </div>
+    <div class="actions" style="margin-top:10px">
+      <button class="primary" id="save-meal">오늘 먹음</button>
+      <button class="ghost" id="share">공유</button>
+    </div>
+    <p class="sub" style="margin-top:14px">건강 정보는 참고용입니다. 질환이 있으면 의료진의 안내를 따르세요.</p>`;
+  $("portion").oninput = (event) => {
+    state.profile.portion = Number(event.target.value);
+    saveProfile();
+    $("portion-label").textContent = `얼마나 먹는지 · x${state.profile.portion.toFixed(1)}`;
+  };
+  $("portion").onchange = () => {
+    const top = $("main").scrollTop;
+    openProduct(report.name, state.photoNote);
+    $("main").scrollTop = top;
+  };
+  $("meals").onclick = (event) => {
+    const button = event.target.closest("button");
+    if (!button) return;
+    state.profile.meal = button.dataset.meal;
+    saveProfile();
+    $("meals").querySelectorAll("button").forEach((b) => b.classList.toggle("on", b === button));
+  };
+  $("save-meal").onclick = () => {
+    saveAnalyzedMeal(report, state.profile.meal);
+    toast(`${todayStr()} ${nowTime()} 식단에 넣었습니다.`);
+  };
+  $("share").onclick = async () => {
+    try {
+      if (navigator.share) await navigator.share({ title: report.name, text: report.share });
+      else {
+        await navigator.clipboard.writeText(report.share);
+        toast("분석 문구를 복사했습니다.");
+      }
+    } catch (error) {
+      if (error && error.name === "AbortError") return;
+      toast("공유하지 못했습니다.");
+    }
+  };
+}
+
+/* ---------- 식단 ---------- */
+function saveAnalyzedMeal(report, meal) {
+  const v = report.values;
+  const pc = report.percents;
+  const list = meals();
+  list.push({
+    id: Date.now(),
+    title: `[${meal}] 🍜 식단 기록: ${report.name} (x${report.portion.toFixed(1)}배)`,
+    category: meal,
+    date: todayStr(),
+    time: nowTime(),
+    status: "완료",
+    description: [
+      "【 섭취 영양 정보 】",
+      `✔️ 열량: ${v.kcal} kcal (일일 권장량의 ${pc.kcal}%)`,
+      `✔️ 나트륨: ${v.na} mg (일일 권장량의 ${pc.na}%)`,
+      `✔️ 포화지방: ${v.sat_fat} g (일일 권장량의 ${pc.sat_fat}%)`,
+      `✔️ 탄수화물: ${v.carbo} g (일일 권장량의 ${pc.carbo}%)`,
+      `✔️ 단백질: ${v.pro} g`,
+    ].join("\n"),
+    kcal: v.kcal,
+    na: v.na,
+  });
+  saveMeals(list);
+}
+
+function nutrientFrom(desc, keyword, unit) {
+  const found = new RegExp(`${keyword}:\\s*([0-9.,]+)\\s*${unit}`).exec(desc || "");
+  return found ? Number(found[1].replace(/,/g, "")) || 0 : 0;
+}
+
+function mealCard(meal) {
+  return `
+    <article class="card">
+      <b>${esc(meal.title)}</b>
+      <p class="sub">${esc(meal.date)} ${esc(meal.time)} · ${esc(meal.status)}</p>
+      ${meal.kcal || meal.na ? `<p>${Math.round(meal.kcal)} kcal · 나트륨 ${Math.round(meal.na)} mg</p>` : ""}
+      <div class="actions">
+        <button class="ghost" data-status="${meal.id}">${meal.status === "완료" ? "대기로" : "먹음"}</button>
+        <button class="danger" data-del="${meal.id}">삭제</button>
+      </div>
+    </article>`;
+}
+
+function renderDiary() {
+  const list = meals().sort((a, b) => `${a.date} ${a.time}`.localeCompare(`${b.date} ${b.time}`));
+  const today = todayStr();
+  const done = list.filter((meal) => meal.date === today && meal.status === "완료");
+  const kcal = done.reduce((sum, meal) => sum + (meal.kcal || 0), 0);
+  const na = done.reduce((sum, meal) => sum + (meal.na || 0), 0);
+  const ref = E.adjustedRef(state.profile.sex, state.profile.age, state.profile.condition);
+  const tabs = [["today", "오늘"], ["cal", "달력"], ["add", "추가"]];
+  let body = "";
+  if (state.diary === "today") {
+    const shown = list.filter((meal) => meal.date === today);
+    body = `
+      <div class="metrics">
+        <div class="card metric"><div class="k">오늘 열량</div><div class="v">${Math.round(kcal)}<span style="font-size:13px"> kcal</span></div><div class="s ${kcal > ref.kcal ? "lv-위험" : "lv-양호"}">기준 ${ref.kcal}kcal</div></div>
+        <div class="card metric"><div class="k">오늘 나트륨</div><div class="v">${Math.round(na)}<span style="font-size:13px"> mg</span></div><div class="s ${na > ref.na ? "lv-위험" : "lv-양호"}">${na > ref.na ? "기준 초과" : `기준 ${ref.na}mg`}</div></div>
+      </div>
+      ${shown.map(mealCard).join("") || `<div class="empty">오늘 기록은 분석 화면의 '오늘 먹음'에서 쌓입니다.</div>`}`;
+  } else if (state.diary === "cal") {
+    const cursor = state.day || today;
+    const [year, month] = cursor.split("-").map(Number);
+    const start = (new Date(year, month - 1, 1).getDay() + 6) % 7;
+    const days = new Date(year, month, 0).getDate();
+    const cells = [];
+    for (let i = 0; i < start; i += 1) cells.push("<b></b>");
+    for (let day = 1; day <= days; day += 1) {
+      const key = `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+      const has = list.some((meal) => meal.date === key);
+      cells.push(`<button class="${has ? "has" : ""} ${cursor === key ? "on" : ""}" data-day="${key}">${day}</button>`);
+    }
+    const picked = list.filter((meal) => meal.date === cursor);
+    body = `
+      <div class="card">
+        <div class="brand"><b>${year}년 ${month}월</b>
+          <span><button class="back" id="prev">이전달</button> <button class="back" id="next">다음달</button></span>
+        </div>
+        <div class="cal"><b>월</b><b>화</b><b>수</b><b>목</b><b>금</b><b>토</b><b>일</b>${cells.join("")}</div>
+      </div>
+      ${picked.map(mealCard).join("") || `<div class="empty">이 날짜의 식단이 없습니다.</div>`}`;
+  } else {
+    body = `
+      <label class="field">식사</label>
+      <div class="chips meals" id="add-meal">
+        ${MEAL_NAMES.map((name) => `<button class="choice ${state.profile.meal === name ? "on" : ""}" data-meal="${name}">${name}</button>`).join("")}
+      </div>
+      <label class="field">제목</label>
+      <input class="input" id="meal-title" placeholder="예: 닭가슴살 샐러드">
+      <label class="field">날짜</label>
+      <input id="meal-date" type="date" value="${today}">
+      <label class="field">시간</label>
+      <input id="meal-time" type="time" value="12:00">
+      <label class="field">메모</label>
+      <textarea id="meal-desc" placeholder="열량: 500 kcal, 나트륨: 800 mg 처럼 적으면 오늘 합계에 들어갑니다."></textarea>
+      <button class="primary" id="add-btn" style="width:100%;margin-top:12px">식단 추가</button>`;
+  }
+  $("main").innerHTML = `
+    <div class="chips" id="diary-tabs">
+      ${tabs.map(([id, label]) => `<button class="${state.diary === id ? "on" : ""}" data-diary="${id}">${label}</button>`).join("")}
+    </div>
+    ${body}`;
+  $("diary-tabs").onclick = (event) => {
+    const button = event.target.closest("button");
+    if (!button) return;
+    state.diary = button.dataset.diary;
+    renderDiary();
+  };
+  $("main").querySelectorAll("[data-status]").forEach((button) => {
+    button.onclick = () => {
+      const all = meals();
+      const meal = all.find((m) => String(m.id) === button.dataset.status);
+      if (meal) meal.status = meal.status === "완료" ? "대기중" : "완료";
+      saveMeals(all);
+      renderDiary();
+    };
+  });
+  $("main").querySelectorAll("[data-del]").forEach((button) => {
+    button.onclick = () => {
+      if (!confirm("이 식단 기록을 지울까요?")) return;
+      saveMeals(meals().filter((m) => String(m.id) !== button.dataset.del));
+      renderDiary();
+    };
+  });
+  if ($("prev")) {
+    const shift = (delta) => {
+      const [year, month] = (state.day || today).split("-").map(Number);
+      const next = new Date(year, month - 1 + delta, 1);
+      state.day = todayStr(next);
+      renderDiary();
+    };
+    $("prev").onclick = () => shift(-1);
+    $("next").onclick = () => shift(1);
+    $("main").querySelectorAll("[data-day]").forEach((button) => {
+      button.onclick = () => { state.day = button.dataset.day; renderDiary(); };
+    });
+  }
+  if ($("add-meal")) {
+    $("add-meal").onclick = (event) => {
+      const button = event.target.closest("button");
+      if (!button) return;
+      state.profile.meal = button.dataset.meal;
+      saveProfile();
+      $("add-meal").querySelectorAll("button").forEach((b) => b.classList.toggle("on", b === button));
+    };
+    $("add-btn").onclick = () => {
+      const title = $("meal-title").value.trim();
+      if (!title) {
+        toast("식단 제목을 입력하세요.");
+        return;
+      }
+      const desc = $("meal-desc").value;
+      const all = meals();
+      all.push({
+        id: Date.now(),
+        title: `[${state.profile.meal}] ${title}`,
+        category: state.profile.meal,
+        date: $("meal-date").value || today,
+        time: $("meal-time").value || "12:00",
+        status: "대기중",
+        description: desc,
+        kcal: nutrientFrom(desc, "열량", "kcal"),
+        na: nutrientFrom(desc, "나트륨", "mg"),
+      });
+      saveMeals(all);
+      toast("식단을 추가했습니다.");
+      state.diary = "today";
+      renderDiary();
+    };
+  }
+}
+
+/* ---------- 촬영: 실시간 바코드 + 사진 분석 ---------- */
+const cam = { stream: null, timer: null, busy: false };
+
+function cameraSupported() {
+  return !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && window.isSecureContext);
+}
+
+function setCamMsg(text) {
+  state.cameraMsg = text;
+  if ($("cam-msg")) $("cam-msg").textContent = text;
+}
+
+async function startCamera() {
+  if (cam.stream) return;
+  try {
+    cam.stream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: { ideal: "environment" }, width: { ideal: 1920 }, height: { ideal: 1080 } },
+      audio: false,
+    });
+  } catch (error) {
+    cam.stream = null;
+    state.cameraMsg = error && error.name === "NotAllowedError"
+      ? "카메라 권한이 막혀 있습니다. 브라우저 설정에서 카메라를 허용하거나 사진을 고르세요."
+      : "카메라를 찾지 못했습니다. 사진을 고르세요.";
+    renderCamera();
+    return;
+  }
+  // 전화가 오거나 권한이 바뀌어 카메라가 끊기면 정리한다.
+  cam.stream.getTracks().forEach((track) => track.addEventListener("ended", () => {
+    if (!cam.stream) return;
+    stopCamera();
+    state.cameraMsg = "카메라가 꺼졌습니다. 다시 시작하세요.";
+    if (state.view === "camera") renderCamera();
+  }));
+  state.cameraMsg = "바코드를 네모 안에 가로로 맞추세요.";
+  renderCamera();
+  cam.timer = setInterval(scanFrame, 450);
+}
+
+function stopCamera() {
+  clearInterval(cam.timer);
+  cam.timer = null;
+  if (cam.stream) cam.stream.getTracks().forEach((track) => track.stop());
+  cam.stream = null;
+  cam.busy = false;
+}
+
+function scanFrame() {
+  const video = $("video");
+  if (cam.busy || !video || !video.videoWidth) return;
+  cam.busy = true;
+  cam.tick = (cam.tick || 0) + 1;
+  try {
+    // 번갈아 읽는다: 가운데 띠는 원래 해상도로(작은 바코드), 전체 화면은 줄여서(삐뚤어진 위치).
+    const code = cam.tick % 2
+      ? window.RamenBarcode.readFrom(video, 1280, { x: 0.04, y: 0.28, w: 0.92, h: 0.44 })
+      : window.RamenBarcode.readFrom(video, 1280);
+    if (code) {
+      stopCamera();
+      handleBarcode(code, "");
+    }
+  } finally {
+    cam.busy = false;
+  }
+}
+
+function handleBarcode(code, aiError) {
+  const name = barcodeLinks()[code];
+  if (name && findItem(name)) {
+    if (navigator.vibrate) navigator.vibrate(60);
+    openProduct(name, { source: "barcode", barcode: code });
+    return;
+  }
+  state.linking = { barcode: code, query: "", ai_error: aiError || "" };
+  state.cameraMsg = "";
+  state.view = "camera";
+  render();
+}
+
+function frameToBlob(video) {
+  const canvas = document.createElement("canvas");
+  const scale = Math.min(1, 1600 / Math.max(video.videoWidth, video.videoHeight));
+  canvas.width = Math.round(video.videoWidth * scale);
+  canvas.height = Math.round(video.videoHeight * scale);
+  canvas.getContext("2d").drawImage(video, 0, 0, canvas.width, canvas.height);
+  return new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.9));
+}
+
+async function snapPhoto() {
+  const video = $("video");
+  if (!video || !video.videoWidth) {
+    setCamMsg("카메라 화면이 아직 준비되지 않았습니다.");
+    return;
+  }
+  const blob = await frameToBlob(video);
+  stopCamera();
+  analyzePhoto(blob);
+}
+
+function loadImage(blob) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(blob);
+    const img = new Image();
+    img.onload = () => { URL.revokeObjectURL(url); resolve(img); };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error("사진을 열지 못했습니다. JPG나 PNG로 찍어 주세요.")); };
+    img.src = url;
+  });
+}
+
+function imageToBase64(img, maxSide) {
+  const scale = Math.min(1, maxSide / Math.max(img.naturalWidth, img.naturalHeight));
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.round(img.naturalWidth * scale);
+  canvas.height = Math.round(img.naturalHeight * scale);
+  canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
+  return canvas.toDataURL("image/jpeg", 0.88).split(",")[1];
+}
+
+function geminiPrompt() {
+  return `
+당신은 라면 포장 판독기다. 사진 속 제품명, 영양성분표, 원재료, 알레르기 표시를 읽고 JSON만 출력한다.
+
+규칙:
+- 아래 목록과 같은 제품이면 match_type은 EXISTING, recognized_name은 목록 문장을 한 글자도 바꾸지 않고 복사한다.
+- 목록에 없으면 match_type은 NEW이고, 포장에 적힌 제품명을 recognized_name에 적는다.
+- nutrition 숫자는 1봉지 또는 1컵 전체 기준이다. 100g당 숫자만 있으면 내용량으로 환산한다.
+- 컵, 사발, 용기, 큰사발이면 form은 컵이다. 봉지면 form은 봉지다.
+- country는 제조국이다. 농심·오뚜기·삼양·팔도·풀무원은 한국이다.
+- 국물이 있으면 style은 국물, 볶음·비빔·짜장이면 style은 볶음이다.
+- 나트륨 단위는 mg, 열량은 kcal이다.
+- 읽을 수 없는 숫자는 null로 둔다. 추측으로 채우지 않는다.
+- allergy는 한글 배열이다.
+
+등록 목록:
+${state.items.map((item) => item.name).join("\n")}
+
+JSON 형식:
+{
+  "match_type": "EXISTING 또는 NEW",
+  "recognized_name": "제품명",
+  "form": "컵 또는 봉지",
+  "style": "국물 또는 볶음",
+  "country": "한국",
+  "brand": "제조사",
+  "spiciness": "아주 매운맛 또는 매운맛 또는 보통맛 또는 순한맛",
+  "recipe": "같이 넣으면 좋은 재료 한 문장",
+  "barcode": null,
+  "nutrition": {
+    "weight": 120, "kcal": 500, "na": 1790, "carbo": 80, "sugar": 4,
+    "fat": 16, "sat_fat": 8, "trans": 0, "chol": 0, "pro": 10, "fiber": 2,
+    "ingredients": "원재료 문장",
+    "allergy": ["밀", "대두"]
+  }
+}`;
+}
+
+async function askGemini(base64) {
+  const key = (localStorage.getItem(STORE.key) || "").trim();
+  if (!key) throw new Error("사진 분석은 '나' 탭에 Gemini API 키를 넣어야 됩니다. 바코드와 목록은 키 없이 됩니다.");
+  let lastError = "";
+  for (const model of GEMINI_MODELS) {
+    let res;
+    try {
+      res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-goog-api-key": key },
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: geminiPrompt() }, { inline_data: { mime_type: "image/jpeg", data: base64 } }] }],
+          generationConfig: { temperature: 0, responseMimeType: "application/json" },
+        }),
+      });
+    } catch (error) {
+      throw new Error("인터넷에 연결되지 않아 사진을 분석하지 못했습니다.");
+    }
+    const data = await res.json().catch(() => ({}));
+    if (res.ok) {
+      const text = (((data.candidates || [])[0] || {}).content || { parts: [] }).parts.map((p) => p.text || "").join("").trim();
+      if (!text) throw new Error("사진에서 글자를 읽지 못했습니다.");
+      return JSON.parse(text.replace(/^```(?:json)?\s*|\s*```$/g, ""));
+    }
+    const message = (data.error && data.error.message) || `HTTP ${res.status}`;
+    if (res.status === 400 || res.status === 401 || res.status === 403) {
+      if (/API key|API_KEY|credentials|ACCESS_TOKEN/i.test(JSON.stringify(data))) {
+        throw new Error("Gemini API 키가 거부되었습니다. Google(aistudio.google.com)에서 'AIza'로 시작하는 키를 받아 '나' 탭에 넣어 주세요.");
+      }
+    }
+    if (res.status === 429) throw new Error("Gemini 사용량 한도를 넘었습니다. 잠시 뒤 다시 찍어 주세요.");
+    lastError = message;
+  }
+  throw new Error(`사진 분석에 실패했습니다: ${lastError}`.slice(0, 300));
+}
+
+function num(value) {
+  if (value == null) return 0;
+  const n = Number(String(value).replace(/,/g, "").replace(/[^0-9.\-]/g, ""));
+  return Number.isFinite(n) ? n : 0;
+}
+function present(value) {
+  return value != null && !(typeof value === "string" && ["", "null", "none"].includes(value.trim().toLowerCase()));
+}
+function cleanBarcode(code) {
+  const digits = String(code || "").replace(/\D/g, "");
+  return [8, 12, 13].includes(digits.length) ? digits : "";
+}
+
+function itemFromResult(result) {
+  const raw = (result.nutrition && typeof result.nutrition === "object") ? result.nutrition : {};
+  const recognized = (result.recognized_name || "").trim() || "촬영 인식 라면";
+  const weight = num(raw.weight);
+  let name = recognized;
+  if (weight > 0 && !/\(\s*\d/.test(name)) name = `${name} (${Number.isInteger(weight) ? weight : weight}g)`;
+  const country = state.base.countries.includes((result.country || "").trim()) ? result.country.trim() : "한국";
+  const cup = E.hasCupMarker(`${result.form || ""}${recognized}`);
+  const style = result.style || "";
+  let allergy = raw.allergy != null ? raw.allergy : result.allergy;
+  if (typeof allergy === "string") allergy = allergy.split(",");
+  return {
+    name,
+    brand: (result.brand || "촬영인식").trim(),
+    country,
+    form: cup ? "컵라면" : "봉지라면",
+    broth: !(/볶음|비빔/.test(style)),
+    spiciness: normalizeSpice(result.spiciness) || "보통맛",
+    note: "촬영으로 등록한 영양성분입니다.",
+    ingredients: typeof raw.ingredients === "string" ? raw.ingredients : "",
+    allergy: (allergy || []).map((a) => String(a).trim()).filter(Boolean),
+    weight, kcal: num(raw.kcal), na: num(raw.na), carbo: num(raw.carbo), sugar: num(raw.sugar),
+    fat: num(raw.fat), sat_fat: num(raw.sat_fat), trans: num(raw.trans), chol: num(raw.chol),
+    pro: num(raw.pro), fiber: num(raw.fiber),
+    custom: true,
+  };
+}
+
+function normalizeSpice(text) {
+  text = text || "";
+  if (text.includes("아주")) return "아주 매운맛";
+  if (text.includes("순한")) return "순한맛";
+  if (text.includes("보통") || text.includes("약간")) return "보통맛";
+  if (text.includes("매운") || text.includes("매콤")) return "매운맛";
+  return "";
+}
+
+function registerItem(item) {
+  const custom = loadJSON(STORE.custom, []).filter((c) => c.name !== item.name);
+  custom.push(item);
+  saveJSON(STORE.custom, custom);
+  rebuildItems();
+}
+
+function finishPhoto(result, name, created) {
+  const code = cleanBarcode(result.barcode);
+  if (code) linkBarcode(code, name);
+  state.pending = null;
+  state.cameraMsg = "";
+  openProduct(name, {
+    source: "photo", created, barcode: code,
+    recipe: (result.recipe || "").trim(), spiciness: normalizeSpice(result.spiciness),
+  });
+}
+
+function createFromResult(result) {
+  const raw = result.nutrition || {};
+  if (!(present(raw.kcal) || present(raw.na))) {
+    state.pending = null;
+    state.cameraMsg = "열량과 나트륨을 읽지 못했습니다. 영양성분표가 크게 나오게 다시 찍어 주세요.";
+    renderCamera();
+    return;
+  }
+  const item = itemFromResult(result);
+  registerItem(item);
+  finishPhoto(result, item.name, true);
+}
+
+async function analyzePhoto(blob) {
+  if (!blob) return;
+  state.pending = null;
+  state.linking = null;
+  state.view = "camera";
+  state.cameraMsg = "바코드를 찾는 중입니다.";
+  render();
+  let img;
+  try {
+    img = await loadImage(blob);
+  } catch (error) {
+    setCamMsg(error.message);
+    return;
+  }
+  const code = window.RamenBarcode.readFrom(img, 1400);
+  const linked = code && barcodeLinks()[code];
+  if (linked && findItem(linked)) {
+    openProduct(linked, { source: "barcode", barcode: code });
+    return;
+  }
+  setCamMsg("포장을 읽는 중입니다. 10~20초 걸릴 수 있습니다.");
+  let result;
+  try {
+    result = await askGemini(imageToBase64(img, 1600));
+  } catch (error) {
+    if (code) {
+      handleBarcode(code, error.message);
+      return;
+    }
+    state.cameraMsg = error.message;
+    renderCamera();
+    return;
+  }
+  if (code && !cleanBarcode(result.barcode)) result.barcode = code;
+  const recognized = (result.recognized_name || "").trim();
+  if (findItem(recognized)) {
+    finishPhoto(result, recognized, false);
+    return;
+  }
+  const preferForm = E.hasCupMarker(`${result.form || ""} ${recognized}`) ? "컵라면" : (String(result.form || "").includes("봉지") ? "봉지라면" : "");
+  const { match, options } = E.matchName(state.items, recognized, preferForm);
+  if (match) {
+    finishPhoto(result, match, false);
+    return;
+  }
+  if (options.length) {
+    state.pending = { result, options, recognized };
+    state.cameraMsg = "비슷한 제품이 여러 개입니다. 맞는 라면을 고르세요.";
+    renderCamera();
+    return;
+  }
+  createFromResult(result);
+}
+
+function renderLinking() {
+  const link = state.linking;
+  const q = (link.query || "").trim().toLowerCase();
+  const items = state.items.filter((item) => !q || `${item.name} ${item.brand}`.toLowerCase().includes(q));
+  $("link-list").innerHTML = items.slice(0, 30).map((item) => `
+    <button class="card product link-pick" data-name="${esc(item.name)}">
+      <b>${esc(item.name)}</b>
+      <div class="meta"><span class="pill">${esc(item.country)}</span><span class="pill">${esc(item.form)}</span></div>
+    </button>`).join("") || `<div class="empty">맞는 라면이 없습니다. 포장 사진으로 새로 등록하세요.</div>`;
+  $("link-list").querySelectorAll(".link-pick").forEach((button) => {
+    button.onclick = () => {
+      linkBarcode(link.barcode, button.dataset.name);
+      state.linking = null;
+      toast("다음부터는 바코드만 비추면 바로 열립니다.");
+      openProduct(button.dataset.name, { source: "barcode", barcode: link.barcode });
+    };
+  });
+}
+
+function renderCamera() {
+  const pending = state.pending;
+  const link = state.linking;
+  const live = !!cam.stream;
+  let body;
+  if (link) {
+    body = `
+      <div class="card">
+        <b>처음 보는 바코드 ${esc(link.barcode)}</b>
+        <p class="sub">어떤 라면인지 한 번만 골라 주세요. 다음부터는 바코드만 비추면 바로 분석합니다.</p>
+      </div>
+      ${link.ai_error ? `<div class="warnbox">${esc(link.ai_error)}</div>` : ""}
+      <input class="search" id="link-q" placeholder="라면 이름으로 찾기" value="${esc(link.query)}">
+      <div id="link-list"></div>
+      <div class="actions" style="margin-top:10px">
+        <button class="ghost" id="link-photo">목록에 없음 · 사진 등록</button>
+        <button class="ghost" id="link-cancel">다시 스캔</button>
+      </div>`;
+  } else if (pending) {
+    body = `
+      <h3>사진에서는 '${esc(pending.recognized)}'</h3>
+      ${pending.options.map((name) => `<button class="card product pick" data-name="${esc(name)}"><b>${esc(name)}</b></button>`).join("")}
+      <button class="ghost" id="create-new" style="width:100%">새 제품으로 등록</button>`;
+  } else {
+    body = `
+      ${live ? `
+        <div class="viewfinder">
+          <video id="video" autoplay playsinline muted></video>
+          <div class="guide"><i></i></div>
+        </div>
+        <div class="actions" style="margin-top:10px">
+          <button class="primary" id="snap">이 화면으로 사진 분석</button>
+          <button class="ghost" id="cam-off">카메라 끄기</button>
+        </div>
+      ` : `
+        <button class="shot" id="cam-on" ${cameraSupported() ? "" : "disabled"}>바코드 스캔 시작<br><span class="sub">${cameraSupported() ? "카메라로 바코드를 비추면 바로 찾습니다" : "https 주소에서만 카메라를 쓸 수 있습니다"}</span></button>
+      `}
+      <button class="ghost" id="pick-file" style="width:100%;margin-top:10px">사진 찍기 · 앨범에서 고르기</button>
+      <div class="card" style="margin-top:12px">
+        <p><b>바코드</b>는 인터넷·키 없이 바로 찾습니다. 처음 보는 바코드는 한 번만 라면을 골라 연결하세요.</p>
+        <p class="sub"><b>사진 분석</b>은 앞면과 영양성분표를 Gemini로 읽어 목록에 없는 라면도 등록합니다. '나' 탭에 키가 있어야 합니다.</p>
+      </div>`;
+  }
+  $("main").innerHTML = `
+    <input id="file" type="file" accept="image/*" hidden>
+    <p class="sub" id="cam-msg">${esc(state.cameraMsg)}</p>
+    ${body}`;
+  $("file").onchange = () => {
+    const file = $("file").files[0];
+    if (file) analyzePhoto(file);
+  };
+  if (live) {
+    $("video").srcObject = cam.stream;
+    $("snap").onclick = snapPhoto;
+    $("cam-off").onclick = () => { stopCamera(); state.cameraMsg = ""; renderCamera(); };
+  }
+  if ($("cam-on")) $("cam-on").onclick = startCamera;
+  if ($("pick-file")) $("pick-file").onclick = () => $("file").click();
+  $("main").querySelectorAll(".pick").forEach((button) => {
+    button.onclick = () => finishPhoto(pending.result, button.dataset.name, false);
+  });
+  if ($("create-new")) $("create-new").onclick = () => createFromResult(pending.result);
+  if (link) {
+    $("link-q").addEventListener("input", (event) => { link.query = event.target.value; renderLinking(); });
+    renderLinking();
+    $("link-photo").onclick = () => { state.linking = null; $("file").click(); };
+    $("link-cancel").onclick = () => { state.linking = null; startCamera(); };
+  }
+}
+
+/* ---------- 설정 ---------- */
+function renderSettings() {
+  const allergies = [...new Set(state.items.flatMap((item) => item.allergy || []))].sort((a, b) => a.localeCompare(b, "ko"));
+  const selected = new Set(state.profile.allergies || []);
+  const hasKey = !!(localStorage.getItem(STORE.key) || "").trim();
+  const customCount = loadJSON(STORE.custom, []).length;
+  const linkCount = Object.keys(loadJSON(STORE.barcodes, {})).length;
+  $("main").innerHTML = `
+    <label class="field">성별</label>
+    <div class="chips" id="sex">
+      ${["남성", "여성"].map((name) => `<button class="${state.profile.sex === name ? "on" : ""}" data-sex="${name}">${name}</button>`).join("")}
+    </div>
+    <label class="field">연령</label>
+    <select id="age">${E.AGES.map((name) => `<option ${state.profile.age === name ? "selected" : ""}>${esc(name)}</option>`).join("")}</select>
+    <label class="field">기저질환</label>
+    <select id="condition">${E.CONDITIONS.map((name) => `<option ${state.profile.condition === name ? "selected" : ""}>${esc(name)}</option>`).join("")}</select>
+    <label class="field">기본으로 피하는 알레르기</label>
+    <div class="chips wrap" id="allergy">
+      ${allergies.map((name) => `<button class="${selected.has(name) ? "on" : ""}" data-allergy="${esc(name)}">${esc(name)}</button>`).join("")}
+    </div>
+
+    <h3>사진 분석 (Gemini)</h3>
+    <div class="card">
+      <p class="sub">Google(aistudio.google.com)에서 받은 'AIza'로 시작하는 키를 넣으세요. 키는 이 휴대폰에만 저장되고, 사진을 분석할 때 Google에만 보냅니다.</p>
+      <input class="input" id="gemini-key" type="password" autocomplete="off" placeholder="${hasKey ? "저장됨 · 바꾸려면 새 키 입력" : "AIza..."}">
+      <div class="actions" style="margin-top:8px">
+        <button class="primary" id="key-save">키 저장</button>
+        <button class="ghost" id="key-clear" ${hasKey ? "" : "disabled"}>키 지우기</button>
+      </div>
+    </div>
+
+    <h3>이 휴대폰에 저장된 것</h3>
+    <div class="card">
+      <p class="sub">식단 ${meals().length}건 · 내가 등록한 라면 ${customCount}개 · 연결한 바코드 ${linkCount}개</p>
+      <p class="sub">기록은 서버로 가지 않고 이 브라우저에만 남습니다. 브라우저 데이터를 지우면 함께 지워집니다.</p>
+      <div class="actions" style="margin-top:8px">
+        <button class="ghost" id="backup">백업 파일 받기</button>
+        <button class="ghost" id="restore">백업 불러오기</button>
+      </div>
+      <input id="restore-file" type="file" accept="application/json,.json" hidden>
+    </div>
+
+    <div class="card" style="margin-top:12px">
+      <b>앱으로 설치</b>
+      <p class="sub">아이폰은 사파리 공유 버튼 → '홈 화면에 추가', 안드로이드는 크롬 메뉴 → '홈 화면에 추가' 또는 '앱 설치'를 누르세요.</p>
+    </div>`;
+  $("sex").onclick = (event) => {
+    const button = event.target.closest("button");
+    if (!button) return;
+    state.profile.sex = button.dataset.sex;
+    saveProfile();
+    renderSettings();
+  };
+  $("age").onchange = (event) => { state.profile.age = event.target.value; saveProfile(); };
+  $("condition").onchange = (event) => { state.profile.condition = event.target.value; saveProfile(); };
+  $("allergy").onclick = (event) => {
+    const button = event.target.closest("button");
+    if (!button) return;
+    const list = new Set(state.profile.allergies || []);
+    const name = button.dataset.allergy;
+    if (list.has(name)) list.delete(name);
+    else list.add(name);
+    state.profile.allergies = [...list];
+    saveProfile();
+    button.classList.toggle("on", list.has(name));
+  };
+  $("key-save").onclick = () => {
+    const value = $("gemini-key").value.trim();
+    if (!value) {
+      toast("키를 입력하세요.");
+      return;
+    }
+    localStorage.setItem(STORE.key, value);
+    toast(value.startsWith("AIza") ? "키를 저장했습니다." : "저장했지만 보통 키는 'AIza'로 시작합니다. 확인해 주세요.");
+    renderSettings();
+  };
+  $("key-clear").onclick = () => { localStorage.removeItem(STORE.key); toast("키를 지웠습니다."); renderSettings(); };
+  $("backup").onclick = () => {
+    const data = {
+      app: "ramen-health", saved: new Date().toISOString(),
+      profile: state.profile, meals: meals(), custom: loadJSON(STORE.custom, []), barcodes: loadJSON(STORE.barcodes, {}),
+    };
+    const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 1)], { type: "application/json" }));
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `ramen-backup-${todayStr()}.json`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+  $("restore").onclick = () => $("restore-file").click();
+  $("restore-file").onchange = async () => {
+    const file = $("restore-file").files[0];
+    if (!file) return;
+    try {
+      const data = JSON.parse(await file.text());
+      if (data.app !== "ramen-health") throw new Error();
+      if (!confirm("지금 기록을 백업 내용으로 바꿀까요?")) return;
+      if (data.profile) { state.profile = data.profile; saveProfile(); }
+      saveMeals(data.meals || []);
+      saveJSON(STORE.custom, data.custom || []);
+      saveJSON(STORE.barcodes, data.barcodes || {});
+      rebuildItems();
+      toast("백업을 불러왔습니다.");
+      renderSettings();
+    } catch (error) {
+      toast("라면 앱 백업 파일이 아닙니다.");
+    }
+  };
+}
+
+/* ---------- 시작 ---------- */
+function render() {
+  if (state.view !== "camera" && cam.stream) stopCamera();
+  renderTop();
+  renderNav();
+  if (!state.base) {
+    $("main").innerHTML = `<div class="empty">라면 목록을 불러오는 중입니다.</div>`;
+    return;
+  }
+  if (state.view === "detail" && !state.report) state.view = "list";
+  if (state.view === "list") renderList();
+  else if (state.view === "detail") renderDetail();
+  else if (state.view === "camera") renderCamera();
+  else if (state.view === "diary") renderDiary();
+  else renderSettings();
+}
+
+async function boot() {
+  render();
+  const res = await fetch("data/ramen.json", { cache: "no-cache" });
+  if (!res.ok) throw new Error("라면 목록을 불러오지 못했습니다.");
+  state.base = await res.json();
+  rebuildItems();
+  render();
+  if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
+}
+
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden && cam.stream) {
+    stopCamera();
+    if (state.view === "camera") renderCamera();
+  }
+});
+
+boot().catch((error) => {
+  $("main").innerHTML = `<div class="empty">${esc(error.message)}</div>`;
+});

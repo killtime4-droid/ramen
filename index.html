@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#1c1410">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="라면">
+  <meta name="description" content="라면 영양성분으로 오늘 나트륨·열량 부담을 계산하는 휴대폰 앱">
+  <title>라면 건강 분석</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon-192.png">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+  <div class="stage">
+    <div class="phone">
+      <header id="top"></header>
+      <main id="main"></main>
+      <nav id="tabbar"></nav>
+    </div>
+  </div>
+  <div id="toast" hidden></div>
+  <script src="js/engine.js"></script>
+  <script src="js/barcode.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
