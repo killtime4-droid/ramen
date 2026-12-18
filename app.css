@@ -278,3 +278,13 @@ header { padding-top: calc(22px + env(safe-area-inset-top)); }
 .toggle input { width: 20px; height: 20px; }
 pre.ocr { white-space: pre-wrap; font-size: 12px; max-height: 240px; overflow: auto; margin: 8px 0 0; }
 details summary { cursor: pointer; }
+
+/* 스캔 진단 */
+.diag { margin: 0 0 8px; }
+.diag-toggle { font-size: 12px; padding: 4px 10px; border-radius: 999px; border: 1px solid rgba(127,127,127,.4); background: transparent; color: inherit; opacity: .8; }
+.diag-body { margin-top: 6px; padding: 8px 10px; border-radius: 10px; background: rgba(0,0,0,.55); color: #e8f3e8; font: 11px/1.5 ui-monospace, Menlo, Consolas, monospace; word-break: break-all; }
+.diag-body ol { margin: 6px 0 0; padding-left: 16px; max-height: 120px; overflow: auto; opacity: .85; }
+.diag-body .lv-양호 { color: #7fe0a8; }
+.diag-body .lv-주의 { color: #ffc27a; }
+.diag-overlay { position: absolute; left: 6px; right: 6px; top: 6px; margin: 0; background: rgba(0,0,0,.6); pointer-events: none; z-index: 2; }
+.diag-overlay ol { max-height: 46px; }
