@@ -7,9 +7,11 @@ const STORE = {
   custom: "ramen-custom",
   barcodes: "ramen-barcodes",
   key: "ramen-gemini-key",
+  geminiOn: "ramen-gemini-on",
 };
 const MEAL_NAMES = ["아침", "점심", "저녁", "간식", "야식"];
-const GEMINI_MODELS = ["gemini-2.5-flash", "gemini-flash-latest"];
+// 선택 기능. 무료 티어 Flash-Lite만 쓴다.
+const GEMINI_MODELS = ["gemini-2.5-flash-lite", "gemini-flash-lite-latest"];
 
 const state = {
   base: null,            // data/ramen.json
@@ -25,7 +27,8 @@ const state = {
   photoNote: null,
   diary: "today",
   day: "",
-  pending: null,         // 사진 결과에서 고를 후보
+  review: null,          // 저장 전에 확인·수정하는 영양성분
+  photoFor: null,        // 성분표 사진을 기다리는 바코드
   linking: null,         // 처음 보는 바코드
   cameraMsg: "",
 };
@@ -117,7 +120,7 @@ function renderTop() {
   }
   const titles = {
     list: ["라면", "포장을 고르면 오늘 기준 건강 영향을 계산합니다."],
-    camera: ["촬영", "바코드를 비추거나, 앞면과 영양성분표를 찍어 주세요."],
+    camera: ["촬영", "바코드를 비추거나 영양성분표를 찍어 주세요."],
     diary: ["식단", "먹은 라면이 오늘 나트륨에 바로 더해집니다."],
     settings: ["내 기준", "성별, 나이, 질환에 맞춰 100% 기준이 바뀝니다."],
   };
@@ -238,8 +241,7 @@ function renderDetail() {
         <span class="pill">${esc(report.spiciness)}</span>
       </div>
       ${note && note.barcode && note.source === "barcode" ? `<div class="tip">바코드 ${esc(note.barcode)} 로 찾았습니다.</div>` : ""}
-      ${note && note.created ? `<div class="tip">포장 성분표를 읽어 새로 등록했습니다.</div>` : ""}
-      ${note && note.recipe ? `<div class="tip">추천 조합: ${esc(note.recipe)}</div>` : ""}
+      ${note && note.created ? `<div class="tip">확인한 영양성분을 이 휴대폰 DB에 새로 저장했습니다.</div>` : ""}
       ${allergy.length ? `<div class="warnbox">내 알레르기와 겹칩니다: ${esc(allergy.join(", "))}</div>` : ""}
       <div class="hero" style="margin-top:14px">
         <div class="ring" style="--p:${Math.min(na, 100)};--c:${color}">
@@ -516,6 +518,7 @@ function setCamMsg(text) {
 
 async function startCamera() {
   if (cam.stream) return;
+  state.photoFor = null;
   try {
     cam.stream = await navigator.mediaDevices.getUserMedia({
       video: { facingMode: { ideal: "environment" }, width: { ideal: 1920 }, height: { ideal: 1080 } },
@@ -561,33 +564,53 @@ function scanFrame() {
       : window.RamenBarcode.readFrom(video, 1280);
     if (code) {
       stopCamera();
-      handleBarcode(code, "");
+      handleBarcode(code);
     }
   } finally {
     cam.busy = false;
   }
 }
 
-function handleBarcode(code, aiError) {
+/* 바코드 순서: 이 휴대폰 DB → Open Food Facts(무료) → 성분표 사진 OCR(무료, 기기 안) → Gemini(선택) */
+async function handleBarcode(code) {
   const name = barcodeLinks()[code];
   if (name && findItem(name)) {
     if (navigator.vibrate) navigator.vibrate(60);
     openProduct(name, { source: "barcode", barcode: code });
     return;
   }
-  state.linking = { barcode: code, query: "", ai_error: aiError || "" };
-  state.cameraMsg = "";
+  if (navigator.vibrate) navigator.vibrate(30);
   state.view = "camera";
+  state.review = null;
+  state.linking = null;
+  state.cameraMsg = `바코드 ${code} · Open Food Facts에서 찾는 중입니다.`;
   render();
+  let off = null;
+  let note = "";
+  try {
+    off = await window.RamenSources.lookupOFF(code);
+    if (!off.found) note = "Open Food Facts에도 없는 바코드입니다.";
+  } catch (error) {
+    note = "인터넷이 안 되어 Open Food Facts를 찾지 못했습니다.";
+  }
+  if (state.view !== "camera") return;
+  if (off && off.found && off.hasNumbers) {
+    openReview(off.draft, { source: "off", barcode: code, basis: off.basis });
+    return;
+  }
+  if (off && off.found) note = `Open Food Facts에 '${off.draft.name || "이름 없음"}'은 있지만 영양성분이 없습니다.`;
+  state.linking = { barcode: code, query: "", note, draft: off && off.found ? off.draft : null };
+  state.cameraMsg = "";
+  renderCamera();
 }
 
 function frameToBlob(video) {
   const canvas = document.createElement("canvas");
-  const scale = Math.min(1, 1600 / Math.max(video.videoWidth, video.videoHeight));
+  const scale = Math.min(1, 2000 / Math.max(video.videoWidth, video.videoHeight));
   canvas.width = Math.round(video.videoWidth * scale);
   canvas.height = Math.round(video.videoHeight * scale);
   canvas.getContext("2d").drawImage(video, 0, 0, canvas.width, canvas.height);
-  return new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.9));
+  return new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.92));
 }
 
 async function snapPhoto() {
@@ -620,6 +643,10 @@ function imageToBase64(img, maxSide) {
   return canvas.toDataURL("image/jpeg", 0.88).split(",")[1];
 }
 
+function geminiEnabled() {
+  return localStorage.getItem(STORE.geminiOn) === "1" && !!(localStorage.getItem(STORE.key) || "").trim();
+}
+
 function geminiPrompt() {
   return `
 당신은 라면 포장 판독기다. 사진 속 제품명, 영양성분표, 원재료, 알레르기 표시를 읽고 JSON만 출력한다.
@@ -630,8 +657,7 @@ function geminiPrompt() {
 - nutrition 숫자는 1봉지 또는 1컵 전체 기준이다. 100g당 숫자만 있으면 내용량으로 환산한다.
 - 컵, 사발, 용기, 큰사발이면 form은 컵이다. 봉지면 form은 봉지다.
 - country는 제조국이다. 농심·오뚜기·삼양·팔도·풀무원은 한국이다.
-- 국물이 있으면 style은 국물, 볶음·비빔·짜장이면 style은 볶음이다.
-- 나트륨 단위는 mg, 열량은 kcal이다.
+- 나트륨과 콜레스테롤 단위는 mg, 열량은 kcal, 나머지는 g이다.
 - 읽을 수 없는 숫자는 null로 둔다. 추측으로 채우지 않는다.
 - allergy는 한글 배열이다.
 
@@ -643,12 +669,9 @@ JSON 형식:
   "match_type": "EXISTING 또는 NEW",
   "recognized_name": "제품명",
   "form": "컵 또는 봉지",
-  "style": "국물 또는 볶음",
   "country": "한국",
   "brand": "제조사",
   "spiciness": "아주 매운맛 또는 매운맛 또는 보통맛 또는 순한맛",
-  "recipe": "같이 넣으면 좋은 재료 한 문장",
-  "barcode": null,
   "nutrition": {
     "weight": 120, "kcal": 500, "na": 1790, "carbo": 80, "sugar": 4,
     "fat": 16, "sat_fat": 8, "trans": 0, "chol": 0, "pro": 10, "fiber": 2,
@@ -658,9 +681,10 @@ JSON 형식:
 }`;
 }
 
+// 무료 티어가 있는 Flash-Lite만 쓴다. 앞 모델이 없어졌으면(404) 다음 이름으로 넘어간다.
 async function askGemini(base64) {
   const key = (localStorage.getItem(STORE.key) || "").trim();
-  if (!key) throw new Error("사진 분석은 '나' 탭에 Gemini API 키를 넣어야 됩니다. 바코드와 목록은 키 없이 됩니다.");
+  if (!key) throw new Error("Gemini를 쓰려면 '나' 탭에 키를 넣고 켜 주세요.");
   let lastError = "";
   for (const model of GEMINI_MODELS) {
     let res;
@@ -674,28 +698,27 @@ async function askGemini(base64) {
         }),
       });
     } catch (error) {
-      throw new Error("인터넷에 연결되지 않아 사진을 분석하지 못했습니다.");
+      throw new Error("인터넷에 연결되지 않아 Gemini에 보내지 못했습니다.");
     }
     const data = await res.json().catch(() => ({}));
     if (res.ok) {
       const text = (((data.candidates || [])[0] || {}).content || { parts: [] }).parts.map((p) => p.text || "").join("").trim();
-      if (!text) throw new Error("사진에서 글자를 읽지 못했습니다.");
+      if (!text) throw new Error("Gemini도 글자를 읽지 못했습니다.");
       return JSON.parse(text.replace(/^```(?:json)?\s*|\s*```$/g, ""));
     }
     const message = (data.error && data.error.message) || `HTTP ${res.status}`;
-    if (res.status === 400 || res.status === 401 || res.status === 403) {
-      if (/API key|API_KEY|credentials|ACCESS_TOKEN/i.test(JSON.stringify(data))) {
-        throw new Error("Gemini API 키가 거부되었습니다. Google(aistudio.google.com)에서 'AIza'로 시작하는 키를 받아 '나' 탭에 넣어 주세요.");
-      }
+    if ([400, 401, 403].includes(res.status) && /API key|API_KEY|credentials|ACCESS_TOKEN/i.test(JSON.stringify(data))) {
+      throw new Error("Gemini API 키가 거부되었습니다. Google(aistudio.google.com)에서 'AIza'로 시작하는 키를 받아 '나' 탭에 넣어 주세요.");
     }
-    if (res.status === 429) throw new Error("Gemini 사용량 한도를 넘었습니다. 잠시 뒤 다시 찍어 주세요.");
+    if (res.status === 429) throw new Error("Gemini 무료 사용량을 넘었습니다. 숫자를 직접 고쳐 저장하거나 나중에 다시 해 주세요.");
     lastError = message;
+    if (res.status !== 404) break;
   }
-  throw new Error(`사진 분석에 실패했습니다: ${lastError}`.slice(0, 300));
+  throw new Error(`Gemini 판독에 실패했습니다: ${lastError}`.slice(0, 300));
 }
 
 function num(value) {
-  if (value == null) return 0;
+  if (value == null || value === "") return 0;
   const n = Number(String(value).replace(/,/g, "").replace(/[^0-9.\-]/g, ""));
   return Number.isFinite(n) ? n : 0;
 }
@@ -706,35 +729,6 @@ function cleanBarcode(code) {
   const digits = String(code || "").replace(/\D/g, "");
   return [8, 12, 13].includes(digits.length) ? digits : "";
 }
-
-function itemFromResult(result) {
-  const raw = (result.nutrition && typeof result.nutrition === "object") ? result.nutrition : {};
-  const recognized = (result.recognized_name || "").trim() || "촬영 인식 라면";
-  const weight = num(raw.weight);
-  let name = recognized;
-  if (weight > 0 && !/\(\s*\d/.test(name)) name = `${name} (${Number.isInteger(weight) ? weight : weight}g)`;
-  const country = state.base.countries.includes((result.country || "").trim()) ? result.country.trim() : "한국";
-  const cup = E.hasCupMarker(`${result.form || ""}${recognized}`);
-  const style = result.style || "";
-  let allergy = raw.allergy != null ? raw.allergy : result.allergy;
-  if (typeof allergy === "string") allergy = allergy.split(",");
-  return {
-    name,
-    brand: (result.brand || "촬영인식").trim(),
-    country,
-    form: cup ? "컵라면" : "봉지라면",
-    broth: !(/볶음|비빔/.test(style)),
-    spiciness: normalizeSpice(result.spiciness) || "보통맛",
-    note: "촬영으로 등록한 영양성분입니다.",
-    ingredients: typeof raw.ingredients === "string" ? raw.ingredients : "",
-    allergy: (allergy || []).map((a) => String(a).trim()).filter(Boolean),
-    weight, kcal: num(raw.kcal), na: num(raw.na), carbo: num(raw.carbo), sugar: num(raw.sugar),
-    fat: num(raw.fat), sat_fat: num(raw.sat_fat), trans: num(raw.trans), chol: num(raw.chol),
-    pro: num(raw.pro), fiber: num(raw.fiber),
-    custom: true,
-  };
-}
-
 function normalizeSpice(text) {
   text = text || "";
   if (text.includes("아주")) return "아주 매운맛";
@@ -749,38 +743,19 @@ function registerItem(item) {
   custom.push(item);
   saveJSON(STORE.custom, custom);
   rebuildItems();
+  // 브라우저가 공간이 모자랄 때 지우지 않도록 영구 저장을 부탁한다.
+  if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 }
 
-function finishPhoto(result, name, created) {
-  const code = cleanBarcode(result.barcode);
-  if (code) linkBarcode(code, name);
-  state.pending = null;
-  state.cameraMsg = "";
-  openProduct(name, {
-    source: "photo", created, barcode: code,
-    recipe: (result.recipe || "").trim(), spiciness: normalizeSpice(result.spiciness),
-  });
-}
-
-function createFromResult(result) {
-  const raw = result.nutrition || {};
-  if (!(present(raw.kcal) || present(raw.na))) {
-    state.pending = null;
-    state.cameraMsg = "열량과 나트륨을 읽지 못했습니다. 영양성분표가 크게 나오게 다시 찍어 주세요.";
-    renderCamera();
-    return;
-  }
-  const item = itemFromResult(result);
-  registerItem(item);
-  finishPhoto(result, item.name, true);
-}
-
+// 사진: 바코드가 보이면 바코드 순서를 먼저, 그래도 숫자가 없으면 기기 안 OCR로 성분표를 읽는다.
 async function analyzePhoto(blob) {
   if (!blob) return;
-  state.pending = null;
+  const pendingBarcode = state.photoFor;
+  state.photoFor = null;
   state.linking = null;
+  state.review = null;
   state.view = "camera";
-  state.cameraMsg = "바코드를 찾는 중입니다.";
+  state.cameraMsg = "사진에서 바코드를 찾는 중입니다.";
   render();
   let img;
   try {
@@ -789,44 +764,230 @@ async function analyzePhoto(blob) {
     setCamMsg(error.message);
     return;
   }
-  const code = window.RamenBarcode.readFrom(img, 1400);
+  const code = (pendingBarcode && pendingBarcode.barcode) || window.RamenBarcode.readFrom(img, 1400) || "";
   const linked = code && barcodeLinks()[code];
   if (linked && findItem(linked)) {
     openProduct(linked, { source: "barcode", barcode: code });
     return;
   }
-  setCamMsg("포장을 읽는 중입니다. 10~20초 걸릴 수 있습니다.");
-  let result;
+  let base = (pendingBarcode && pendingBarcode.draft) || null;
+  if (code && !pendingBarcode) {
+    setCamMsg(`바코드 ${code} · Open Food Facts에서 찾는 중입니다.`);
+    try {
+      const off = await window.RamenSources.lookupOFF(code);
+      if (off.found && off.hasNumbers) {
+        openReview(off.draft, { source: "off", barcode: code, basis: off.basis, img });
+        return;
+      }
+      if (off.found) base = off.draft;
+    } catch (error) { /* 인터넷이 없으면 OCR로 넘어간다 */ }
+  }
+  setCamMsg("영양성분표 글자를 이 휴대폰에서 읽는 중입니다.");
+  let parsed = null;
+  let ocrText = "";
+  let ocrError = "";
   try {
-    result = await askGemini(imageToBase64(img, 1600));
+    ocrText = await window.RamenSources.recognize(img, setCamMsg);
+    parsed = window.RamenSources.parseNutrition(ocrText);
   } catch (error) {
-    if (code) {
-      handleBarcode(code, error.message);
-      return;
-    }
-    state.cameraMsg = error.message;
+    ocrError = error.message || "글자를 읽지 못했습니다.";
+  }
+  if (state.view !== "camera") return;
+  const draft = Object.assign({}, base || {});
+  if (parsed) for (const [key, value] of Object.entries(parsed.nutrition)) if (value != null) draft[key] = value;
+  openReview(draft, {
+    source: "ocr", barcode: code, img, ocrText,
+    basis: parsed ? parsed.basis : "",
+    error: ocrError || (parsed && parsed.found < 2 ? "성분표 숫자를 거의 읽지 못했습니다. 표가 화면에 크고 반듯하게 나오게 다시 찍거나 직접 고쳐 주세요." : ""),
+    doubtful: parsed ? parsed.doubtful : [],
+  });
+}
+
+/* ---------- 확인 · 수정 화면 ---------- */
+const REVIEW_FIELDS = [
+  ["weight", "내용량", "g"], ["kcal", "열량", "kcal"], ["na", "나트륨", "mg"], ["carbo", "탄수화물", "g"],
+  ["sugar", "당류", "g"], ["fat", "지방", "g"], ["sat_fat", "포화지방", "g"], ["trans", "트랜스지방", "g"],
+  ["chol", "콜레스테롤", "mg"], ["pro", "단백질", "g"],
+];
+const SOURCE_LABEL = {
+  off: "Open Food Facts(무료 공개 DB)에서 찾았습니다",
+  ocr: "이 휴대폰에서 영양성분표를 읽었습니다",
+  gemini: "Gemini Flash-Lite로 다시 읽었습니다",
+  manual: "직접 입력",
+};
+
+function openReview(draft, meta) {
+  stopCamera();
+  state.linking = null;
+  state.review = Object.assign({ draft: Object.assign({}, draft) }, meta);
+  state.cameraMsg = "";
+  state.view = "camera";
+  render();
+  $("main").scrollTop = 0;
+}
+
+function readReviewForm() {
+  const r = state.review;
+  const d = r.draft;
+  d.name = $("rv-name").value.trim();
+  d.brand = $("rv-brand").value.trim();
+  d.form = $("rv-form").value;
+  d.country = $("rv-country").value;
+  d.spiciness = $("rv-spice").value;
+  d.allergy = $("rv-allergy").value.split(/[,\s·]+/).map((a) => a.trim()).filter(Boolean);
+  d.ingredients = $("rv-ingredients").value.trim();
+  for (const [key] of REVIEW_FIELDS) {
+    const raw = $(`rv-${key}`).value.trim();
+    d[key] = raw === "" ? null : num(raw);
+  }
+  return d;
+}
+
+function reviewMatches(name, form) {
+  if (!name) return [];
+  const { match, options } = E.matchName(state.items, name, form || "");
+  return match ? [match] : options.slice(0, 4);
+}
+
+function saveReview() {
+  const r = state.review;
+  const d = readReviewForm();
+  if (!d.name) { toast("제품명을 입력하세요."); return; }
+  if (!present(d.kcal) && !present(d.na)) { toast("열량이나 나트륨 중 하나는 있어야 분석할 수 있습니다."); return; }
+  let name = d.name;
+  if (d.weight > 0 && !/\(\s*\d/.test(name)) name = `${name} (${d.weight}g)`;
+  const item = {
+    name,
+    brand: d.brand || "직접 등록",
+    country: state.base.countries.includes(d.country) ? d.country : "한국",
+    form: d.form === "컵라면" ? "컵라면" : "봉지라면",
+    broth: !/볶음|비빔|짜장|짜파/.test(name),
+    spiciness: d.spiciness || "보통맛",
+    note: `${SOURCE_LABEL[r.source] || "직접 입력"} · 확인 후 저장 ${todayStr()}`,
+    ingredients: d.ingredients || "",
+    allergy: d.allergy || [],
+    weight: num(d.weight), kcal: num(d.kcal), na: num(d.na), carbo: num(d.carbo), sugar: num(d.sugar),
+    fat: num(d.fat), sat_fat: num(d.sat_fat), trans: num(d.trans), chol: num(d.chol), pro: num(d.pro), fiber: num(d.fiber),
+    source: r.source, barcode: r.barcode || "", saved_at: new Date().toISOString(),
+    custom: true,
+  };
+  registerItem(item);
+  if (r.barcode) linkBarcode(r.barcode, item.name);
+  state.review = null;
+  toast(r.barcode ? "저장했습니다. 다음부터는 바코드만 비추면 바로 열립니다." : "저장했습니다.");
+  openProduct(item.name, { source: r.source, created: true, barcode: r.barcode });
+}
+
+async function reviewWithGemini() {
+  const r = state.review;
+  readReviewForm();
+  if (!r.img) { toast("Gemini에 보낼 사진이 없습니다. 사진을 찍어 주세요."); return; }
+  r.busy = "Gemini Flash-Lite로 읽는 중입니다…";
+  renderCamera();
+  try {
+    const result = await askGemini(imageToBase64(r.img, 1600));
+    const raw = (result.nutrition && typeof result.nutrition === "object") ? result.nutrition : {};
+    const d = r.draft;
+    const recognized = (result.recognized_name || "").trim();
+    if (recognized) d.name = recognized.replace(/\s*\(\s*\d+(?:\.\d+)?\s*g\s*\)\s*$/, "");
+    if (result.brand) d.brand = String(result.brand).trim();
+    if (result.country) d.country = String(result.country).trim();
+    if (result.form) d.form = E.hasCupMarker(`${result.form}${recognized}`) ? "컵라면" : "봉지라면";
+    const spice = normalizeSpice(result.spiciness);
+    if (spice) d.spiciness = spice;
+    for (const [key] of REVIEW_FIELDS) if (present(raw[key])) d[key] = num(raw[key]);
+    if (present(raw.fiber)) d.fiber = num(raw.fiber);
+    if (typeof raw.ingredients === "string" && raw.ingredients.trim()) d.ingredients = raw.ingredients.trim();
+    let allergy = raw.allergy != null ? raw.allergy : result.allergy;
+    if (typeof allergy === "string") allergy = allergy.split(",");
+    if (Array.isArray(allergy) && allergy.length) d.allergy = allergy.map((a) => String(a).trim()).filter(Boolean);
+    r.source = "gemini";
+    r.error = "";
+    r.doubtful = [];
+    r.basis = "1봉지(1컵) 전체 기준으로 요청";
+  } catch (error) {
+    r.error = error.message;
+  }
+  r.busy = "";
+  renderCamera();
+}
+
+function reviewBody() {
+  const r = state.review;
+  const d = r.draft;
+  const doubtful = new Set(r.doubtful || []);
+  const matches = reviewMatches(d.name, d.form);
+  const val = (v) => (v == null ? "" : esc(v));
+  const countries = state.base.countries;
+  return `
+    <div class="card">
+      <b>확인하고 저장</b>
+      <p class="sub">${esc(SOURCE_LABEL[r.source] || "")}${r.barcode ? ` · 바코드 ${esc(r.barcode)}` : ""}</p>
+      ${r.basis ? `<p class="sub">기준: ${esc(r.basis)}</p>` : ""}
+      <p class="sub">숫자가 포장과 다르면 고친 뒤 저장하세요. 저장하면 이 휴대폰 DB에 계속 남습니다.</p>
+    </div>
+    ${r.error ? `<div class="warnbox">${esc(r.error)}</div>` : ""}
+    ${r.busy ? `<div class="tip">${esc(r.busy)}</div>` : ""}
+    ${matches.length ? `
+      <p class="sub" style="margin-top:10px">이미 목록에 있는 라면이면 누르세요.</p>
+      ${matches.map((name) => `<button class="card product rv-match" data-name="${esc(name)}"><b>${esc(name)}</b></button>`).join("")}` : ""}
+    <label class="field">제품명</label>
+    <input class="input" id="rv-name" value="${val(d.name)}" placeholder="예: 신라면">
+    <label class="field">제조사</label>
+    <input class="input" id="rv-brand" value="${val(d.brand)}" placeholder="예: 농심">
+    <div class="grid2">
+      <div><label class="field">종류</label>
+        <select id="rv-form">${["봉지라면", "컵라면"].map((f) => `<option ${d.form === f ? "selected" : ""}>${f}</option>`).join("")}</select></div>
+      <div><label class="field">제조국</label>
+        <select id="rv-country">${countries.map((c) => `<option ${(d.country || "한국") === c ? "selected" : ""}>${esc(c)}</option>`).join("")}</select></div>
+    </div>
+    <label class="field">맵기</label>
+    <select id="rv-spice">${["아주 매운맛", "매운맛", "보통맛", "순한맛"].map((s) => `<option ${(d.spiciness || "보통맛") === s ? "selected" : ""}>${s}</option>`).join("")}</select>
+    <div class="grid2">
+      ${REVIEW_FIELDS.map(([key, label, unit]) => `
+        <div><label class="field">${label} <span class="sub">${unit}</span>${doubtful.has(key) ? ` <span class="lv-위험">확인</span>` : ""}</label>
+          <input class="input" id="rv-${key}" inputmode="decimal" value="${val(d[key])}" placeholder="-"></div>`).join("")}
+    </div>
+    <label class="field">알레르기 (쉼표로 구분)</label>
+    <input class="input" id="rv-allergy" value="${esc((d.allergy || []).join(", "))}" placeholder="밀, 대두">
+    <label class="field">원재료</label>
+    <textarea id="rv-ingredients" placeholder="선택">${esc(d.ingredients || "")}</textarea>
+    <button class="primary" id="rv-save" style="width:100%;margin-top:12px" ${r.busy ? "disabled" : ""}>확인 · 저장하고 분석</button>
+    <div class="actions" style="margin-top:8px">
+      <button class="ghost" id="rv-retake">성분표 다시 찍기</button>
+      <button class="ghost" id="rv-cancel">취소</button>
+    </div>
+    ${r.barcode ? `<button class="ghost" id="rv-link" style="width:100%;margin-top:8px">목록에 있는 라면과 연결하기</button>` : ""}
+    ${geminiEnabled() && r.img ? `
+      <button class="ghost" id="rv-gemini" style="width:100%;margin-top:8px" ${r.busy ? "disabled" : ""}>정 안 읽히면: Gemini Flash-Lite로 다시 읽기</button>
+      <p class="sub">선택 기능 · 사진이 Google로 전송되고 무료 티어 한도 안에서 쓰입니다.</p>` : ""}
+    ${r.ocrText ? `<details class="card" style="margin-top:10px"><summary class="sub">읽은 글자 보기</summary><pre class="ocr">${esc(r.ocrText)}</pre></details>` : ""}`;
+}
+
+function bindReview() {
+  const r = state.review;
+  $("main").querySelectorAll(".rv-match").forEach((button) => {
+    button.onclick = () => {
+      if (r.barcode) linkBarcode(r.barcode, button.dataset.name);
+      state.review = null;
+      if (r.barcode) toast("다음부터는 바코드만 비추면 바로 열립니다.");
+      openProduct(button.dataset.name, { source: "barcode", barcode: r.barcode });
+    };
+  });
+  $("rv-save").onclick = saveReview;
+  $("rv-cancel").onclick = () => { state.review = null; renderCamera(); };
+  $("rv-retake").onclick = () => {
+    const d = readReviewForm();
+    state.photoFor = { barcode: r.barcode, draft: { name: d.name, brand: d.brand, form: d.form, country: d.country, spiciness: d.spiciness, allergy: d.allergy, ingredients: d.ingredients } };
+    $("file").click();
+  };
+  if ($("rv-gemini")) $("rv-gemini").onclick = reviewWithGemini;
+  if ($("rv-link")) $("rv-link").onclick = () => {
+    const d = readReviewForm();
+    state.review = null;
+    state.linking = { barcode: r.barcode, query: "", note: d.name ? `저장 전 이름: ${d.name}` : "", draft: d };
     renderCamera();
-    return;
-  }
-  if (code && !cleanBarcode(result.barcode)) result.barcode = code;
-  const recognized = (result.recognized_name || "").trim();
-  if (findItem(recognized)) {
-    finishPhoto(result, recognized, false);
-    return;
-  }
-  const preferForm = E.hasCupMarker(`${result.form || ""} ${recognized}`) ? "컵라면" : (String(result.form || "").includes("봉지") ? "봉지라면" : "");
-  const { match, options } = E.matchName(state.items, recognized, preferForm);
-  if (match) {
-    finishPhoto(result, match, false);
-    return;
-  }
-  if (options.length) {
-    state.pending = { result, options, recognized };
-    state.cameraMsg = "비슷한 제품이 여러 개입니다. 맞는 라면을 고르세요.";
-    renderCamera();
-    return;
-  }
-  createFromResult(result);
+  };
 }
 
 function renderLinking() {
@@ -837,7 +998,7 @@ function renderLinking() {
     <button class="card product link-pick" data-name="${esc(item.name)}">
       <b>${esc(item.name)}</b>
       <div class="meta"><span class="pill">${esc(item.country)}</span><span class="pill">${esc(item.form)}</span></div>
-    </button>`).join("") || `<div class="empty">맞는 라면이 없습니다. 포장 사진으로 새로 등록하세요.</div>`;
+    </button>`).join("") || `<div class="empty">맞는 라면이 없습니다. 영양성분표를 찍어 새로 등록하세요.</div>`;
   $("link-list").querySelectorAll(".link-pick").forEach((button) => {
     button.onclick = () => {
       linkBarcode(link.barcode, button.dataset.name);
@@ -849,28 +1010,26 @@ function renderLinking() {
 }
 
 function renderCamera() {
-  const pending = state.pending;
   const link = state.linking;
+  const review = state.review;
   const live = !!cam.stream;
   let body;
-  if (link) {
+  if (review) {
+    body = reviewBody();
+  } else if (link) {
     body = `
       <div class="card">
         <b>처음 보는 바코드 ${esc(link.barcode)}</b>
-        <p class="sub">어떤 라면인지 한 번만 골라 주세요. 다음부터는 바코드만 비추면 바로 분석합니다.</p>
+        <p class="sub">${esc(link.note || "")}</p>
+        <p class="sub">목록에 있는 라면이면 한 번만 골라 주세요. 없으면 영양성분표를 찍어 등록하세요.</p>
       </div>
-      ${link.ai_error ? `<div class="warnbox">${esc(link.ai_error)}</div>` : ""}
-      <input class="search" id="link-q" placeholder="라면 이름으로 찾기" value="${esc(link.query)}">
+      <button class="primary" id="link-photo" style="width:100%">영양성분표 찍어서 등록</button>
+      <input class="search" id="link-q" placeholder="라면 이름으로 찾기" value="${esc(link.query)}" style="margin-top:10px">
       <div id="link-list"></div>
       <div class="actions" style="margin-top:10px">
-        <button class="ghost" id="link-photo">목록에 없음 · 사진 등록</button>
+        <button class="ghost" id="link-manual">숫자 직접 입력</button>
         <button class="ghost" id="link-cancel">다시 스캔</button>
       </div>`;
-  } else if (pending) {
-    body = `
-      <h3>사진에서는 '${esc(pending.recognized)}'</h3>
-      ${pending.options.map((name) => `<button class="card product pick" data-name="${esc(name)}"><b>${esc(name)}</b></button>`).join("")}
-      <button class="ghost" id="create-new" style="width:100%">새 제품으로 등록</button>`;
   } else {
     body = `
       ${live ? `
@@ -879,16 +1038,17 @@ function renderCamera() {
           <div class="guide"><i></i></div>
         </div>
         <div class="actions" style="margin-top:10px">
-          <button class="primary" id="snap">이 화면으로 사진 분석</button>
+          <button class="primary" id="snap">이 화면으로 성분표 읽기</button>
           <button class="ghost" id="cam-off">카메라 끄기</button>
         </div>
       ` : `
         <button class="shot" id="cam-on" ${cameraSupported() ? "" : "disabled"}>바코드 스캔 시작<br><span class="sub">${cameraSupported() ? "카메라로 바코드를 비추면 바로 찾습니다" : "https 주소에서만 카메라를 쓸 수 있습니다"}</span></button>
       `}
-      <button class="ghost" id="pick-file" style="width:100%;margin-top:10px">사진 찍기 · 앨범에서 고르기</button>
+      <button class="ghost" id="pick-file" style="width:100%;margin-top:10px">영양성분표 찍기 · 앨범에서 고르기</button>
       <div class="card" style="margin-top:12px">
-        <p><b>바코드</b>는 인터넷·키 없이 바로 찾습니다. 처음 보는 바코드는 한 번만 라면을 골라 연결하세요.</p>
-        <p class="sub"><b>사진 분석</b>은 앞면과 영양성분표를 Gemini로 읽어 목록에 없는 라면도 등록합니다. '나' 탭에 키가 있어야 합니다.</p>
+        <p><b>바코드</b> → 이 휴대폰 DB → Open Food Facts(무료) 순서로 찾습니다.</p>
+        <p class="sub">없으면 <b>영양성분표</b>를 찍으세요. 글자는 이 휴대폰 안에서 읽고(무료), 확인·수정 후 저장하면 계속 남습니다.</p>
+        <p class="sub">Gemini는 정 안 읽힐 때만 쓰는 선택 기능입니다('나' 탭에서 켜기).</p>
       </div>`;
   }
   $("main").innerHTML = `
@@ -898,6 +1058,7 @@ function renderCamera() {
   $("file").onchange = () => {
     const file = $("file").files[0];
     if (file) analyzePhoto(file);
+    else state.photoFor = null;
   };
   if (live) {
     $("video").srcObject = cam.stream;
@@ -906,14 +1067,12 @@ function renderCamera() {
   }
   if ($("cam-on")) $("cam-on").onclick = startCamera;
   if ($("pick-file")) $("pick-file").onclick = () => $("file").click();
-  $("main").querySelectorAll(".pick").forEach((button) => {
-    button.onclick = () => finishPhoto(pending.result, button.dataset.name, false);
-  });
-  if ($("create-new")) $("create-new").onclick = () => createFromResult(pending.result);
+  if (review) bindReview();
   if (link) {
     $("link-q").addEventListener("input", (event) => { link.query = event.target.value; renderLinking(); });
     renderLinking();
-    $("link-photo").onclick = () => { state.linking = null; $("file").click(); };
+    $("link-photo").onclick = () => { state.photoFor = { barcode: link.barcode, draft: link.draft }; $("file").click(); };
+    $("link-manual").onclick = () => openReview(link.draft || {}, { source: "manual", barcode: link.barcode, basis: "포장 1개 전체 기준으로 입력" });
     $("link-cancel").onclick = () => { state.linking = null; startCamera(); };
   }
 }
@@ -939,9 +1098,11 @@ function renderSettings() {
       ${allergies.map((name) => `<button class="${selected.has(name) ? "on" : ""}" data-allergy="${esc(name)}">${esc(name)}</button>`).join("")}
     </div>
 
-    <h3>사진 분석 (Gemini)</h3>
+    <h3>Gemini (선택)</h3>
     <div class="card">
-      <p class="sub">Google(aistudio.google.com)에서 받은 'AIza'로 시작하는 키를 넣으세요. 키는 이 휴대폰에만 저장되고, 사진을 분석할 때 Google에만 보냅니다.</p>
+      <p class="sub">기본은 돈이 들지 않습니다: 바코드 → Open Food Facts → 휴대폰 안 글자 인식. Gemini는 성분표가 정 안 읽힐 때 버튼을 눌러야만 쓰고, 무료 티어 Flash-Lite 모델만 부릅니다.</p>
+      <label class="toggle"><input type="checkbox" id="gemini-on" ${localStorage.getItem(STORE.geminiOn) === "1" ? "checked" : ""}> 확인 화면에 'Gemini로 다시 읽기' 버튼 보이기</label>
+      <p class="sub">Google(aistudio.google.com)에서 받은 'AIza'로 시작하는 키를 넣으세요. 키는 이 휴대폰에만 저장되고, 버튼을 누를 때만 사진이 Google로 갑니다.</p>
       <input class="input" id="gemini-key" type="password" autocomplete="off" placeholder="${hasKey ? "저장됨 · 바꾸려면 새 키 입력" : "AIza..."}">
       <div class="actions" style="margin-top:8px">
         <button class="primary" id="key-save">키 저장</button>
@@ -993,6 +1154,11 @@ function renderSettings() {
     localStorage.setItem(STORE.key, value);
     toast(value.startsWith("AIza") ? "키를 저장했습니다." : "저장했지만 보통 키는 'AIza'로 시작합니다. 확인해 주세요.");
     renderSettings();
+  };
+  $("gemini-on").onchange = (event) => {
+    if (event.target.checked) localStorage.setItem(STORE.geminiOn, "1");
+    else localStorage.removeItem(STORE.geminiOn);
+    toast(event.target.checked ? (hasKey ? "Gemini 버튼을 켰습니다." : "켰습니다. 아래에 키도 넣어야 버튼이 보입니다.") : "Gemini를 껐습니다.");
   };
   $("key-clear").onclick = () => { localStorage.removeItem(STORE.key); toast("키를 지웠습니다."); renderSettings(); };
   $("backup").onclick = () => {
