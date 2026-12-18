@@ -68,10 +68,48 @@ function linkBarcode(code, name) {
   return true;
 }
 function findItem(name) { return state.items.find((item) => item.name === name) || null; }
+
+/* ---------- 이상치 검증 ----------
+   - 1개 열량 100~1200kcal, 나트륨 100~4500mg 밖이면 '확인 필요'.
+   - 수동검증이 아닌 항목이 '1개' 무게인데 열량이 g당 3.2kcal 미만이면(건면 기준 4~5.5) 100g 값이 들어온 것으로 보고
+     무게/100 배로 환산한 뒤 '100g 환산' 표시. 생면·우동·냉면처럼 원래 묽은 면은 제외. */
+const RANGE = { kcal: [100, 1200], na: [100, 4500] };
+const NUTRI_KEYS = ["kcal", "na", "carbo", "sugar", "fat", "sat_fat", "trans", "chol", "pro", "fiber"];
+function rangeIssues(values) {
+  const out = [];
+  for (const [key, [lo, hi]] of Object.entries(RANGE)) {
+    const v = values[key];
+    if (v == null || v === "") continue;
+    if (Number(v) < lo || Number(v) > hi) out.push(`${key === "kcal" ? "열량" : "나트륨"} ${Math.round(v)} (정상 ${lo}~${hi})`);
+  }
+  return out;
+}
+function auditItem(raw) {
+  const item = Object.assign({}, raw);
+  const reasons = [];
+  let converted = false;
+  const verified = !item.source && !item.custom;
+  const per100 = /\(100g당\)\s*$/.test(item.name);
+  const wet = /우동|생면|냉면|숙면|쌀국수|면사리|볶음|야끼|udon|fresh|chilled|soba|wok|yakisoba|焼そば|cooked|ready/i.test(item.name);
+  // 100g당 건면 값(300~550kcal)이 1개 무게(110g 이상)에 그대로 들어온 경우만 환산한다.
+  if (!verified && !per100 && !wet && item.weight >= 110 && item.kcal >= 300 && item.kcal <= 550 && item.kcal / item.weight < 3.2) {
+    const k = item.weight / 100;
+    for (const key of NUTRI_KEYS) if (item[key] != null) item[key] = key === "kcal" || key === "na" || key === "chol" ? Math.round(item[key] * k) : Math.round(item[key] * k * 10) / 10;
+    converted = true;
+  }
+  reasons.push(...rangeIssues(item));
+  // 스프를 뺀 면만의 값이거나 조리 후 100g 값일 때 흔한 패턴: 즉석면은 보통 100g당 나트륨 800mg 이상.
+  if (!verified && item.na != null && item.weight && item.na / item.weight * 100 < 400 && !reasons.length) reasons.push(`나트륨이 낮음(100g당 ${Math.round(item.na / item.weight * 100)}mg · 스프 제외 값 의심)`);
+  if (item.kcal == null) reasons.push("열량 정보 없음");
+  if (item.na == null) reasons.push("나트륨 정보 없음");
+  Object.defineProperty(item, "_audit", { value: { converted, check: reasons.length > 0, reasons }, enumerable: false });
+  return item;
+}
+
 function rebuildItems() {
   const custom = loadJSON(STORE.custom, []);
   const names = new Set(custom.map((item) => item.name));
-  state.items = [...state.base.items.filter((item) => !names.has(item.name)), ...custom];
+  state.items = [...state.base.items.filter((item) => !names.has(item.name)), ...custom].map(auditItem);
   const order = state.base.countries;
   state.items.sort((a, b) => {
     const ca = order.indexOf(a.country) < 0 ? 99 : order.indexOf(a.country);
@@ -110,14 +148,30 @@ function renderNav() {
   });
 }
 
+/* 라이트(기본) ↔ 다크. index.html 이 첫 그리기 전에 저장값을 적용한다. */
+const THEME_KEY = "ramen-theme";
+function themeButton() {
+  const dark = document.documentElement.dataset.theme === "dark";
+  return `<button class="theme-btn" id="theme" aria-label="${dark ? "라이트 모드" : "다크 모드"}" title="${dark ? "라이트 모드" : "다크 모드"}">${A.icon(dark ? "sun" : "moon")}</button>`;
+}
+function toggleTheme() {
+  const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+  document.documentElement.dataset.theme = next;
+  localStorage.setItem(THEME_KEY, next);
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.content = next === "dark" ? "#14161a" : "#f6f7f9";
+  renderTop();
+}
+
 function renderTop() {
   if (state.view === "detail" && state.report) {
     $("top").innerHTML = `
       <div class="brand">
         <button class="back" id="back">${A.icon("back")}목록</button>
-        <span class="badge">${esc(state.report.country)} · ${esc(state.report.form)}</span>
+        <span class="top-right"><span class="badge">${esc(state.report.country)} · ${esc(state.report.form)}</span>${themeButton()}</span>
       </div>`;
     $("back").onclick = () => { state.view = "list"; render(); };
+    $("theme").onclick = toggleTheme;
     return;
   }
   const p = state.profile;
@@ -126,82 +180,114 @@ function renderTop() {
   const badge = state.view === "camera"
     ? `<span class="badge ok">API 0원</span>`
     : `<span class="badge">${esc(p.sex)} · ${esc(p.age.split(" ")[0])}${p.condition !== "없음" ? ` · ${esc(p.condition)}` : ""} · Na ${ref.na.toLocaleString("ko-KR")}</span>`;
-  $("top").innerHTML = `<div class="brand"><h1>${titles[state.view] || titles.list}</h1>${badge}</div>`;
+  $("top").innerHTML = `<div class="brand"><h1>${titles[state.view] || titles.list}</h1><span class="top-right">${badge}${themeButton()}</span></div>`;
+  $("theme").onclick = toggleTheme;
 }
 
-/* ---------- 목록 ---------- */
+/* ---------- 목록: 조회 도구형 ---------- */
+const SORTS = [["na", "나트륨 낮은순"], ["kcal", "열량 낮은순"], ["name", "이름순"]];
+
 function filteredItems() {
   const q = state.query.trim().toLowerCase();
   const mine = new Set(state.profile.allergies || []);
-  return state.items.filter((item) => {
+  const list = state.items.filter((item) => {
     if (state.country !== "전체" && item.country !== state.country) return false;
     if (state.form !== "전체" && item.form !== state.form) return false;
-    if (q && !`${item.name} ${item.brand}`.toLowerCase().includes(q)) return false;
+    if (q && !`${item.name} ${item.brand} ${item.barcode || ""}`.toLowerCase().includes(q)) return false;
     if (state.hideAllergy && (item.allergy || []).some((name) => mine.has(name))) return false;
     return true;
   });
+  // 값이 없는(null) 제품은 숫자 정렬에서 맨 뒤로 보낸다.
+  const key = state.sort || "na";
+  if (key === "name") list.sort((a, b) => a.name.localeCompare(b.name, "ko"));
+  else {
+    const bad = (item) => (item[key] == null ? 2 : item._audit && item._audit.check ? 1 : 0);  // 확인 필요·빈 값은 뒤로
+    list.sort((a, b) => bad(a) - bad(b) || (a[key] || 0) - (b[key] || 0) || a.name.localeCompare(b.name, "ko"));
+  }
+  return list;
 }
 
-function productCard(item) {
+// 출처 배지: 이 숫자를 얼마나 믿어도 되는지
+function srcBadge(item) {
+  if (item.custom) return `<span class="src mine">내 DB</span>`;
+  if (item.source === "off") return `<span class="src off">OFF</span>`;
+  if (item.source === "mfds") return `<span class="src mfds">식약처</span>`;
+  return `<span class="src manual">수동검증</span>`;
+}
+
+function auditBadges(item) {
+  const a = item._audit || {};
+  return `${a.converted ? `<span class="chk">100g 환산</span>` : ""}${a.check ? `<span class="chk" title="${esc(a.reasons.join(" · "))}">확인 필요</span>` : ""}`;
+}
+
+function productRow(item) {
+  const limit = state.refNa || 2000;
+  const pct = item.na == null ? null : Math.round((item.na / limit) * 100);
+  const lv = pct == null ? "na" : pct > 100 ? "bad" : pct > 60 ? "warn" : "ok";
   const allergy = hitsAllergy(item);
-  const width = Math.min(100, Math.round((item.na / 2000) * 100));
-  const heat = width >= 90 ? "over" : width >= 75 ? "hot" : "";
+  const weight = item.weight ? `${Math.round(item.weight)}g` : "";
   return `
-    <button class="card product" data-name="${esc(item.name)}">
-      <b>${esc(item.name)}</b>
-      <div class="meta">
-        <span class="pill">${esc(item.country)}</span>
-        <span class="pill">${esc(item.form)}</span>
-        <span class="pill">${esc(item.spiciness)}</span>
-        ${item.custom ? `<span class="pill">내가 등록</span>` : ""}
-        ${allergy.length ? `<span class="badge bad">${A.icon("alert")}${esc(allergy.join(", "))}</span>` : ""}
-      </div>
-      <div class="nums"><span><b>${Math.round(item.kcal)}</b> kcal</span><span>Na <b>${Math.round(item.na).toLocaleString("ko-KR")}</b> mg</span></div>
-      <div class="bar"><i class="${heat}" style="width:${width}%"></i></div>
+    <button class="rowi" data-name="${esc(item.name)}">
+      <span class="nm">
+        <b>${esc(item.name.replace(/\s*\((?:[\d.]+g|100g당)\)\s*$/, ""))}</b>
+        <span class="sub2">${srcBadge(item)}${auditBadges(item)}<span>${esc(item.brand || "-")}${weight ? ` · ${weight}` : ""} · <span class="ctry">${esc(item.country)}</span>${item.form === "컵라면" ? " · 컵" : ""}</span>${allergy.length ? `<span class="flag">${esc(allergy.join(","))}</span>` : ""}</span>
+      </span>
+      <span class="num">${item.kcal == null ? "-" : Math.round(item.kcal)}<small>kcal</small></span>
+      <span class="num">${item.na == null ? "-" : Math.round(item.na).toLocaleString("ko-KR")}<small>mg</small></span>
+      <span class="pct ${lv}">${pct == null ? "-" : `${pct}%`}</span>
+      <span class="mini"><i class="${lv}" style="width:${pct == null ? 0 : Math.min(100, pct)}%"></i></span>
     </button>`;
 }
 
 function renderList() {
-  const countries = ["전체", ...state.countries];
-  const forms = ["전체", "봉지라면", "컵라면"];
+  const p = state.profile;
+  state.refNa = E.adjustedRef(p.sex, p.age, p.condition).na;
   $("main").innerHTML = `
-    <input class="search" id="q" placeholder="이름이나 제조사" value="${esc(state.query)}" enterkeyhint="search">
-    <div class="chips" id="countries">
-      ${countries.map((name) => `<button class="${state.country === name ? "on" : ""}" data-country="${esc(name)}">${esc(name)}</button>`).join("")}
-    </div>
-    <div class="chips" id="forms">
-      ${forms.map((name) => `<button class="${state.form === name ? "on" : ""}" data-form="${esc(name)}">${esc(name)}</button>`).join("")}
-      ${(state.profile.allergies || []).length ? `<button class="${state.hideAllergy ? "on" : ""}" id="hide-allergy">내 알레르기 숨김</button>` : ""}
-    </div>
-    <div id="results"></div>`;
+    <div class="lookup">
+      <input class="search" id="q" placeholder="제품명 · 제조사 · 바코드" value="${esc(state.query)}" enterkeyhint="search">
+      <div class="filterbar" id="filters">
+        <select id="f-country" aria-label="국가">${["전체", ...state.countries].map((c) => `<option value="${esc(c)}" ${state.country === c ? "selected" : ""}>${c === "전체" ? "전체 국가" : esc(c)}</option>`).join("")}</select>
+        <select id="f-form" aria-label="종류">${[["전체", "봉지·컵"], ["봉지라면", "봉지"], ["컵라면", "컵"]].map(([v, l]) => `<option value="${v}" ${state.form === v ? "selected" : ""}>${l}</option>`).join("")}</select>
+        <select id="f-sort" aria-label="정렬">${SORTS.map(([v, l]) => `<option value="${v}" ${(state.sort || "na") === v ? "selected" : ""}>${l}</option>`).join("")}</select>
+      </div>
+      <div id="results"></div>
+    </div>`;
   // 검색창은 다시 만들지 않는다. 다시 만들면 한글 조합이 끊긴다.
   $("q").addEventListener("input", (event) => { state.query = event.target.value; renderResults(); });
+  $("f-country").onchange = (event) => { state.country = event.target.value; renderResults(); };
+  $("f-form").onchange = (event) => { state.form = event.target.value; renderResults(); };
+  $("f-sort").onchange = (event) => { state.sort = event.target.value; renderResults(); };
   renderResults();
-  $("countries").onclick = (event) => {
-    const button = event.target.closest("button");
-    if (!button) return;
-    state.country = button.dataset.country;
-    renderList();
-  };
-  $("forms").onclick = (event) => {
-    const button = event.target.closest("button");
-    if (!button) return;
-    if (button.id === "hide-allergy") state.hideAllergy = !state.hideAllergy;
-    else state.form = button.dataset.form;
-    renderList();
-  };
 }
 
-function renderResults() {
+// 수천 개도 가볍게: 60개씩 그리고 '더 보기'로 이어 붙인다. 필터·검색이 바뀌면 처음부터.
+const PAGE = 60;
+function renderResults(more) {
   const items = filteredItems();
+  const key = `${state.query}|${state.country}|${state.form}|${state.hideAllergy}|${state.sort}`;
+  if (!more || state.listKey !== key) { state.listKey = key; state.listShown = PAGE; }
+  else state.listShown += PAGE;
+  const shown = items.slice(0, state.listShown);
+  const withNa = items.filter((item) => item.na != null);
+  const avgNa = withNa.length ? Math.round(withNa.reduce((s, item) => s + item.na, 0) / withNa.length) : 0;
+  const checks = items.filter((item) => item._audit && item._audit.check).length;
+  const hasAllergy = (state.profile.allergies || []).length;
   $("results").innerHTML = `
-    <p class="sub">${items.length}개</p>
-    ${items.map(productCard).join("") || `<div class="empty">조건에 맞는 라면이 없습니다.</div>`}`;
-  $("results").querySelectorAll(".product").forEach((button) => {
+    <div class="summary">
+      <span><b>${items.length.toLocaleString("ko-KR")}</b>개</span>
+      <span>평균 Na <b>${avgNa.toLocaleString("ko-KR")}</b>mg</span>
+      ${checks ? `<span>확인 필요 <b>${checks}</b></span>` : ""}
+      ${hasAllergy ? `<button class="tog r ${state.hideAllergy ? "on" : ""}" id="hide-allergy" style="height:22px;padding:0 7px;border:1px solid var(--line);border-radius:5px;background:transparent;font-size:11px;color:inherit">알레르기 제외</button>` : `<span class="r">기준 ${state.refNa.toLocaleString("ko-KR")}mg</span>`}
+    </div>
+    <div class="colhead"><span>제품</span><span>열량</span><span>나트륨</span><span>1일</span></div>
+    <div class="rows">${shown.map(productRow).join("") || `<div class="empty">조건에 맞는 제품 없음</div>`}</div>
+    ${items.length > shown.length ? `<button class="ghost block" id="more" style="margin-top:10px">더 보기 · ${(items.length - shown.length).toLocaleString("ko-KR")}</button>` : ""}`;
+  $("results").querySelectorAll(".rowi").forEach((button) => {
     button.onclick = () => openProduct(button.dataset.name);
   });
+  if ($("more")) $("more").onclick = () => renderResults(true);
+  if ($("hide-allergy")) $("hide-allergy").onclick = () => { state.hideAllergy = !state.hideAllergy; renderResults(); };
 }
-
 /* ---------- 상세 분석 ---------- */
 function metric(label, value, unit, percent, level) {
   return `
@@ -257,8 +343,15 @@ function renderDetail() {
     ? day.done.find((meal) => meal.id === state.justSaved.id) : null;
   const baseNa = day.na - (logged ? logged.na || 0 : 0);
   const baseKcal = day.kcal - (logged ? logged.kcal || 0 : 0);
-  const brief = A.briefDetail(report, Object.assign(ctx, { todayNa: baseNa, todayKcal: baseKcal }));
-  const sim = A.simulate(report, { ref: ctx.ref, todayNa: baseNa });
+  // 해외 OFF 제품은 열량·나트륨이 비어(null) 있을 수 있다. 0으로 계산하지 않고 '정보 없음'으로 보여 준다.
+  const src = findItem(report.name) || {};
+  const noNa = src.na == null;
+  const noKcal = src.kcal == null;
+  const brief = noNa
+    ? [{ level: "warn", text: "나트륨 정보 없음 · 포장 영양성분표를 찍어 보완하면 분석됩니다." }]
+      .concat(A.allergyHits(report.allergy, ctx.mine).length ? [{ level: "bad", text: `알레르기 주의: ${A.allergyHits(report.allergy, ctx.mine).join(", ")} 포함.` }] : [])
+    : A.briefDetail(report, Object.assign(ctx, { todayNa: baseNa, todayKcal: baseKcal }));
+  const sim = noNa ? null : A.simulate(report, { ref: ctx.ref, todayNa: baseNa });
   const allergyHit = A.allergyHits(report.allergy, ctx.mine);
   const source = note && note.created ? "새로 저장" : note && note.barcode ? `바코드 ${note.barcode}` : "";
   $("main").innerHTML = `
@@ -270,25 +363,28 @@ function renderDetail() {
         <span class="pill">${esc(report.spiciness)}</span>
         ${source ? `<span class="badge ok">${esc(source)}</span>` : ""}
         ${logged ? `<span class="badge ok">${esc(logged.category)} 기록됨</span>` : ""}
+        ${srcBadge(src)}${auditBadges(src)}
       </div>
+      ${src._audit && src._audit.check ? `<div class="warnbox" style="margin:8px 0 0">확인 필요 · ${esc(src._audit.reasons.join(" · "))}</div>` : ""}
+      ${src._audit && src._audit.converted ? `<div class="tip" style="margin:8px 0 0">100g 기준 값으로 보여 ${Math.round(src.weight)}g 1개 기준으로 환산했습니다.</div>` : ""}
       ${allergyHit.length ? `<div class="alert-bad">${A.icon("alert")}알레르기 충돌 · ${esc(allergyHit.join(", "))}</div>` : ""}
       <div class="hero">
-        <div class="ring" style="--p:${Math.min(na, 100)};--c:${color}">
-          <span><strong>${na}%</strong><em>NA</em></span>
+        <div class="ring" style="--p:${noNa ? 0 : Math.min(na, 100)};--c:${color}">
+          <span><strong>${noNa ? "?" : `${na}%`}</strong><em>NA</em></span>
         </div>
         <div>
-          <div class="big">${report.values.na.toLocaleString("ko-KR")}<small>mg</small></div>
+          <div class="big">${noNa ? "정보 없음" : `${report.values.na.toLocaleString("ko-KR")}<small>mg</small>`}</div>
           <p class="sub">기준 ${report.profile.na_limit.toLocaleString("ko-KR")}mg · ${esc(report.grams)}g · x${report.portion.toFixed(1)}</p>
           ${baseNa ? `<p class="sub">오늘 누적 ${Math.round(baseNa).toLocaleString("ko-KR")}mg${logged ? " (이 기록 제외)" : ""}</p>` : ""}
         </div>
       </div>
     </article>
     ${A.render(brief, "에이전트 브리핑")}
-    ${A.renderSim(sim)}
+    ${sim ? A.renderSim(sim) : ""}
     <label class="field" id="portion-label">섭취량 · x${Number(p.portion).toFixed(1)}</label>
     <input class="range" id="portion" type="range" min="0.3" max="1.5" step="0.1" value="${p.portion}">
     <div class="metrics">
-      ${metric("열량", report.values.kcal, "kcal", report.percents.kcal, report.levels.kcal)}
+      ${noKcal ? metric("열량", "-", "kcal", "", "정보 없음") : metric("열량", report.values.kcal, "kcal", report.percents.kcal, report.levels.kcal)}
       ${metric("탄수화물", report.values.carbo, "g", report.percents.carbo, report.levels.carbo)}
       ${metric("포화지방", report.values.sat_fat, "g", report.percents.sat_fat, report.levels.sat_fat)}
       ${metric("당류", report.values.sugar, "g", report.percents.sugar, report.levels.sugar)}
@@ -1098,6 +1194,7 @@ function reviewBody() {
   const r = state.review;
   const d = r.draft;
   const doubtful = new Set(r.doubtful || []);
+  for (const key of Object.keys(RANGE)) if (rangeIssues({ [key]: d[key] }).length) doubtful.add(key);
   const matches = reviewMatches(d.name, d.form);
   const val = (v) => (v == null ? "" : esc(v));
   const countries = state.base.countries;
