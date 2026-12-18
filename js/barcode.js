@@ -192,7 +192,7 @@
 
   /* source: video, img, canvas. crop 은 가운데 일부만 읽을 때 비율로 준다(예: {x:.05,y:.25,w:.9,h:.5}).
      긴 변을 maxSide 로 줄여서 읽는다. */
-  function readFrom(source, maxSide, crop, diag) {
+  function readFrom(source, maxSide, crop, diag, retry) {
     const fullW = source.videoWidth || source.naturalWidth || source.width;
     const fullH = source.videoHeight || source.naturalHeight || source.height;
     if (!fullW || !fullH) return null;
@@ -212,18 +212,34 @@
     ctx.imageSmoothingQuality = "high";
     ctx.drawImage(source, sx, sy, w, h, 0, 0, cw, ch);
     const rgba = ctx.getImageData(0, 0, cw, ch).data;
-    const gray = new Uint8ClampedArray(cw * ch);
-    for (let i = 0, j = 0; i < gray.length; i += 1, j += 4) {
-      gray[i] = (rgba[j] * 299 + rgba[j + 1] * 587 + rgba[j + 2] * 114) / 1000;
+    const gray = window.RamenEnhance.toGray(rgba, cw * ch);
+    // 원본 → (실패 시) 대비 보정 → CLAHE → 적응 이진화, 최대 3회 재시도. 시도마다 걸린 ms를 남긴다.
+    const passes = [];
+    const stats = diag ? newStats() : null;
+    let t0 = performance.now();
+    let code = readGray(gray, cw, ch, 48, stats);
+    passes.push({ label: "원본", ok: !!code, ms: performance.now() - t0 });
+    const retries = retry === false ? [] : window.RamenEnhance.PASSES;
+    const cache = {};
+    let used = "원본";
+    for (let k = 0; !code && k < retries.length; k += 1) {
+      t0 = performance.now();
+      const pass = retries[k];
+      code = readGray(pass.make(gray, cw, ch, cache), cw, ch, 48, null);
+      passes.push({ label: pass.label, ok: !!code, ms: performance.now() - t0 });
+      if (code) used = pass.label;
     }
-    if (!diag) return readGray(gray, cw, ch);
-    const stats = newStats();
+    if (!diag) return code;
     let glare = 0;
     for (let i = 0; i < gray.length; i += 7) if (gray[i] >= 254) glare += 1;  // 하얗게 날아간(포화된) 점만 센다
     stats.glare = glare / Math.ceil(gray.length / 7);
     stats.size = `${cw}x${ch}`;
-    const code = readGray(gray, cw, ch, 48, stats);
-    Object.assign(diag, stats, { code, reason: explain(stats, code) });
+    const reason = explain(stats, code);
+    Object.assign(diag, stats, {
+      code, passes, used,
+      ms: passes.reduce((s, p) => s + p.ms, 0),
+      reason: code && used !== "원본" ? `성공 (${used})` : reason,
+    });
     return code;
   }
 

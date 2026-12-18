@@ -107,14 +107,18 @@
     return tesseractLoading;
   }
 
+  let progressCb = null;
+  let progressTag = "";
+
   async function getWorker(onProgress) {
+    progressCb = onProgress || null;
     if (worker) return worker;
     const T = await loadTesseract();
     worker = await T.createWorker(["kor", "eng"], 1, {
       logger: (m) => {
-        if (!onProgress || !m) return;
-        if (m.status === "recognizing text") onProgress(`글자 읽는 중 ${Math.round((m.progress || 0) * 100)}%`);
-        else if (/loading|download/i.test(m.status || "")) onProgress(`글자 인식 데이터 준비 중 ${Math.round((m.progress || 0) * 100)}% (처음 한 번만)`);
+        if (!progressCb || !m) return;
+        if (m.status === "recognizing text") progressCb(`${progressTag}글자 읽는 중 ${Math.round((m.progress || 0) * 100)}%`);
+        else if (/loading|download/i.test(m.status || "")) progressCb(`인식 데이터 준비 ${Math.round((m.progress || 0) * 100)}% (최초 1회)`);
       },
     });
     return worker;
@@ -212,11 +216,48 @@
     return out;
   }
 
-  async function recognize(img, onProgress) {
+  /* 원본(흑백+스트레칭)으로 먼저 읽고, 점수가 enough 미만이면 CLAHE → 적응 이진화 → 강한 이진화로 최대 3회 다시 읽는다.
+     opts.score(text) 가 가장 높은 결과를 고른다. 반환: { text, passes:[{label, ok, ms, score}], used } */
+  async function recognize(img, onProgress, opts) {
+    opts = opts || {};
+    const score = opts.score || ((text) => text.replace(/\s/g, "").length);
+    const enough = opts.enough == null ? Infinity : opts.enough;
     const w = await getWorker(onProgress);
-    const canvas = prepare(img);
-    const { data } = await w.recognize(rotate(canvas, estimateSkew(canvas)));
-    return (data && data.text) || "";
+    const base = prepare(img);
+    const angle = estimateSkew(base);
+    const width = base.width;
+    const height = base.height;
+    const cache = {};
+    let gray = null;
+    const grayOf = () => {
+      if (gray) return gray;
+      const d = base.getContext("2d", { willReadFrequently: true }).getImageData(0, 0, width, height).data;
+      gray = new Uint8ClampedArray(width * height);
+      for (let i = 0, j = 0; i < gray.length; i += 1, j += 4) gray[i] = d[j];
+      return gray;
+    };
+    const X = window.RamenEnhance;
+    const variants = [
+      { label: "원본", make: () => base },
+      { label: "CLAHE", make: () => X.grayToCanvas(cache.clahe = cache.clahe || X.clahe(grayOf(), width, height), width, height) },
+      { label: "적응 이진화", make: () => X.grayToCanvas(X.adaptive(cache.clahe = cache.clahe || X.clahe(grayOf(), width, height), width, height, null, 10), width, height) },
+      { label: "강한 이진화", make: () => X.grayToCanvas(X.adaptive(grayOf(), width, height, Math.round(Math.min(width, height) / 8) | 1, 15), width, height) },
+    ];
+    const passes = [];
+    let best = null;
+    for (let k = 0; k < variants.length; k += 1) {
+      const v = variants[k];
+      const t0 = performance.now();
+      progressTag = k ? `${v.label} 재시도 · ` : "";
+      const { data } = await w.recognize(rotate(v.make(), angle));
+      const text = (data && data.text) || "";
+      const s = score(text);
+      passes.push({ label: v.label, ok: s >= enough, ms: performance.now() - t0, score: s });
+      if (!best || s > best.score) best = { text, score: s, label: v.label };
+      if (s >= enough) break;
+    }
+    progressTag = "";
+    return { text: best.text, passes, used: best.label };
   }
 
   /* ---------- 영양성분표 정규식 파싱 ---------- */
@@ -459,15 +500,97 @@
           if (label.length < 2 || label.length > 12) continue;
           if ((KEYS[key] && KEYS[key].test(label)) || Object.values(LABEL).includes(label)) break;
           L.aliases[label] = key;
-          rule = `'${label}'를 ${LABEL[key]}로 기억`;
+          rule = `'${label}'${josa(label, "을", "를")} ${LABEL[key]}${josa(LABEL[key], "으로", "로")} 기억`;
           break;
         }
       }
-      L.history.unshift({ at: new Date().toISOString().slice(0, 10), key, got: got == null ? null : got, fixed: want, rule });
+      const now = new Date();
+      L.history.unshift({ at: `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`, key, got: got == null ? null : got, raw: raw || "", fixed: want, rule });
       if (rule) notes.push(`${LABEL[key]}: ${rule}`);
     }
     L.history = L.history.slice(0, 60);
     return { learned: L, notes };
+  }
+
+  // 받침이 있으면 a, 없으면 b. 영문·숫자로 끝나면 받침 없는 쪽으로 본다(단, 'ㄹ' 받침 + 으로/로 는 '로').
+  function josa(word, a, b) {
+    const ch = String(word || "").trim().slice(-1);
+    if (/\d/.test(ch)) {
+      // 영·일·삼·육·칠·팔은 받침이 있고, 그중 일·칠·팔은 ㄹ 받침이다.
+      if (!"013678".includes(ch)) return b;
+      return a === "으로" && "178".includes(ch) ? b : a;
+    }
+    const code = ch.charCodeAt(0) - 0xac00;
+    if (code < 0 || code > 11171) return b;
+    const jong = code % 28;
+    if (!jong) return b;
+    if (a === "으로" && jong === 8) return b;
+    return a;
+  }
+
+  /* 학습 규칙을 사람이 볼 수 있는 목록으로. id 로 개별 삭제한다. */
+  function listRules(learned) {
+    const L = Object.assign(emptyLearned(), learned || {});
+    const example = (key, test) => L.history.find((h) => h.key === key && test(h));
+    const rules = [];
+    for (const [label, key] of Object.entries(L.aliases)) {
+      const h = example(key, (x) => (x.rule || "").startsWith(`'${label}'`));
+      rules.push({
+        id: `alias:${label}`, type: "라벨", key, field: LABEL[key] || key,
+        text: `'${label}'${josa(label, "을", "를")} ${LABEL[key] || key}${josa(LABEL[key] || key, "으로", "로")} 인식`,
+        example: h ? `${h.at} · ${h.fixed}${UNIT[key] || ""}` : "",
+      });
+    }
+    for (const [key, map] of Object.entries(L.suffix)) {
+      for (const [suf, count] of Object.entries(map)) {
+        const h = example(key, (x) => (x.rule || "").startsWith(`끝 '${suf}'`));
+        const raw = h && h.raw ? h.raw : `${h ? h.fixed : "N"}${suf}`;
+        rules.push({
+          id: `suffix:${key}:${suf}`, type: "끝자리", key, field: LABEL[key] || key, count,
+          text: `${LABEL[key] || key}${josa(LABEL[key] || key, "을", "를")} ${raw}${josa(raw, "으로", "로")} 읽던 패턴 → ${h ? h.fixed : `끝 '${suf}' 제거`} 보정`,
+          example: `끝 '${suf}' 제거 · ${count}회`,
+        });
+      }
+    }
+    for (const [key, count] of Object.entries(L.decimal)) {
+      const h = example(key, (x) => x.rule === "소수점이 빠짐");
+      rules.push({
+        id: `decimal:${key}`, type: "소수점", key, field: LABEL[key] || key, count,
+        text: h ? `${LABEL[key] || key}${josa(LABEL[key] || key, "을", "를")} ${h.raw || h.got}${josa(String(h.raw || h.got), "으로", "로")} 읽던 패턴 → ${h.fixed} 보정` : `${LABEL[key] || key} 소수점 복원`,
+        example: `÷10 · ${count}회`,
+      });
+    }
+    return rules;
+  }
+
+  function forgetRule(learned, id) {
+    const L = JSON.parse(JSON.stringify(Object.assign(emptyLearned(), learned || {})));
+    const [type, a, b] = id.split(":");
+    if (type === "alias") delete L.aliases[a];
+    if (type === "suffix" && L.suffix[a]) { delete L.suffix[a][b]; if (!Object.keys(L.suffix[a]).length) delete L.suffix[a]; }
+    if (type === "decimal") delete L.decimal[a];
+    return L;
+  }
+
+  // 다른 기기에서 가져온 학습을 합친다: 별칭은 합집합(내 것 우선), 횟수는 큰 쪽, 기록은 이어 붙여 중복 제거.
+  function mergeLearned(mine, theirs) {
+    const A = Object.assign(emptyLearned(), mine || {});
+    const B = Object.assign(emptyLearned(), theirs || {});
+    const out = { aliases: Object.assign({}, B.aliases, A.aliases), suffix: {}, decimal: {}, history: [] };
+    for (const key of new Set([...Object.keys(A.suffix), ...Object.keys(B.suffix)])) {
+      out.suffix[key] = {};
+      for (const suf of new Set([...Object.keys(A.suffix[key] || {}), ...Object.keys(B.suffix[key] || {})])) {
+        out.suffix[key][suf] = Math.max((A.suffix[key] || {})[suf] || 0, (B.suffix[key] || {})[suf] || 0);
+      }
+    }
+    for (const key of new Set([...Object.keys(A.decimal), ...Object.keys(B.decimal)])) out.decimal[key] = Math.max(A.decimal[key] || 0, B.decimal[key] || 0);
+    const seen = new Set();
+    for (const h of [...A.history, ...B.history]) {
+      const sig = `${h.at}|${h.key}|${h.got}|${h.fixed}`;
+      if (!seen.has(sig)) { seen.add(sig); out.history.push(h); }
+    }
+    out.history = out.history.slice(0, 60);
+    return out;
   }
 
   function learnedCount(learned) {
@@ -476,5 +599,5 @@
     return Object.keys(learned.aliases || {}).length + suf + Object.keys(learned.decimal || {}).length;
   }
 
-  window.RamenSources = { lookupOFF, offToDraft, recognize, parseNutrition, normalize, loadTesseract, learnFromCorrection, learnedCount, emptyLearned };
+  window.RamenSources = { lookupOFF, offToDraft, recognize, parseNutrition, normalize, loadTesseract, learnFromCorrection, learnedCount, emptyLearned, listRules, forgetRule, mergeLearned };
 })();

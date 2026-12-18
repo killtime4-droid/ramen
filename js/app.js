@@ -154,7 +154,7 @@ function productCard(item) {
         <span class="pill">${esc(item.form)}</span>
         <span class="pill">${esc(item.spiciness)}</span>
         ${item.custom ? `<span class="pill">내가 등록</span>` : ""}
-        ${allergy.length ? `<span class="pill warn">${esc(allergy.join(", "))}</span>` : ""}
+        ${allergy.length ? `<span class="badge bad">${A.icon("alert")}${esc(allergy.join(", "))}</span>` : ""}
       </div>
       <div class="nums"><span><b>${Math.round(item.kcal)}</b> kcal</span><span>Na <b>${Math.round(item.na).toLocaleString("ko-KR")}</b> mg</span></div>
       <div class="bar"><i class="${heat}" style="width:${width}%"></i></div>
@@ -252,7 +252,14 @@ function renderDetail() {
   const total = report.macros.reduce((sum, item) => sum + item.kcal, 0) || 1;
   const note = state.photoNote;
   const day = todayTotals();
-  const brief = A.briefDetail(report, Object.assign(agentContext(), { todayNa: day.na, todayKcal: day.kcal }));
+  const ctx = agentContext();
+  const logged = state.justSaved && state.justSaved.name === report.name
+    ? day.done.find((meal) => meal.id === state.justSaved.id) : null;
+  const baseNa = day.na - (logged ? logged.na || 0 : 0);
+  const baseKcal = day.kcal - (logged ? logged.kcal || 0 : 0);
+  const brief = A.briefDetail(report, Object.assign(ctx, { todayNa: baseNa, todayKcal: baseKcal }));
+  const sim = A.simulate(report, { ref: ctx.ref, todayNa: baseNa });
+  const allergyHit = A.allergyHits(report.allergy, ctx.mine);
   const source = note && note.created ? "새로 저장" : note && note.barcode ? `바코드 ${note.barcode}` : "";
   $("main").innerHTML = `
     <article class="card">
@@ -262,7 +269,9 @@ function renderDetail() {
         <span class="pill">${esc(report.cook)}</span>
         <span class="pill">${esc(report.spiciness)}</span>
         ${source ? `<span class="badge ok">${esc(source)}</span>` : ""}
+        ${logged ? `<span class="badge ok">${esc(logged.category)} 기록됨</span>` : ""}
       </div>
+      ${allergyHit.length ? `<div class="alert-bad">${A.icon("alert")}알레르기 충돌 · ${esc(allergyHit.join(", "))}</div>` : ""}
       <div class="hero">
         <div class="ring" style="--p:${Math.min(na, 100)};--c:${color}">
           <span><strong>${na}%</strong><em>NA</em></span>
@@ -270,11 +279,12 @@ function renderDetail() {
         <div>
           <div class="big">${report.values.na.toLocaleString("ko-KR")}<small>mg</small></div>
           <p class="sub">기준 ${report.profile.na_limit.toLocaleString("ko-KR")}mg · ${esc(report.grams)}g · x${report.portion.toFixed(1)}</p>
-          ${day.na ? `<p class="sub">오늘 누적 ${Math.round(day.na).toLocaleString("ko-KR")}mg</p>` : ""}
+          ${baseNa ? `<p class="sub">오늘 누적 ${Math.round(baseNa).toLocaleString("ko-KR")}mg${logged ? " (이 기록 제외)" : ""}</p>` : ""}
         </div>
       </div>
     </article>
     ${A.render(brief, "에이전트 브리핑")}
+    ${A.renderSim(sim)}
     <label class="field" id="portion-label">섭취량 · x${Number(p.portion).toFixed(1)}</label>
     <input class="range" id="portion" type="range" min="0.3" max="1.5" step="0.1" value="${p.portion}">
     <div class="metrics">
@@ -335,7 +345,8 @@ function renderDetail() {
     $("meals").querySelectorAll("button").forEach((b) => b.classList.toggle("on", b === button));
   };
   $("save-meal").onclick = () => {
-    saveAnalyzedMeal(report, state.profile.meal);
+    const saved = saveAnalyzedMeal(report, state.profile.meal);
+    if (saved) state.justSaved = { name: report.name, id: saved.id };
     toast(`${state.profile.meal} 기록 · ${nowTime()}`);
     const top = $("main").scrollTop;
     renderDetail();
@@ -360,7 +371,7 @@ function saveAnalyzedMeal(report, meal) {
   const v = report.values;
   const pc = report.percents;
   const list = meals();
-  list.push({
+  const entry = {
     id: Date.now(),
     title: `[${meal}] 식단 기록: ${report.name} (x${report.portion.toFixed(1)}배)`,
     item: report.name,
@@ -379,8 +390,10 @@ function saveAnalyzedMeal(report, meal) {
     ].join("\n"),
     kcal: v.kcal,
     na: v.na,
-  });
+  };
+  list.push(entry);
   saveMeals(list);
+  return entry;
 }
 
 function nutrientFrom(desc, keyword, unit) {
@@ -391,10 +404,12 @@ function nutrientFrom(desc, keyword, unit) {
 function mealCard(meal) {
   const name = A.itemNameOf(meal) || String(meal.title || "").replace(/^\[[^\]]+\]\s*/, "");
   const done = meal.status === "완료";
+  const item = findItem(name);
+  const hit = A.allergyHits(meal.allergy || (item && item.allergy) || [], new Set(state.profile.allergies || []));
   return `
     <article class="card meal">
       <div>
-        <div class="t">${esc(name)}</div>
+        <div class="t">${esc(name)}${hit.length ? ` <span class="badge bad">${esc(hit.join(", "))}</span>` : ""}</div>
         <div class="m">${esc(meal.time)} · ${esc(meal.category || "")}${meal.kcal || meal.na ? ` · ${Math.round(meal.kcal)} kcal · Na ${Math.round(meal.na).toLocaleString("ko-KR")}mg` : ""}</div>
       </div>
       <div class="ops">
@@ -570,6 +585,7 @@ function diagBody() {
     rows.push(`<div>시도 #${diag.tries} · ${esc(s.area || "")} ${esc(s.size || "")}</div>`);
     rows.push(`<div>읽힌 숫자: <b>${esc(digits)}</b></div>`);
     rows.push(`<div>대비 ${Math.round(s.contrast)}/255 · 선명도 ${(s.sharp || 0).toFixed(2)} · 반사 ${Math.round((s.glare || 0) * 100)}% · 바코드 후보 ${s.barcodeLines}줄</div>`);
+    if (s.passes) rows.push(`<div>전처리: <b>${esc(window.RamenEnhance.summary(s.passes))}</b></div>`);
     rows.push(`<div class="${s.code ? "lv-양호" : "lv-주의"}">상태: ${esc(s.reason)}</div>`);
   } else {
     rows.push(`<div>아직 스캔 시도가 없습니다.</div>`);
@@ -675,8 +691,9 @@ function scanFrame() {
       diag.last = info;
       if (info.reason !== diag.lastReason) {
         diag.lastReason = info.reason;
-        diagLog(`스캔: ${info.reason}`);
+        diagLog(`스캔: ${info.reason} · ${Math.round(info.ms || 0)}ms`);
       } else paintDiag();
+      if (code && info.used !== "원본") diagLog(`전처리: ${window.RamenEnhance.summary(info.passes)}`);
     }
     if (code) {
       stopCamera();
@@ -896,6 +913,7 @@ async function analyzePhoto(blob) {
     photoInfo.area = "사진";
     diag.last = photoInfo;
     diagLog(`사진 바코드: ${photoInfo.reason || "판독 안 함"}`);
+    if (photoInfo.passes) diagLog(`바코드 전처리: ${window.RamenEnhance.summary(photoInfo.passes)}`);
   }
   const linked = code && barcodeLinks()[code];
   if (linked && findItem(linked)) {
@@ -922,9 +940,18 @@ async function analyzePhoto(blob) {
   let parsed = null;
   let ocrText = "";
   let ocrError = "";
+  let ocrPasses = [];
   try {
-    ocrText = await window.RamenSources.recognize(img, (msg) => setPipe({ note: msg }));
-    parsed = window.RamenSources.parseNutrition(ocrText, loadJSON(STORE.learn, null));
+    const learned = loadJSON(STORE.learn, null);
+    // 숫자를 5개 이상 읽으면 충분, 아니면 CLAHE → 이진화 보정본으로 최대 3회 다시 읽는다.
+    const ocr = await window.RamenSources.recognize(img, (msg) => setPipe({ note: msg }), {
+      score: (text) => window.RamenSources.parseNutrition(text, learned).found,
+      enough: 5,
+    });
+    ocrText = ocr.text;
+    ocrPasses = ocr.passes;
+    diagLog(`OCR 전처리: ${ocr.passes.map((x) => `${x.label} ${x.score}개`).join(" → ")} · ${Math.round(ocr.passes.reduce((s, x) => s + x.ms, 0))}ms · ${ocr.used} 채택`);
+    parsed = window.RamenSources.parseNutrition(ocrText, learned);
     if (parsed.applied.length) diagLog(`학습 보정 적용: ${parsed.applied.join(", ")}`);
     setPipe({ ocr: parsed.found >= 2 ? "ok" : "miss", note: `숫자 ${parsed.found}개${parsed.applied.length ? ` · 보정 ${parsed.applied.length}` : ""}` });
     const got = Object.entries(parsed.nutrition).filter(([, v]) => v != null).map(([k, v]) => `${k} ${v}`);
@@ -941,6 +968,7 @@ async function analyzePhoto(blob) {
     source: "ocr", barcode: code, img, ocrText, ocrParsed: parsed,
     basis: parsed ? parsed.basis : "",
     applied: parsed ? parsed.applied : [],
+    passes: ocrPasses,
     error: ocrError || (parsed && parsed.found < 2 ? "숫자를 거의 못 읽음 · 표를 크고 반듯하게 다시 찍거나 직접 입력" : ""),
     doubtful: parsed ? parsed.doubtful : [],
   });
@@ -1080,6 +1108,7 @@ function reviewBody() {
         ${r.barcode ? `<span class="pill">${esc(r.barcode)}</span>` : ""}
         ${r.basis ? `<span class="pill">${esc(r.basis)}</span>` : ""}
         ${(r.applied || []).length ? `<span class="badge ok">학습 보정 ${r.applied.length}</span>` : ""}
+        ${(r.passes || []).length > 1 ? `<span class="badge">${esc(r.passes[r.passes.length - 1].ok ? `${r.passes.length - 1}회 재시도 · ${r.passes.find((x) => x.ok)?.label || ""}` : `재시도 ${r.passes.length - 1}회`)} · ${Math.round(r.passes.reduce((s, x) => s + x.ms, 0))}ms</span>` : ""}
       </div>
     </div>
     ${r.error ? `<div class="warnbox">${esc(r.error)}</div>` : ""}
@@ -1273,14 +1302,20 @@ function renderSettings() {
       <div><div class="k">식단</div><div class="v">${meals().length}</div></div>
       <div><div class="k">내 DB</div><div class="v">${customCount}</div></div>
       <div><div class="k">바코드</div><div class="v">${linkCount}</div></div>
-      <div><div class="k">OCR 학습</div><div class="v">${learnCount}</div></div>
+      <button class="stat-btn" id="learn-open"><div class="k">OCR 학습 ›</div><div class="v">${learnCount}</div></button>
     </div>
     <div class="actions">
       <button class="ghost" id="backup">백업</button>
       <button class="ghost" id="restore">복원</button>
     </div>
-    ${learnCount ? `<button class="ghost block" id="learn-reset" style="margin-top:8px">OCR 학습 초기화</button>` : ""}
     <input id="restore-file" type="file" accept="application/json,.json" hidden>
+    <div class="section-hd"><h3>기기 동기화</h3><span class="badge">병합 · 기록 유지</span></div>
+    <div class="actions">
+      <button class="ghost" id="sync-export">${A.icon("share")}내보내기</button>
+      <button class="ghost" id="sync-import">${A.icon("download")}가져오기</button>
+    </div>
+    <p class="sub" style="margin-top:6px">내 DB ${customCount} · 바코드 ${linkCount} · 학습 ${learnCount} → JSON 1개</p>
+    <input id="sync-file" type="file" accept="application/json,.json" hidden>
 
     <div class="section-hd"><h3>Gemini</h3><span class="badge ${geminiEnabled() ? "ok" : ""}">선택 · ${geminiEnabled() ? "켜짐" : "꺼짐"}</span></div>
     <div class="card">
@@ -1301,11 +1336,13 @@ function renderSettings() {
   };
   $("age").onchange = (event) => { state.profile.age = event.target.value; saveProfile(); renderTop(); };
   $("condition").onchange = (event) => { state.profile.condition = event.target.value; saveProfile(); renderTop(); };
-  if ($("learn-reset")) $("learn-reset").onclick = () => {
-    if (!confirm("OCR 보정 학습을 지울까요?")) return;
-    localStorage.removeItem(STORE.learn);
-    toast("OCR 학습 초기화");
-    renderSettings();
+  $("learn-open").onclick = openLearnDrawer;
+  $("sync-export").onclick = exportSync;
+  $("sync-import").onclick = () => $("sync-file").click();
+  $("sync-file").onchange = async () => {
+    const file = $("sync-file").files[0];
+    $("sync-file").value = "";
+    if (file) importSync(file);
   };
   $("allergy").onclick = (event) => {
     const button = event.target.closest("button");
@@ -1369,9 +1406,142 @@ function renderSettings() {
   };
 }
 
+/* ---------- OCR 학습 규칙 드로어 ---------- */
+function openLearnDrawer() {
+  closeDrawer();
+  const node = document.createElement("div");
+  node.className = "drawer-wrap";
+  node.id = "drawer";
+  document.body.appendChild(node);
+  paintLearnDrawer();
+  requestAnimationFrame(() => node.classList.add("open"));
+}
+
+function closeDrawer() {
+  const node = $("drawer");
+  if (node) node.remove();
+}
+
+function paintLearnDrawer() {
+  const node = $("drawer");
+  if (!node) return;
+  const learned = loadJSON(STORE.learn, null);
+  const rules = window.RamenSources.listRules(learned);
+  const history = (learned && learned.history) || [];
+  node.innerHTML = `
+    <div class="drawer-bg" data-close="1"></div>
+    <section class="drawer" role="dialog" aria-label="OCR 학습 규칙">
+      <div class="drawer-hd">
+        <b>OCR 학습 규칙</b><span class="badge ${rules.length ? "ok" : ""}">${rules.length}</span>
+        <button class="icon-btn" data-close="1" aria-label="닫기">${A.icon("close")}</button>
+      </div>
+      <div class="drawer-body">
+        ${rules.length ? rules.map((r) => `
+          <div class="rule">
+            <div>
+              <div class="rule-t"><span class="pill">${esc(r.type)}</span>${esc(r.text)}</div>
+              ${r.example ? `<div class="rule-m">${esc(r.example)}</div>` : ""}
+            </div>
+            <button class="icon-btn danger" data-forget="${esc(r.id)}" aria-label="삭제">${A.icon("trash")}</button>
+          </div>`).join("") : `<div class="empty">학습된 규칙 없음 · OCR 값을 고쳐 저장하면 쌓입니다</div>`}
+        ${history.length ? `
+          <h3>수정 기록</h3>
+          ${history.slice(0, 12).map((h) => `<div class="kv"><span>${esc(h.at)} · ${esc((REVIEW_FIELDS.find(([k]) => k === h.key) || [0, h.key])[1])}</span><b>${esc(h.raw || (h.got == null ? "못 읽음" : h.got))} → ${esc(h.fixed)}</b></div>`).join("")}` : ""}
+        ${rules.length ? `<button class="ghost block danger" id="learn-reset" style="margin-top:12px">전체 초기화</button>` : ""}
+      </div>
+    </section>`;
+  node.onclick = (event) => {
+    if (event.target.closest("[data-close]")) { closeDrawer(); renderSettings(); return; }
+    const forget = event.target.closest("[data-forget]");
+    if (forget) {
+      saveJSON(STORE.learn, window.RamenSources.forgetRule(loadJSON(STORE.learn, null), forget.dataset.forget));
+      toast("규칙 삭제");
+      paintLearnDrawer();
+      return;
+    }
+    if (event.target.closest("#learn-reset")) {
+      if (!confirm("OCR 학습을 모두 지울까요?")) return;
+      localStorage.removeItem(STORE.learn);
+      toast("OCR 학습 초기화");
+      paintLearnDrawer();
+    }
+  };
+}
+
+/* ---------- 기기 간 동기화: 내 DB · 바코드 · OCR 학습만, 병합 방식 ---------- */
+async function exportSync() {
+  const data = {
+    app: "ramen-sync", v: 1, saved: new Date().toISOString(),
+    custom: loadJSON(STORE.custom, []), barcodes: loadJSON(STORE.barcodes, {}), ocrLearn: loadJSON(STORE.learn, null),
+  };
+  const name = `ramen-sync-${todayStr()}.json`;
+  const blob = new Blob([JSON.stringify(data, null, 1)], { type: "application/json" });
+  // 휴대폰은 공유 시트(카톡·드라이브·메일)로, PC는 파일 저장으로 보낸다.
+  try {
+    const file = new File([blob], name, { type: "application/json" });
+    if (navigator.canShare && navigator.canShare({ files: [file] })) {
+      await navigator.share({ files: [file], title: name });
+      return;
+    }
+  } catch (error) {
+    if (error && error.name === "AbortError") return;
+  }
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  toast("동기화 파일 저장");
+}
+
+// 가져온 파일을 지금 데이터에 합친다. 같은 이름의 라면은 더 최근에 저장한 쪽, 바코드 충돌은 내 연결을 유지한다.
+function mergeSync(data) {
+  const result = { items: 0, updated: 0, barcodes: 0, conflicts: 0, rules: 0 };
+  const mine = loadJSON(STORE.custom, []);
+  const byName = new Map(mine.map((item) => [item.name, item]));
+  for (const item of Array.isArray(data.custom) ? data.custom : []) {
+    if (!item || !item.name) continue;
+    const have = byName.get(item.name);
+    if (!have) { byName.set(item.name, item); result.items += 1; }
+    else if ((item.saved_at || "") > (have.saved_at || "")) { byName.set(item.name, item); result.updated += 1; }
+  }
+  saveJSON(STORE.custom, [...byName.values()]);
+  const links = loadJSON(STORE.barcodes, {});
+  for (const [code, name] of Object.entries(data.barcodes || {})) {
+    if (!/^\d{8,14}$/.test(code) || typeof name !== "string") continue;
+    if (!links[code]) { links[code] = name; result.barcodes += 1; }
+    else if (links[code] !== name) result.conflicts += 1;
+  }
+  saveJSON(STORE.barcodes, links);
+  if (data.ocrLearn) {
+    const S = window.RamenSources;
+    const before = S.learnedCount(loadJSON(STORE.learn, null));
+    const merged = S.mergeLearned(loadJSON(STORE.learn, null), data.ocrLearn);
+    saveJSON(STORE.learn, merged);
+    result.rules = S.learnedCount(merged) - before;
+  }
+  rebuildItems();
+  return result;
+}
+
+async function importSync(file) {
+  try {
+    const data = JSON.parse(await file.text());
+    // 동기화 파일과 전체 백업 파일 둘 다 받는다(백업이면 식단·프로필은 건드리지 않는다).
+    if (data.app !== "ramen-sync" && data.app !== "ramen-health") throw new Error();
+    const r = mergeSync(data);
+    toast(`내 DB +${r.items}${r.updated ? ` (갱신 ${r.updated})` : ""} · 바코드 +${r.barcodes} · 학습 +${r.rules}${r.conflicts ? ` · 충돌 ${r.conflicts}` : ""}`);
+    renderSettings();
+  } catch (error) {
+    toast("라면 앱 동기화 파일이 아닙니다.");
+  }
+}
+
 /* ---------- 시작 ---------- */
 function render() {
   if (state.view !== "camera" && cam.stream) stopCamera();
+  closeDrawer();
   renderTop();
   renderNav();
   if (!state.base) {

@@ -19,6 +19,9 @@
     plus: '<path d="M12 5v14M5 12h14"/>',
     power: '<path d="M12 4v8"/><path d="M7 6.8A7 7 0 1 0 17 6.8"/>',
     save: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
+    alert: '<path d="M12 4l9 16H3z"/><path d="M12 10v4.5M12 17.2v.3"/>',
+    close: '<path d="M6 6l12 12M18 6L6 18"/>',
+    download: '<path d="M12 4v11M8 11l4 4 4-4"/><path d="M5 15v3.5A1.5 1.5 0 0 0 6.5 20h11a1.5 1.5 0 0 0 1.5-1.5V15"/>',
   };
   function icon(name) {
     return `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${PATHS[name] || ""}</svg>`;
@@ -104,7 +107,79 @@
     if (kcalTotal > ctx.ref.kcal) out.push({ level: "warn", text: `오늘 열량 ${fmt(kcalTotal)}kcal로 기준 ${fmt(ctx.ref.kcal)}kcal를 넘습니다.` });
 
     if (/노인/.test(ctx.profile.age)) out.push({ level: "ok", text: `65세 이상이라 나트륨 기준을 ${fmt(limit)}mg으로 낮춰 계산했습니다.` });
+
+    // 권장 섭취 방식으로 먹은 뒤 남는 나트륨으로 다음 끼니를 안내한다.
+    const sim = simulate(report, ctx);
+    const guide = nextMealGuide(limit - sim.today - sim.pick.mg, mealsLeft(false));
+    guide.text = `${sim.pick.label}${/만$/.test(sim.pick.label) ? "으로" : "로"} 먹으면 → ${guide.text}`;
+    out.push(guide);
     return out;
+  }
+
+  /* ---------- 국물 섭취량별 나트륨 시뮬레이션 ---------- */
+  // ctx: { ref, todayNa }. 국물 라면은 국물 100% / 50% / 면만, 볶음·비빔은 소스 100% / 50% / 30%.
+  function simulate(report, ctx) {
+    const na = report.values.na;
+    const broth = report.cook === "국물";
+    const share = broth ? BROTH_SHARE : SAUCE_SHARE;
+    const limit = ctx.ref.na;
+    const today = ctx.todayNa || 0;
+    const options = broth
+      ? [["국물 100%", 1], ["국물 50%", 0.5], ["면만", 0]]
+      : [["소스 100%", 1], ["소스 50%", 0.5], ["소스 30%", 0.3]];
+    const rows = options.map(([label, keep]) => {
+      const mg = na * (1 - share * (1 - keep));
+      const total = today + mg;
+      const pct = Math.round((total / limit) * 100);
+      return { label, mg, saved: na - mg, total, pct, level: pct > 100 ? "bad" : pct > 80 ? "warn" : "ok" };
+    });
+    // 기준 안에 드는 것 중 가장 많이 먹는 선택을 권장한다. 없으면 가장 적게 먹는 선택.
+    const pick = rows.find((r) => r.pct <= 100) || rows[rows.length - 1];
+    pick.best = true;
+    return { rows, pick, limit, today };
+  }
+
+  function renderSim(sim) {
+    return `
+      <section class="sim">
+        <div class="hd">${icon("pulse")}국물 시뮬레이션 <span>오늘 기준 ${fmt(sim.limit)}mg</span></div>
+        ${sim.rows.map((r) => `
+          <div class="sim-row ${r.level}${r.best ? " best" : ""}">
+            <span class="l">${r.label}${r.best ? `<em>${r.pct <= 100 ? "권장" : "최소"}</em>` : ""}</span>
+            <span class="v">${fmt(r.mg)}<small>mg</small></span>
+            <span class="d">${r.saved > 0 ? `-${fmt(r.saved)}` : "-"}</span>
+            <span class="p">${r.pct}%</span>
+            <i style="width:${Math.min(100, r.pct)}%"></i>
+          </div>`).join("")}
+      </section>`;
+  }
+
+  /* ---------- 다음 끼니 가이드 ---------- */
+  // 지금 시각 이후 남은 끼니(점심 15시, 저녁 21시 마감) 수로 남은 나트륨을 나눈다.
+  function mealsLeft(includeCurrent, now) {
+    const h = (now || new Date()).getHours() + (now || new Date()).getMinutes() / 60;
+    const ends = [10, 15, 21];
+    const current = ends.findIndex((e) => h < e);
+    if (current < 0) return 0;
+    return ends.length - current - (includeCurrent ? 0 : 1);
+  }
+
+  function nextMealGuide(remaining, left) {
+    if (left <= 0) {
+      return remaining <= 0
+        ? { level: "bad", text: "오늘 남은 끼니 없음 · 야식은 건너뛰고 물을 충분히." }
+        : { level: "ok", text: `오늘 남은 끼니 없음 · 여유 ${fmt(remaining)}mg, 야식은 피하는 편이 좋습니다.` };
+    }
+    if (remaining <= 0) return { level: "bad", text: `다음 끼니 권장: 무염식 (과일·우유·삶은 달걀·생채소) · 남은 ${left}끼 모두.` };
+    const per = remaining / left;
+    const food = per < 500 ? "국·찌개·김치 빼고 두부·달걀·생채소 위주"
+      : per < 900 ? "국물 없는 한식 1인분 (비빔밥·생선구이 등)"
+      : "일반 한식 1인분 가능, 국물은 절반만";
+    return { level: per < 500 ? "warn" : "ok", text: `다음 끼니 권장: 나트륨 ${fmt(per)}mg 이하 (남은 ${left}끼) · ${food}.` };
+  }
+
+  function allergyHits(list, mine) {
+    return (list || []).filter((a) => mine && mine.has(a));
   }
 
   /* ---------- 식단 브리핑 ---------- */
@@ -146,6 +221,7 @@
       else if (ctx.done.length) out.push({ level: "ok", text: "오늘 기록에 내 알레르기 성분 없음." });
     }
 
+    out.push(nextMealGuide(remaining, mealsLeft(true)));
     if (ctx.done.some((m) => m.category === "야식")) out.push({ level: "warn", text: "야식 기록 있음 · 자기 전 짠 음식은 아침 붓기로 이어집니다." });
     const cond = ctx.profile.condition;
     if (cond !== "없음") out.push({ level: "ok", text: `${cond} 기준 적용 · 나트륨 ${fmt(limit)}mg · 열량 ${fmt(ctx.ref.kcal)}kcal.` });
@@ -165,5 +241,5 @@
     return String(value ?? "").replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]));
   }
 
-  window.RamenAgent = { icon, briefDetail, briefDiary, render, itemNameOf };
+  window.RamenAgent = { icon, briefDetail, briefDiary, render, itemNameOf, simulate, renderSim, nextMealGuide, mealsLeft, allergyHits };
 })();
