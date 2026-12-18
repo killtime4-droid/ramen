@@ -1,8 +1,8 @@
 /* 한 번 열면 인터넷 없이도 목록·분석·바코드가 되도록 앱 파일을 저장해 둔다. */
-const CACHE = "ramen-web-v1";
+const CACHE = "ramen-web-v2";
 const FILES = [
   "./", "index.html", "app.css", "manifest.webmanifest",
-  "js/engine.js", "js/barcode.js", "js/app.js", "data/ramen.json",
+  "js/engine.js", "js/barcode.js", "js/sources.js", "js/app.js", "data/ramen.json",
   "icons/icon-192.png", "icons/icon-512.png",
 ];
 
