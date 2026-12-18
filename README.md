@@ -40,6 +40,12 @@
 2. 나온 주소 뒤에 `/api/analyze-ramen` 을 붙여 `js/config.js` 의 `aiEndpoint` 에 적고 다시 올립니다.
 3. 연결 전에는 AI 단계가 '미연결'로 표시되고, 앱은 로컬 DB → Open Food Facts → OCR 만으로 동작합니다.
 
+## 언어 · 제품 이미지
+
+- 화면 언어는 처음 열 때 휴대폰 언어로 정해지고(한국어면 KO, 그 밖은 EN), 위쪽 KO/EN 버튼으로 바꾸면 기억합니다. 문구는 `js/i18n-en.js`(영어 사전)에 있습니다.
+- 제품 상세 위의 사진은 Open Food Facts 앞면 이미지입니다. DB에 붙이려면 PC에서 `python mobile/build_ramen_db.py --images` 를 실행합니다(바코드별로 한 번만 조회, `mobile/off_cache/images.json` 에 저장).
+- 목록에 없는 라면을 찍어 저장할 때 **깔끔한 제품 썸네일로 만들기** 를 켜 두면, Worker `/api/generate-product-image` 로 스튜디오형 썸네일을 받고, 연결이 없거나 실패하면 휴대폰 안에서 정사각형 크롭·대비 보정으로 만듭니다. 썸네일은 그 휴대폰의 IndexedDB(`ramen-images`)에만 저장됩니다.
+
 ## 새 버전 올릴 때
 
 `version.json` 의 version 과 `js/app.js` 의 `APP_VERSION` 을 같은 새 값으로 바꾸고, `sw.js` 의 CACHE 이름도 올립니다. 휴대폰은 다음에 열 때 묵은 파일을 버리고 새로 받습니다.
