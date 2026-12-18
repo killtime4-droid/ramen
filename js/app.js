@@ -7,13 +7,16 @@ const STORE = {
   meals: "ramen-meals",
   custom: "ramen-custom",
   barcodes: "ramen-barcodes",
-  key: "ramen-gemini-key",
   learn: "ramen-ocr-learn",
-  geminiOn: "ramen-gemini-on",
+  aiCache: "ramen-ai-cache",   // { "bc:바코드" | "img:해시": 제품명 } AI 로 한 번 분석한 것은 다시 부르지 않는다
+  aiUse: "ramen-ai-use",       // { day, count } 이 휴대폰의 하루 AI 호출 수
 };
+// 앱 버전: version.json 과 다르면 묵은 캐시를 버리고 새로 받는다. 배포할 때 version.json·sw.js 와 같이 올린다.
+const APP_VERSION = "2026.12.19-ai1";
+const CFG = window.RAMEN_CONFIG || {};
+// 예전 버전이 남긴 개인 API 키는 지운다. 이제 키는 서버(Worker)에만 있다.
+try { localStorage.removeItem("ramen-gemini-key"); localStorage.removeItem("ramen-gemini-on"); } catch (_) {}
 const MEAL_NAMES = ["아침", "점심", "저녁", "간식", "야식"];
-// 선택 기능. 무료 티어 Flash-Lite만 쓴다.
-const GEMINI_MODELS = ["gemini-2.5-flash-lite", "gemini-flash-lite-latest"];
 
 const state = {
   base: null,            // data/ramen.json
@@ -209,6 +212,7 @@ function filteredItems() {
 
 // 출처 배지: 이 숫자를 얼마나 믿어도 되는지
 function srcBadge(item) {
+  if (item.source === "ai") return `<span class="src ai">AI 분석</span>`;
   if (item.custom) return `<span class="src mine">내 DB</span>`;
   if (item.source === "off") return `<span class="src off">OFF</span>`;
   if (item.source === "mfds") return `<span class="src mfds">식약처</span>`;
@@ -703,18 +707,17 @@ function diagPanel(live) {
     </div>`;
 }
 
-/* ---------- 스캔 파이프라인 1줄 표시등: 로컬 DB → OFF → OCR (→ Gemini) ---------- */
-const PIPE_STEPS = [["local", "로컬 DB"], ["off", "Open Food Facts"], ["ocr", "온디바이스 OCR"], ["gemini", "Gemini"]];
-state.pipe = { local: "", off: "", ocr: "", gemini: "", note: "대기" };
+/* ---------- 스캔 파이프라인 1줄 표시등: 로컬 DB → OFF → OCR → AI 서버리스 보조 ---------- */
+const PIPE_STEPS = [["local", "로컬 DB"], ["off", "Open Food Facts"], ["ocr", "온디바이스 OCR"], ["ai", "AI 서버리스 보조"]];
+state.pipe = { local: "", off: "", ocr: "", ai: "", note: "대기" };
 
 function pipeHtml() {
-  const steps = PIPE_STEPS.filter(([key]) => key !== "gemini" || geminiEnabled());
-  return steps.map(([key, label]) => `<span class="st ${state.pipe[key] || ""}">${label}</span>`).join(`<span class="sep">›</span>`)
+  return PIPE_STEPS.map(([key, label]) => `<span class="st ${state.pipe[key] || ""}">${label}</span>`).join(`<span class="sep">›</span>`)
     + `<span class="msg">${esc(state.pipe.note || "")}</span>`;
 }
 
 function setPipe(update, reset) {
-  if (reset) state.pipe = { local: "", off: "", ocr: "", gemini: "", note: "" };
+  if (reset) state.pipe = { local: "", off: "", ocr: "", ai: "", note: "" };
   Object.assign(state.pipe, update);
   if ($("pipe")) $("pipe").innerHTML = pipeHtml();
 }
@@ -800,7 +803,7 @@ function scanFrame() {
   }
 }
 
-/* 바코드 순서: 이 휴대폰 DB → Open Food Facts(무료) → 성분표 사진 OCR(무료, 기기 안) → Gemini(선택) */
+/* 바코드 순서: 이 휴대폰 DB → Open Food Facts(무료) → 성분표 사진 OCR(무료, 기기 안) → AI 서버리스 보조(없는 것만) */
 async function handleBarcode(code) {
   const name = barcodeLinks()[code];
   diagLog(`바코드 ${code} 판독`);
@@ -881,78 +884,108 @@ function imageToBase64(img, maxSide) {
   return canvas.toDataURL("image/jpeg", 0.88).split(",")[1];
 }
 
-function geminiEnabled() {
-  return localStorage.getItem(STORE.geminiOn) === "1" && !!(localStorage.getItem(STORE.key) || "").trim();
+/* ---------- AI 서버리스 보조 ----------
+   앱은 키를 모른다. config.js 의 Worker 주소로 사진/OCR 글자만 보내고 표준 영양성분 JSON 을 받는다.
+   한 번 받은 결과는 내 DB·바코드·AI 캐시에 영구 저장해서 같은 라면은 다시 부르지 않는다. */
+function aiConfigured() { return /^(https:\/\/|http:\/\/(127\.0\.0\.1|localhost)[:/])/.test(CFG.aiEndpoint || ""); }
+function aiUsage() {
+  const use = loadJSON(STORE.aiUse, {});
+  return use.day === todayStr() ? use.count || 0 : 0;
+}
+function aiCount() {
+  saveJSON(STORE.aiUse, { day: todayStr(), count: aiUsage() + 1 });
+}
+function aiCacheGet(keys) {
+  const cache = loadJSON(STORE.aiCache, {});
+  for (const key of keys) if (key && cache[key] && findItem(cache[key])) return cache[key];
+  return null;
+}
+function aiCachePut(keys, name) {
+  const cache = loadJSON(STORE.aiCache, {});
+  for (const key of keys) if (key) cache[key] = name;
+  saveJSON(STORE.aiCache, cache);
+}
+// 같은 사진을 다시 고르면 알아보도록 16×16 밝기 지문(dHash)을 만든다.
+function imageHash(img) {
+  const c = document.createElement("canvas");
+  c.width = 17; c.height = 16;
+  const g = c.getContext("2d", { willReadFrequently: true });
+  g.drawImage(img, 0, 0, 17, 16);
+  const d = g.getImageData(0, 0, 17, 16).data;
+  let bits = "";
+  for (let y = 0; y < 16; y += 1) for (let x = 0; x < 16; x += 1) {
+    const a = (y * 17 + x) * 4, b = a + 4;
+    bits += d[a] + d[a + 1] + d[a + 2] > d[b] + d[b + 1] + d[b + 2] ? "1" : "0";
+  }
+  let hex = "";
+  for (let i = 0; i < bits.length; i += 4) hex += parseInt(bits.slice(i, i + 4), 2).toString(16);
+  return hex;
+}
+function aiKeys(code, img) { return [code ? `bc:${code}` : "", img ? `img:${imageHash(img)}` : ""]; }
+
+const AI_ERRORS = {
+  daily_limit: "오늘 AI 보조 사용량을 다 썼습니다. 숫자를 직접 확인해 저장해 주세요.",
+  upstream_limit: "AI 서버가 잠시 바쁩니다. 잠시 뒤 다시 시도해 주세요.",
+  origin_not_allowed: "이 주소에서는 AI 보조를 쓸 수 없습니다.",
+  too_large: "사진이 너무 큽니다.",
+};
+async function askAI(img, text, barcode) {
+  if (!aiConfigured()) throw new Error("AI 보조 서버가 아직 연결되지 않았습니다.");
+  if (aiUsage() >= (CFG.aiDailyLimit || 20)) throw new Error(AI_ERRORS.daily_limit);
+  const body = { barcode: barcode || "", text: (text || "").slice(0, 4000) };
+  if (img) body.image = imageToBase64(img, 1280);
+  aiCount();
+  let res;
+  try {
+    res = await fetch(CFG.aiEndpoint, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  } catch (_) {
+    throw new Error("인터넷에 연결되지 않아 AI 보조를 쓰지 못했습니다.");
+  }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data.ok) throw new Error(AI_ERRORS[data.error] || `AI 보조 실패 (${data.error || res.status})`);
+  return data.result;
 }
 
-function geminiPrompt() {
-  return `
-당신은 라면 포장 판독기다. 사진 속 제품명, 영양성분표, 원재료, 알레르기 표시를 읽고 JSON만 출력한다.
-
-규칙:
-- 아래 목록과 같은 제품이면 match_type은 EXISTING, recognized_name은 목록 문장을 한 글자도 바꾸지 않고 복사한다.
-- 목록에 없으면 match_type은 NEW이고, 포장에 적힌 제품명을 recognized_name에 적는다.
-- nutrition 숫자는 1봉지 또는 1컵 전체 기준이다. 100g당 숫자만 있으면 내용량으로 환산한다.
-- 컵, 사발, 용기, 큰사발이면 form은 컵이다. 봉지면 form은 봉지다.
-- country는 제조국이다. 농심·오뚜기·삼양·팔도·풀무원은 한국이다.
-- 나트륨과 콜레스테롤 단위는 mg, 열량은 kcal, 나머지는 g이다.
-- 읽을 수 없는 숫자는 null로 둔다. 추측으로 채우지 않는다.
-- allergy는 한글 배열이다.
-
-등록 목록:
-${state.items.map((item) => item.name).join("\n")}
-
-JSON 형식:
-{
-  "match_type": "EXISTING 또는 NEW",
-  "recognized_name": "제품명",
-  "form": "컵 또는 봉지",
-  "country": "한국",
-  "brand": "제조사",
-  "spiciness": "아주 매운맛 또는 매운맛 또는 보통맛 또는 순한맛",
-  "nutrition": {
-    "weight": 120, "kcal": 500, "na": 1790, "carbo": 80, "sugar": 4,
-    "fat": 16, "sat_fat": 8, "trans": 0, "chol": 0, "pro": 10, "fiber": 2,
-    "ingredients": "원재료 문장",
-    "allergy": ["밀", "대두"]
-  }
-}`;
+// AI 결과를 확인 화면 초안에 합친다(값이 있는 것만 덮어씀).
+function mergeAI(draft, result) {
+  const d = Object.assign({}, draft);
+  if (result.name) d.name = result.name;
+  if (result.brand) d.brand = result.brand;
+  if (result.country && state.base.countries.includes(result.country)) d.country = result.country;
+  if (result.form) d.form = result.form;
+  for (const key of ["weight", "kcal", "na", "carbo", "pro", "fat", "sugar", "sat_fat"]) if (result[key] != null) d[key] = result[key];
+  if (Array.isArray(result.allergy) && result.allergy.length) d.allergy = result.allergy;
+  return d;
 }
 
-// 무료 티어가 있는 Flash-Lite만 쓴다. 앞 모델이 없어졌으면(404) 다음 이름으로 넘어간다.
-async function askGemini(base64) {
-  const key = (localStorage.getItem(STORE.key) || "").trim();
-  if (!key) throw new Error("Gemini를 쓰려면 '나' 탭에 키를 넣고 켜 주세요.");
-  let lastError = "";
-  for (const model of GEMINI_MODELS) {
-    let res;
-    try {
-      res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "x-goog-api-key": key },
-        body: JSON.stringify({
-          contents: [{ parts: [{ text: geminiPrompt() }, { inline_data: { mime_type: "image/jpeg", data: base64 } }] }],
-          generationConfig: { temperature: 0, responseMimeType: "application/json" },
-        }),
-      });
-    } catch (error) {
-      throw new Error("인터넷에 연결되지 않아 Gemini에 보내지 못했습니다.");
-    }
-    const data = await res.json().catch(() => ({}));
-    if (res.ok) {
-      const text = (((data.candidates || [])[0] || {}).content || { parts: [] }).parts.map((p) => p.text || "").join("").trim();
-      if (!text) throw new Error("Gemini도 글자를 읽지 못했습니다.");
-      return JSON.parse(text.replace(/^```(?:json)?\s*|\s*```$/g, ""));
-    }
-    const message = (data.error && data.error.message) || `HTTP ${res.status}`;
-    if ([400, 401, 403].includes(res.status) && /API key|API_KEY|credentials|ACCESS_TOKEN/i.test(JSON.stringify(data))) {
-      throw new Error("Gemini API 키가 거부되었습니다. Google(aistudio.google.com)에서 'AIza'로 시작하는 키를 받아 '나' 탭에 넣어 주세요.");
-    }
-    if (res.status === 429) throw new Error("Gemini 무료 사용량을 넘었습니다. 숫자를 직접 고쳐 저장하거나 나중에 다시 해 주세요.");
-    lastError = message;
-    if (res.status !== 404) break;
+// 열량·나트륨이 모두 정상 범위면 바로 내 DB 에 저장하고 상세로 간다. 아니면 확인 화면으로.
+function saveAIResult(result, meta) {
+  const keys = aiKeys(meta.barcode, meta.img);
+  const form = result.form === "컵라면" ? "컵라면" : "봉지라면";
+  const ok = result.kcal != null && result.na != null && !rangeIssues(result).length && result.name;
+  if (!ok) return false;
+  // 이미 목록에 있는 제품이면 새로 만들지 않고 연결만 한다.
+  const { match } = E.matchName(state.items, result.name, form);
+  let name = match;
+  if (!name) {
+    name = result.weight > 0 ? `${result.name} (${result.weight}g)` : result.name;
+    registerItem({
+      name, brand: result.brand || "AI 분석",
+      country: state.base.countries.includes(result.country) ? result.country : "한국",
+      form, broth: !/볶음|비빔|짜장|짜파|yakisoba|goreng/i.test(name),
+      spiciness: "보통맛", note: `AI 서버리스 보조 · 자동 저장 ${todayStr()} · ${result.basis || "1개 전체"}`,
+      ingredients: "", allergy: result.allergy || [],
+      weight: num(result.weight), kcal: num(result.kcal), na: num(result.na), carbo: num(result.carbo), sugar: num(result.sugar),
+      fat: num(result.fat), sat_fat: num(result.sat_fat), trans: 0, chol: 0, pro: num(result.pro), fiber: 0,
+      source: "ai", barcode: meta.barcode || "", saved_at: new Date().toISOString(), custom: true,
+    });
   }
-  throw new Error(`Gemini 판독에 실패했습니다: ${lastError}`.slice(0, 300));
+  if (meta.barcode) linkBarcode(meta.barcode, name);
+  aiCachePut(keys, name);
+  diagLog(`4순위 AI 보조: ${match ? "기존 제품과 연결" : "새 제품 저장"} → ${name} · 다음부터 API 호출 없음`);
+  toast(match ? "AI 판독 · 목록 제품과 연결" : "AI 판독 · 내 DB에 저장");
+  openProduct(name, { source: "ai", created: !match, barcode: meta.barcode });
+  return true;
 }
 
 function num(value) {
@@ -1011,6 +1044,13 @@ async function analyzePhoto(blob) {
     diagLog(`사진 바코드: ${photoInfo.reason || "판독 안 함"}`);
     if (photoInfo.passes) diagLog(`바코드 전처리: ${window.RamenEnhance.summary(photoInfo.passes)}`);
   }
+  const cached = aiCacheGet(aiKeys(code, img));
+  if (cached && !(code && barcodeLinks()[code])) {
+    setPipe({ local: "ok", ai: "ok", note: "AI 캐시" });
+    diagLog(`AI 캐시: ${cached} (API 호출 없음)`);
+    openProduct(cached, { source: "barcode", barcode: code });
+    return;
+  }
   const linked = code && barcodeLinks()[code];
   if (linked && findItem(linked)) {
     setPipe({ local: "ok", note: code });
@@ -1058,14 +1098,38 @@ async function analyzePhoto(blob) {
     diagLog(`3순위 OCR 실패: ${ocrError}`);
   }
   if (state.view !== "camera") return;
-  const draft = Object.assign({}, base || {});
+  let draft = Object.assign({}, base || {});
   if (parsed) for (const [key, value] of Object.entries(parsed.nutrition)) if (value != null) draft[key] = value;
+  // 4순위: OCR 로 열량·나트륨을 못 채웠을 때만 AI 서버리스 보조를 한 번 부른다.
+  let aiError = "";
+  let aiUsed = false;
+  if (!present(draft.kcal) || !present(draft.na)) {
+    if (aiConfigured()) {
+      setPipe({ ai: "run", note: "AI 보조" });
+      try {
+        const result = await askAI(img, ocrText, code);
+        aiUsed = true;
+        setPipe({ ai: "ok", note: "AI 완료" });
+        if (state.view !== "camera") return;
+        if (saveAIResult(result, { barcode: code, img })) return;
+        draft = mergeAI(draft, result);
+      } catch (error) {
+        aiError = error.message;
+        setPipe({ ai: "fail", note: "AI 실패" });
+        diagLog(`4순위 AI 보조 실패: ${aiError}`);
+      }
+    } else {
+      setPipe({ ai: "miss" });
+      diagLog("4순위 AI 보조: 서버 미연결 → 확인 화면");
+    }
+  }
+  if (state.view !== "camera") return;
   openReview(draft, {
-    source: "ocr", barcode: code, img, ocrText, ocrParsed: parsed,
+    source: aiUsed ? "ai" : "ocr", barcode: code, img, ocrText, ocrParsed: parsed,
     basis: parsed ? parsed.basis : "",
     applied: parsed ? parsed.applied : [],
     passes: ocrPasses,
-    error: ocrError || (parsed && parsed.found < 2 ? "숫자를 거의 못 읽음 · 표를 크고 반듯하게 다시 찍거나 직접 입력" : ""),
+    error: aiError || ocrError || (!aiUsed && parsed && parsed.found < 2 ? "숫자를 거의 못 읽음 · 표를 크고 반듯하게 다시 찍거나 직접 입력" : ""),
     doubtful: parsed ? parsed.doubtful : [],
   });
 }
@@ -1079,7 +1143,7 @@ const REVIEW_FIELDS = [
 const SOURCE_LABEL = {
   off: "Open Food Facts",
   ocr: "온디바이스 OCR",
-  gemini: "Gemini Flash-Lite",
+  ai: "AI 서버리스 보조",
   manual: "직접 입력",
 };
 
@@ -1140,6 +1204,7 @@ function saveReview() {
   };
   registerItem(item);
   if (r.barcode) linkBarcode(r.barcode, item.name);
+  if (r.source === "ai") aiCachePut(aiKeys(r.barcode, r.img), item.name);
   // 오차 자가 학습: OCR이 읽은 값과 사용자가 확인한 값의 차이를 다음 파싱 규칙으로 남긴다.
   let learnedNotes = [];
   if (r.ocrParsed && r.ocrText) {
@@ -1153,43 +1218,28 @@ function saveReview() {
   openProduct(item.name, { source: r.source, created: true, barcode: r.barcode });
 }
 
-async function reviewWithGemini() {
+async function reviewWithAI() {
   const r = state.review;
   readReviewForm();
-  if (!r.img) { toast("Gemini에 보낼 사진이 없습니다. 사진을 찍어 주세요."); return; }
-  r.busy = "Gemini Flash-Lite 판독 중";
-  setPipe({ gemini: "run", note: "Gemini" });
+  if (!r.img) { toast("AI 보조에 보낼 사진이 없습니다."); return; }
+  r.busy = "AI 서버리스 보조 판독 중";
+  setPipe({ ai: "run", note: "AI 보조" });
   renderCamera();
   try {
-    const result = await askGemini(imageToBase64(r.img, 1600));
-    const raw = (result.nutrition && typeof result.nutrition === "object") ? result.nutrition : {};
-    const d = r.draft;
-    const recognized = (result.recognized_name || "").trim();
-    if (recognized) d.name = recognized.replace(/\s*\(\s*\d+(?:\.\d+)?\s*g\s*\)\s*$/, "");
-    if (result.brand) d.brand = String(result.brand).trim();
-    if (result.country) d.country = String(result.country).trim();
-    if (result.form) d.form = E.hasCupMarker(`${result.form}${recognized}`) ? "컵라면" : "봉지라면";
-    const spice = normalizeSpice(result.spiciness);
-    if (spice) d.spiciness = spice;
-    for (const [key] of REVIEW_FIELDS) if (present(raw[key])) d[key] = num(raw[key]);
-    if (present(raw.fiber)) d.fiber = num(raw.fiber);
-    if (typeof raw.ingredients === "string" && raw.ingredients.trim()) d.ingredients = raw.ingredients.trim();
-    let allergy = raw.allergy != null ? raw.allergy : result.allergy;
-    if (typeof allergy === "string") allergy = allergy.split(",");
-    if (Array.isArray(allergy) && allergy.length) d.allergy = allergy.map((a) => String(a).trim()).filter(Boolean);
-    r.source = "gemini";
-    setPipe({ gemini: "ok", note: "Gemini 완료" });
+    const result = await askAI(r.img, r.ocrText, r.barcode);
+    r.draft = mergeAI(r.draft, result);
+    r.source = "ai";
     r.error = "";
     r.doubtful = [];
-    r.basis = "1봉지(1컵) 전체 기준으로 요청";
+    r.basis = result.basis || "1개 전체";
+    setPipe({ ai: "ok", note: "AI 완료" });
   } catch (error) {
     r.error = error.message;
-    setPipe({ gemini: "fail", note: "Gemini 실패" });
+    setPipe({ ai: "fail", note: "AI 실패" });
   }
   r.busy = "";
   renderCamera();
 }
-
 function reviewBody() {
   const r = state.review;
   const d = r.draft;
@@ -1240,8 +1290,8 @@ function reviewBody() {
       <button class="ghost" id="rv-cancel">취소</button>
     </div>
     ${r.barcode ? `<button class="ghost block" id="rv-link" style="margin-top:8px">목록 제품과 연결</button>` : ""}
-    ${geminiEnabled() && r.img ? `
-      <button class="ghost block" id="rv-gemini" style="margin-top:8px" ${r.busy ? "disabled" : ""}>${A.icon("agent")}Gemini Flash-Lite로 다시 읽기</button>` : ""}
+    ${aiConfigured() && r.img && r.source !== "ai" ? `
+      <button class="ghost block" id="rv-ai" style="margin-top:8px" ${r.busy ? "disabled" : ""}>${A.icon("agent")}AI 보조로 다시 읽기</button>` : ""}
     ${r.ocrText ? `<details class="card" style="margin-top:10px"><summary class="sub">OCR 원문</summary><pre class="ocr">${esc(r.ocrText)}</pre></details>` : ""}`;
 }
 
@@ -1262,7 +1312,7 @@ function bindReview() {
     state.photoFor = { barcode: r.barcode, draft: { name: d.name, brand: d.brand, form: d.form, country: d.country, spiciness: d.spiciness, allergy: d.allergy, ingredients: d.ingredients } };
     $("file").click();
   };
-  if ($("rv-gemini")) $("rv-gemini").onclick = reviewWithGemini;
+  if ($("rv-ai")) $("rv-ai").onclick = reviewWithAI;
   if ($("rv-link")) $("rv-link").onclick = () => {
     const d = readReviewForm();
     state.review = null;
@@ -1334,7 +1384,7 @@ function renderCamera() {
           <span class="badge">내 DB ${mine}</span>
           <span class="badge">바코드 ${Object.keys(loadJSON(STORE.barcodes, {})).length}</span>
           <span class="badge ${learned ? "ok" : ""}">OCR 학습 ${learned}</span>
-          <span class="badge ${geminiEnabled() ? "ok" : ""}">Gemini ${geminiEnabled() ? "켜짐" : "꺼짐"}</span>
+          <span class="badge">AI 캐시 ${Object.keys(loadJSON(STORE.aiCache, {})).length}</span>
         </div>`;
       })()}`;
   }
@@ -1376,7 +1426,6 @@ function renderCamera() {
 function renderSettings() {
   const allergies = [...new Set(state.items.flatMap((item) => item.allergy || []))].sort((a, b) => a.localeCompare(b, "ko"));
   const selected = new Set(state.profile.allergies || []);
-  const hasKey = !!(localStorage.getItem(STORE.key) || "").trim();
   const customCount = loadJSON(STORE.custom, []).length;
   const linkCount = Object.keys(loadJSON(STORE.barcodes, {})).length;
   const learnCount = window.RamenSources.learnedCount(loadJSON(STORE.learn, null));
@@ -1414,16 +1463,14 @@ function renderSettings() {
     <p class="sub" style="margin-top:6px">내 DB ${customCount} · 바코드 ${linkCount} · 학습 ${learnCount} → JSON 1개</p>
     <input id="sync-file" type="file" accept="application/json,.json" hidden>
 
-    <div class="section-hd"><h3>Gemini</h3><span class="badge ${geminiEnabled() ? "ok" : ""}">선택 · ${geminiEnabled() ? "켜짐" : "꺼짐"}</span></div>
-    <div class="card">
-      <label class="toggle"><input type="checkbox" id="gemini-on" ${localStorage.getItem(STORE.geminiOn) === "1" ? "checked" : ""}> OCR 실패 시 보조 판독</label>
-      <input class="input" id="gemini-key" type="password" autocomplete="off" placeholder="${hasKey ? "키 저장됨" : "API 키 (AIza…)"}">
-      <div class="actions" style="margin-top:8px">
-        <button class="primary" id="key-save">저장</button>
-        <button class="ghost" id="key-clear" ${hasKey ? "" : "disabled"}>삭제</button>
-      </div>
-    </div>`;
-  $("sex").onclick = (event) => {
+    <div class="section-hd"><h3>AI 에이전트</h3><span class="badge ok">상시 활성</span></div>
+    <div class="agent-status">
+      <div><span class="dot on"></span>OCR 수정 패턴 자가 학습<b>${learnCount}건</b></div>
+      <div><span class="dot on"></span>식단·알레르기 실시간 브리핑<b>활성</b></div>
+      <div><span class="dot on"></span>국물 나트륨 시뮬레이션<b>활성</b></div>
+      <div><span class="dot ${aiConfigured() ? "on" : ""}"></span>AI 서버리스 보조 (없는 제품만)<b>${aiConfigured() ? `오늘 ${aiUsage()}/${CFG.aiDailyLimit || 20}` : "대기"}</b></div>
+      <div><span class="dot on"></span>AI 결과 누적 캐시<b>${Object.keys(loadJSON(STORE.aiCache, {})).length}건</b></div>
+    </div>`;  $("sex").onclick = (event) => {
     const button = event.target.closest("button");
     if (!button) return;
     state.profile.sex = button.dataset.sex;
@@ -1452,23 +1499,6 @@ function renderSettings() {
     saveProfile();
     button.classList.toggle("on", list.has(name));
   };
-  $("key-save").onclick = () => {
-    const value = $("gemini-key").value.trim();
-    if (!value) {
-      toast("키를 입력하세요.");
-      return;
-    }
-    localStorage.setItem(STORE.key, value);
-    toast(value.startsWith("AIza") ? "키 저장" : "저장 · 키 형식(AIza…) 확인 필요");
-    renderSettings();
-  };
-  $("gemini-on").onchange = (event) => {
-    if (event.target.checked) localStorage.setItem(STORE.geminiOn, "1");
-    else localStorage.removeItem(STORE.geminiOn);
-    toast(event.target.checked ? (hasKey ? "Gemini 켜짐" : "키를 넣어야 동작합니다") : "Gemini 꺼짐");
-    renderSettings();
-  };
-  $("key-clear").onclick = () => { localStorage.removeItem(STORE.key); toast("키를 지웠습니다."); renderSettings(); };
   $("backup").onclick = () => {
     const data = {
       app: "ramen-health", saved: new Date().toISOString(),
@@ -1660,7 +1690,8 @@ async function boot() {
   state.base = await res.json();
   rebuildItems();
   render();
-  if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
+  registerWorker();
+  checkVersion();
 }
 
 document.addEventListener("visibilitychange", () => {
@@ -1673,3 +1704,34 @@ document.addEventListener("visibilitychange", () => {
 boot().catch((error) => {
   $("main").innerHTML = `<div class="empty">${esc(error.message)}</div>`;
 });
+
+/* ---------- 배포 갱신 ----------
+   1) 서비스 워커는 HTTP 캐시를 거치지 않고(updateViaCache: none) 확인하고, 새 워커가 자리 잡으면 한 번 새로고침.
+   2) version.json 을 캐시 없이 받아 APP_VERSION 과 다르면 앱 파일을 강제로 다시 받고 새로고침. */
+const APP_FILES = ["./", "index.html", "app.css", "js/config.js", "js/engine.js", "js/enhance.js", "js/barcode.js", "js/sources.js", "js/agent.js", "js/app.js", "data/ramen.json"];
+function registerWorker() {
+  if (!("serviceWorker" in navigator)) return;
+  const hadController = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.register("sw.js", { updateViaCache: "none" }).then((reg) => {
+    document.addEventListener("visibilitychange", () => { if (!document.hidden) reg.update().catch(() => {}); });
+  }).catch(() => {});
+  let reloaded = false;
+  navigator.serviceWorker.addEventListener("controllerchange", () => {
+    if (!hadController || reloaded) return;   // 첫 설치 때는 새로고침하지 않는다
+    reloaded = true;
+    location.reload();
+  });
+}
+async function checkVersion() {
+  try {
+    const res = await fetch(`version.json?t=${Date.now()}`, { cache: "no-store" });
+    if (!res.ok) return;
+    const { version } = await res.json();
+    if (!version || version === APP_VERSION) return;
+    if (sessionStorage.getItem("ramen-updated") === version) return;   // 같은 버전으로 두 번 돌지 않게
+    sessionStorage.setItem("ramen-updated", version);
+    await Promise.all(APP_FILES.map((f) => fetch(f, { cache: "reload" }).catch(() => {})));
+    if (window.caches) for (const key of await caches.keys()) await caches.delete(key);
+    location.reload();
+  } catch (_) { /* 오프라인이면 다음에 */ }
+}
