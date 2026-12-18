@@ -1,12 +1,14 @@
 /* 휴대폰용 라면 건강 분석. 서버 없이 브라우저 안에서 모두 처리하고, 기록은 이 기기에만 남는다. */
 const $ = (id) => document.getElementById(id);
 const E = window.RamenEngine;
+const A = window.RamenAgent;
 const STORE = {
   profile: "ramen-profile",
   meals: "ramen-meals",
   custom: "ramen-custom",
   barcodes: "ramen-barcodes",
   key: "ramen-gemini-key",
+  learn: "ramen-ocr-learn",
   geminiOn: "ramen-gemini-on",
 };
 const MEAL_NAMES = ["아침", "점심", "저녁", "간식", "야식"];
@@ -99,10 +101,10 @@ function hitsAllergy(item) {
 
 /* ---------- 탭 · 머리 ---------- */
 function renderNav() {
-  const tabs = [["list", "찾기", "🍜"], ["camera", "촬영", "📷"], ["diary", "식단", "📅"], ["settings", "나", "👤"]];
+  const tabs = [["list", "찾기", "list"], ["camera", "스캔", "scan"], ["diary", "식단", "diary"], ["settings", "기준", "user"]];
   const current = state.view === "detail" ? "list" : state.view;
-  $("tabbar").innerHTML = tabs.map(([id, label, icon]) => `
-    <button class="${current === id ? "on" : ""}" data-tab="${id}"><small>${icon}</small>${label}</button>`).join("");
+  $("tabbar").innerHTML = tabs.map(([id, label, name]) => `
+    <button class="${current === id ? "on" : ""}" data-tab="${id}">${A.icon(name)}${label}</button>`).join("");
   $("tabbar").querySelectorAll("button").forEach((button) => {
     button.onclick = () => { state.view = button.dataset.tab; render(); };
   });
@@ -112,20 +114,19 @@ function renderTop() {
   if (state.view === "detail" && state.report) {
     $("top").innerHTML = `
       <div class="brand">
-        <button class="back" id="back">← 목록</button>
-        <p class="sub">${esc(state.report.country)} · ${esc(state.report.form)}</p>
+        <button class="back" id="back">${A.icon("back")}목록</button>
+        <span class="badge">${esc(state.report.country)} · ${esc(state.report.form)}</span>
       </div>`;
     $("back").onclick = () => { state.view = "list"; render(); };
     return;
   }
-  const titles = {
-    list: ["라면", "포장을 고르면 오늘 기준 건강 영향을 계산합니다."],
-    camera: ["촬영", "바코드를 비추거나 영양성분표를 찍어 주세요."],
-    diary: ["식단", "먹은 라면이 오늘 나트륨에 바로 더해집니다."],
-    settings: ["내 기준", "성별, 나이, 질환에 맞춰 100% 기준이 바뀝니다."],
-  };
-  const [title, sub] = titles[state.view] || titles.list;
-  $("top").innerHTML = `<div class="brand"><div><h1>${title}</h1><p>${sub}</p></div></div>`;
+  const p = state.profile;
+  const ref = E.adjustedRef(p.sex, p.age, p.condition);
+  const titles = { list: "라면", camera: "스캔", diary: "식단", settings: "내 기준" };
+  const badge = state.view === "camera"
+    ? `<span class="badge ok">API 0원</span>`
+    : `<span class="badge">${esc(p.sex)} · ${esc(p.age.split(" ")[0])}${p.condition !== "없음" ? ` · ${esc(p.condition)}` : ""} · Na ${ref.na.toLocaleString("ko-KR")}</span>`;
+  $("top").innerHTML = `<div class="brand"><h1>${titles[state.view] || titles.list}</h1>${badge}</div>`;
 }
 
 /* ---------- 목록 ---------- */
@@ -144,6 +145,7 @@ function filteredItems() {
 function productCard(item) {
   const allergy = hitsAllergy(item);
   const width = Math.min(100, Math.round((item.na / 2000) * 100));
+  const heat = width >= 90 ? "over" : width >= 75 ? "hot" : "";
   return `
     <button class="card product" data-name="${esc(item.name)}">
       <b>${esc(item.name)}</b>
@@ -154,8 +156,8 @@ function productCard(item) {
         ${item.custom ? `<span class="pill">내가 등록</span>` : ""}
         ${allergy.length ? `<span class="pill warn">${esc(allergy.join(", "))}</span>` : ""}
       </div>
-      <div class="nums"><span>${Math.round(item.kcal)} kcal</span><span>나트륨 ${Math.round(item.na)} mg</span></div>
-      <div class="bar"><i style="width:${width}%"></i></div>
+      <div class="nums"><span><b>${Math.round(item.kcal)}</b> kcal</span><span>Na <b>${Math.round(item.na).toLocaleString("ko-KR")}</b> mg</span></div>
+      <div class="bar"><i class="${heat}" style="width:${width}%"></i></div>
     </button>`;
 }
 
@@ -205,9 +207,27 @@ function metric(label, value, unit, percent, level) {
   return `
     <div class="card metric">
       <div class="k">${esc(label)}</div>
-      <div class="v">${esc(value)}<span style="font-size:13px;font-weight:600"> ${esc(unit)}</span></div>
-      <div class="s ${levelClass(level)}">${esc(level)}${percent === "" ? "" : ` ${esc(percent)}%`}</div>
+      <div class="v">${esc(value)}<small>${esc(unit)}</small></div>
+      <div class="s ${levelClass(level)}">${esc(level)}${percent === "" ? "" : ` · ${esc(percent)}%`}</div>
     </div>`;
+}
+
+// 오늘 '먹음' 처리된 식단 합계. 에이전트 브리핑의 출발점.
+function todayTotals() {
+  const today = todayStr();
+  const list = meals().filter((meal) => meal.date === today);
+  const done = list.filter((meal) => meal.status === "완료");
+  return {
+    done,
+    waiting: list.filter((meal) => meal.status !== "완료"),
+    na: done.reduce((sum, meal) => sum + (meal.na || 0), 0),
+    kcal: done.reduce((sum, meal) => sum + (meal.kcal || 0), 0),
+  };
+}
+
+function agentContext() {
+  const p = state.profile;
+  return { profile: p, ref: E.adjustedRef(p.sex, p.age, p.condition), mine: new Set(p.allergies || []) };
 }
 
 function openProduct(name, note) {
@@ -228,33 +248,34 @@ function renderDetail() {
   const report = state.report;
   const p = state.profile;
   const na = report.percents.na;
-  const color = na > 100 ? "#d84a32" : na > 50 ? "#d0892d" : "#2f8f62";
+  const color = na > 100 ? "var(--red)" : na > 50 ? "var(--amber)" : "var(--accent)";
   const total = report.macros.reduce((sum, item) => sum + item.kcal, 0) || 1;
-  const allergy = hitsAllergy({ allergy: report.allergy });
   const note = state.photoNote;
+  const day = todayTotals();
+  const brief = A.briefDetail(report, Object.assign(agentContext(), { todayNa: day.na, todayKcal: day.kcal }));
+  const source = note && note.created ? "새로 저장" : note && note.barcode ? `바코드 ${note.barcode}` : "";
   $("main").innerHTML = `
     <article class="card">
       <h2>${esc(report.name)}</h2>
       <div class="meta">
         <span class="pill">${esc(report.brand || report.country)}</span>
-        <span class="pill">${esc(report.form)} · ${esc(report.cook)}</span>
+        <span class="pill">${esc(report.cook)}</span>
         <span class="pill">${esc(report.spiciness)}</span>
+        ${source ? `<span class="badge ok">${esc(source)}</span>` : ""}
       </div>
-      ${note && note.barcode && note.source === "barcode" ? `<div class="tip">바코드 ${esc(note.barcode)} 로 찾았습니다.</div>` : ""}
-      ${note && note.created ? `<div class="tip">확인한 영양성분을 이 휴대폰 DB에 새로 저장했습니다.</div>` : ""}
-      ${allergy.length ? `<div class="warnbox">내 알레르기와 겹칩니다: ${esc(allergy.join(", "))}</div>` : ""}
-      <div class="hero" style="margin-top:14px">
+      <div class="hero">
         <div class="ring" style="--p:${Math.min(na, 100)};--c:${color}">
-          <span><strong>${na}%</strong><em>나트륨</em></span>
+          <span><strong>${na}%</strong><em>NA</em></span>
         </div>
         <div>
-          <div class="v" style="font-size:28px;font-weight:800">${report.values.na}<span style="font-size:14px"> mg</span></div>
-          <p class="sub">기준 ${report.profile.na_limit}mg · ${esc(report.grams)}g · x${report.portion.toFixed(1)}</p>
-          ${report.caption ? `<p class="sub">${esc(report.caption)}</p>` : ""}
+          <div class="big">${report.values.na.toLocaleString("ko-KR")}<small>mg</small></div>
+          <p class="sub">기준 ${report.profile.na_limit.toLocaleString("ko-KR")}mg · ${esc(report.grams)}g · x${report.portion.toFixed(1)}</p>
+          ${day.na ? `<p class="sub">오늘 누적 ${Math.round(day.na).toLocaleString("ko-KR")}mg</p>` : ""}
         </div>
       </div>
     </article>
-    <label class="field" id="portion-label">얼마나 먹는지 · x${Number(p.portion).toFixed(1)}</label>
+    ${A.render(brief, "에이전트 브리핑")}
+    <label class="field" id="portion-label">섭취량 · x${Number(p.portion).toFixed(1)}</label>
     <input class="range" id="portion" type="range" min="0.3" max="1.5" step="0.1" value="${p.portion}">
     <div class="metrics">
       ${metric("열량", report.values.kcal, "kcal", report.percents.kcal, report.levels.kcal)}
@@ -281,25 +302,25 @@ function renderDetail() {
       </section>`).join("")}
     <h3>원재료</h3>
     <div class="card">
-      <p>${esc(report.ingredients || "정보 없음")}</p>
-      <p class="sub">알레르기: ${esc((report.allergy || []).join(", ") || "정보 없음")}</p>
-      ${report.note ? `<p class="sub">${esc(report.note)}</p>` : ""}
+      <div class="kv"><span>알레르기</span><b>${esc((report.allergy || []).join(", ") || "-")}</b></div>
+      <div class="kv"><span>원재료</span><b style="text-align:right;font-weight:500;max-width:70%">${esc(report.ingredients || "-")}</b></div>
+      ${report.note ? `<div class="kv"><span>출처</span><b style="text-align:right;font-weight:500;max-width:70%">${esc(report.note)}</b></div>` : ""}
     </div>
-    <h3>먹는 법</h3>
+    <h3>조리</h3>
     ${report.tips.map((tip) => `<div class="tip ${tip.level === "warn" ? "warn" : ""}">${esc(tip.text)}</div>`).join("")}
-    <h3>식단에 남기기</h3>
+    <h3>기록</h3>
     <div class="chips meals" id="meals">
       ${MEAL_NAMES.map((name) => `<button class="choice ${p.meal === name ? "on" : ""}" data-meal="${name}">${name}</button>`).join("")}
     </div>
-    <div class="actions" style="margin-top:10px">
-      <button class="primary" id="save-meal">오늘 먹음</button>
-      <button class="ghost" id="share">공유</button>
+    <div class="actions" style="margin-top:6px">
+      <button class="primary" id="save-meal">${A.icon("check")}먹음</button>
+      <button class="ghost" id="share">${A.icon("share")}공유</button>
     </div>
-    <p class="sub" style="margin-top:14px">건강 정보는 참고용입니다. 질환이 있으면 의료진의 안내를 따르세요.</p>`;
+    <p class="sub" style="margin-top:14px">참고용 정보 · 질환이 있으면 의료진 안내가 우선입니다.</p>`;
   $("portion").oninput = (event) => {
     state.profile.portion = Number(event.target.value);
     saveProfile();
-    $("portion-label").textContent = `얼마나 먹는지 · x${state.profile.portion.toFixed(1)}`;
+    $("portion-label").textContent = `섭취량 · x${state.profile.portion.toFixed(1)}`;
   };
   $("portion").onchange = () => {
     const top = $("main").scrollTop;
@@ -315,7 +336,10 @@ function renderDetail() {
   };
   $("save-meal").onclick = () => {
     saveAnalyzedMeal(report, state.profile.meal);
-    toast(`${todayStr()} ${nowTime()} 식단에 넣었습니다.`);
+    toast(`${state.profile.meal} 기록 · ${nowTime()}`);
+    const top = $("main").scrollTop;
+    renderDetail();
+    $("main").scrollTop = top;
   };
   $("share").onclick = async () => {
     try {
@@ -338,18 +362,20 @@ function saveAnalyzedMeal(report, meal) {
   const list = meals();
   list.push({
     id: Date.now(),
-    title: `[${meal}] 🍜 식단 기록: ${report.name} (x${report.portion.toFixed(1)}배)`,
+    title: `[${meal}] 식단 기록: ${report.name} (x${report.portion.toFixed(1)}배)`,
+    item: report.name,
+    allergy: report.allergy || [],
     category: meal,
     date: todayStr(),
     time: nowTime(),
     status: "완료",
     description: [
-      "【 섭취 영양 정보 】",
-      `✔️ 열량: ${v.kcal} kcal (일일 권장량의 ${pc.kcal}%)`,
-      `✔️ 나트륨: ${v.na} mg (일일 권장량의 ${pc.na}%)`,
-      `✔️ 포화지방: ${v.sat_fat} g (일일 권장량의 ${pc.sat_fat}%)`,
-      `✔️ 탄수화물: ${v.carbo} g (일일 권장량의 ${pc.carbo}%)`,
-      `✔️ 단백질: ${v.pro} g`,
+      "[섭취 영양 정보]",
+      `- 열량: ${v.kcal} kcal (일일 권장량의 ${pc.kcal}%)`,
+      `- 나트륨: ${v.na} mg (일일 권장량의 ${pc.na}%)`,
+      `- 포화지방: ${v.sat_fat} g (일일 권장량의 ${pc.sat_fat}%)`,
+      `- 탄수화물: ${v.carbo} g (일일 권장량의 ${pc.carbo}%)`,
+      `- 단백질: ${v.pro} g`,
     ].join("\n"),
     kcal: v.kcal,
     na: v.na,
@@ -363,14 +389,18 @@ function nutrientFrom(desc, keyword, unit) {
 }
 
 function mealCard(meal) {
+  const name = A.itemNameOf(meal) || String(meal.title || "").replace(/^\[[^\]]+\]\s*/, "");
+  const done = meal.status === "완료";
   return `
-    <article class="card">
-      <b>${esc(meal.title)}</b>
-      <p class="sub">${esc(meal.date)} ${esc(meal.time)} · ${esc(meal.status)}</p>
-      ${meal.kcal || meal.na ? `<p>${Math.round(meal.kcal)} kcal · 나트륨 ${Math.round(meal.na)} mg</p>` : ""}
-      <div class="actions">
-        <button class="ghost" data-status="${meal.id}">${meal.status === "완료" ? "대기로" : "먹음"}</button>
-        <button class="danger" data-del="${meal.id}">삭제</button>
+    <article class="card meal">
+      <div>
+        <div class="t">${esc(name)}</div>
+        <div class="m">${esc(meal.time)} · ${esc(meal.category || "")}${meal.kcal || meal.na ? ` · ${Math.round(meal.kcal)} kcal · Na ${Math.round(meal.na).toLocaleString("ko-KR")}mg` : ""}</div>
+      </div>
+      <div class="ops">
+        <span class="badge ${done ? "ok" : ""}">${done ? "먹음" : "대기"}</span>
+        <button class="icon-btn" data-status="${meal.id}" aria-label="${done ? "대기로" : "먹음"}">${A.icon(done ? "undo" : "check")}</button>
+        <button class="icon-btn danger" data-del="${meal.id}" aria-label="삭제">${A.icon("trash")}</button>
       </div>
     </article>`;
 }
@@ -386,12 +416,23 @@ function renderDiary() {
   let body = "";
   if (state.diary === "today") {
     const shown = list.filter((meal) => meal.date === today);
+    const day = todayTotals();
+    const naPct = Math.round((na / ref.na) * 100);
+    const kcalPct = Math.round((kcal / ref.kcal) * 100);
+    const avgNa = state.base.items.reduce((s, i) => s + i.na, 0) / state.base.items.length;
+    const brief = A.briefDiary(Object.assign(agentContext(), { done: day.done, waiting: day.waiting, items: state.items, avgNa }));
+    const cls = (pct) => (pct > 100 ? "lv-위험" : pct > 80 ? "lv-주의" : "lv-양호");
     body = `
-      <div class="metrics">
-        <div class="card metric"><div class="k">오늘 열량</div><div class="v">${Math.round(kcal)}<span style="font-size:13px"> kcal</span></div><div class="s ${kcal > ref.kcal ? "lv-위험" : "lv-양호"}">기준 ${ref.kcal}kcal</div></div>
-        <div class="card metric"><div class="k">오늘 나트륨</div><div class="v">${Math.round(na)}<span style="font-size:13px"> mg</span></div><div class="s ${na > ref.na ? "lv-위험" : "lv-양호"}">${na > ref.na ? "기준 초과" : `기준 ${ref.na}mg`}</div></div>
+      <div class="stat-row">
+        <div><div class="k">NA mg</div><div class="v ${cls(naPct)}">${Math.round(na).toLocaleString("ko-KR")}</div></div>
+        <div><div class="k">NA %</div><div class="v ${cls(naPct)}">${naPct}</div></div>
+        <div><div class="k">KCAL</div><div class="v ${cls(kcalPct)}">${Math.round(kcal).toLocaleString("ko-KR")}</div></div>
+        <div><div class="k">끼니</div><div class="v">${done.length}<small class="sub">/${shown.length}</small></div></div>
       </div>
-      ${shown.map(mealCard).join("") || `<div class="empty">오늘 기록은 분석 화면의 '오늘 먹음'에서 쌓입니다.</div>`}`;
+      <div class="bar" style="margin:0 0 10px"><i class="${naPct > 100 ? "over" : naPct > 80 ? "hot" : ""}" style="width:${Math.min(100, naPct)}%"></i></div>
+      ${A.render(brief, "에이전트 브리핑")}
+      <h3>오늘</h3>
+      ${shown.map(mealCard).join("") || `<div class="empty">기록 없음</div>`}`;
   } else if (state.diary === "cal") {
     const cursor = state.day || today;
     const [year, month] = cursor.split("-").map(Number);
@@ -407,12 +448,12 @@ function renderDiary() {
     const picked = list.filter((meal) => meal.date === cursor);
     body = `
       <div class="card">
-        <div class="brand"><b>${year}년 ${month}월</b>
-          <span><button class="back" id="prev">이전달</button> <button class="back" id="next">다음달</button></span>
+        <div class="brand" style="margin-bottom:8px"><b>${year}.${String(month).padStart(2, "0")}</b>
+          <span><button class="icon-btn" id="prev" aria-label="이전 달">${A.icon("back")}</button> <button class="icon-btn" id="next" aria-label="다음 달" style="transform:scaleX(-1)">${A.icon("back")}</button></span>
         </div>
         <div class="cal"><b>월</b><b>화</b><b>수</b><b>목</b><b>금</b><b>토</b><b>일</b>${cells.join("")}</div>
       </div>
-      ${picked.map(mealCard).join("") || `<div class="empty">이 날짜의 식단이 없습니다.</div>`}`;
+      ${picked.map(mealCard).join("") || `<div class="empty">기록 없음</div>`}`;
   } else {
     body = `
       <label class="field">식사</label>
@@ -426,8 +467,8 @@ function renderDiary() {
       <label class="field">시간</label>
       <input id="meal-time" type="time" value="12:00">
       <label class="field">메모</label>
-      <textarea id="meal-desc" placeholder="열량: 500 kcal, 나트륨: 800 mg 처럼 적으면 오늘 합계에 들어갑니다."></textarea>
-      <button class="primary" id="add-btn" style="width:100%;margin-top:12px">식단 추가</button>`;
+      <textarea id="meal-desc" placeholder="열량: 500 kcal, 나트륨: 800 mg"></textarea>
+      <button class="primary block" id="add-btn" style="margin-top:12px">${A.icon("plus")}추가</button>`;
   }
   $("main").innerHTML = `
     <div class="chips" id="diary-tabs">
@@ -522,9 +563,9 @@ function diagBody() {
   const s = diag.last;
   const rows = [];
   if (s) {
-    const digits = s.code ? `${s.code} ✓`
+    const digits = s.code ? `${s.code} · OK`
       : s.topCode ? `${s.topCode} (${s.topVotes}줄, 2줄 이상 필요)`
-      : s.badCode ? `${s.badCode} ✗ 체크섬 틀림`
+      : s.badCode ? `${s.badCode} · 체크섬 불일치`
       : "-";
     rows.push(`<div>시도 #${diag.tries} · ${esc(s.area || "")} ${esc(s.size || "")}</div>`);
     rows.push(`<div>읽힌 숫자: <b>${esc(digits)}</b></div>`);
@@ -545,9 +586,25 @@ function paintDiag() {
 function diagPanel(live) {
   return `
     <div class="diag">
-      <button class="diag-toggle" id="diag-toggle">${diag.on ? "진단 끄기" : "진단 보기"}</button>
+      <button class="diag-toggle" id="diag-toggle">${A.icon("pulse")}${diag.on ? "진단 끄기" : "진단"}</button>
       ${diag.on && !live ? `<div class="diag-body" id="diag-body">${diagBody()}</div>` : ""}
     </div>`;
+}
+
+/* ---------- 스캔 파이프라인 1줄 표시등: 로컬 DB → OFF → OCR (→ Gemini) ---------- */
+const PIPE_STEPS = [["local", "로컬 DB"], ["off", "Open Food Facts"], ["ocr", "온디바이스 OCR"], ["gemini", "Gemini"]];
+state.pipe = { local: "", off: "", ocr: "", gemini: "", note: "대기" };
+
+function pipeHtml() {
+  const steps = PIPE_STEPS.filter(([key]) => key !== "gemini" || geminiEnabled());
+  return steps.map(([key, label]) => `<span class="st ${state.pipe[key] || ""}">${label}</span>`).join(`<span class="sep">›</span>`)
+    + `<span class="msg">${esc(state.pipe.note || "")}</span>`;
+}
+
+function setPipe(update, reset) {
+  if (reset) state.pipe = { local: "", off: "", ocr: "", gemini: "", note: "" };
+  Object.assign(state.pipe, update);
+  if ($("pipe")) $("pipe").innerHTML = pipeHtml();
 }
 
 function cameraSupported() {
@@ -556,7 +613,12 @@ function cameraSupported() {
 
 function setCamMsg(text) {
   state.cameraMsg = text;
-  if ($("cam-msg")) $("cam-msg").textContent = text;
+  const node = $("cam-msg");
+  if (!node) return;
+  node.textContent = text;
+  node.hidden = !text;
+  node.className = text ? "warnbox" : "";
+  node.style.margin = "0 0 8px";
 }
 
 async function startCamera() {
@@ -582,7 +644,8 @@ async function startCamera() {
     state.cameraMsg = "카메라가 꺼졌습니다. 다시 시작하세요.";
     if (state.view === "camera") renderCamera();
   }));
-  state.cameraMsg = "바코드를 네모 안에 가로로 맞추세요.";
+  state.cameraMsg = "";
+  setPipe({ note: "스캔 중" }, true);
   renderCamera();
   cam.timer = setInterval(scanFrame, 450);
 }
@@ -629,6 +692,7 @@ async function handleBarcode(code) {
   const name = barcodeLinks()[code];
   diagLog(`바코드 ${code} 판독`);
   diagLog(name && findItem(name) ? `1순위 로컬 DB: 있음 → ${name}` : "1순위 로컬 DB: 미등록");
+  setPipe({ local: name && findItem(name) ? "ok" : "miss", off: name && findItem(name) ? "" : "run", note: code }, true);
   if (name && findItem(name)) {
     if (navigator.vibrate) navigator.vibrate(60);
     openProduct(name, { source: "barcode", barcode: code });
@@ -638,18 +702,20 @@ async function handleBarcode(code) {
   state.view = "camera";
   state.review = null;
   state.linking = null;
-  state.cameraMsg = `바코드 ${code} · Open Food Facts에서 찾는 중입니다.`;
+  state.cameraMsg = "";
   render();
   let off = null;
   let note = "";
   try {
     off = await window.RamenSources.lookupOFF(code);
-    if (!off.found) note = "Open Food Facts에도 없는 바코드입니다.";
+    if (!off.found) note = "Open Food Facts 미등록";
+    setPipe({ off: off.found && off.hasNumbers ? "ok" : "miss", note: off.found && off.hasNumbers ? code : `${code} · 성분표 촬영 필요` });
     diagLog(!off.found ? "2순위 Open Food Facts: 없음 → 3순위 성분표 사진으로"
       : off.hasNumbers ? `2순위 Open Food Facts: 찾음 (${off.basis})`
       : "2순위 Open Food Facts: 제품만 있고 영양성분 없음 → 3순위 성분표 사진으로");
   } catch (error) {
-    note = "인터넷이 안 되어 Open Food Facts를 찾지 못했습니다.";
+    note = "오프라인 · Open Food Facts 조회 실패";
+    setPipe({ off: "fail", note: `${code} · 오프라인` });
     diagLog(`2순위 Open Food Facts: 연결 실패 (${error.message || error.name})`);
   }
   if (state.view !== "camera") return;
@@ -657,7 +723,7 @@ async function handleBarcode(code) {
     openReview(off.draft, { source: "off", barcode: code, basis: off.basis });
     return;
   }
-  if (off && off.found) note = `Open Food Facts에 '${off.draft.name || "이름 없음"}'은 있지만 영양성분이 없습니다.`;
+  if (off && off.found) note = `Open Food Facts: ${off.draft.name || "이름 없음"} · 영양성분 없음`;
   state.linking = { barcode: code, query: "", note, draft: off && off.found ? off.draft : null };
   state.cameraMsg = "";
   renderCamera();
@@ -814,7 +880,8 @@ async function analyzePhoto(blob) {
   state.linking = null;
   state.review = null;
   state.view = "camera";
-  state.cameraMsg = "사진에서 바코드를 찾는 중입니다.";
+  state.cameraMsg = "";
+  if (!pendingBarcode) setPipe({ local: "run", note: "사진 판독" }, true);
   render();
   let img;
   try {
@@ -832,41 +899,49 @@ async function analyzePhoto(blob) {
   }
   const linked = code && barcodeLinks()[code];
   if (linked && findItem(linked)) {
+    setPipe({ local: "ok", note: code });
     openProduct(linked, { source: "barcode", barcode: code });
     return;
   }
   let base = (pendingBarcode && pendingBarcode.draft) || null;
+  if (!pendingBarcode) setPipe({ local: "miss", off: code ? "run" : "", note: code || "바코드 없음" });
   if (code && !pendingBarcode) {
-    setCamMsg(`바코드 ${code} · Open Food Facts에서 찾는 중입니다.`);
     try {
       const off = await window.RamenSources.lookupOFF(code);
+      setPipe({ off: off.found && off.hasNumbers ? "ok" : "miss" });
       if (off.found && off.hasNumbers) {
         openReview(off.draft, { source: "off", barcode: code, basis: off.basis, img });
         return;
       }
       if (off.found) base = off.draft;
-    } catch (error) { /* 인터넷이 없으면 OCR로 넘어간다 */ }
+    } catch (error) {
+      setPipe({ off: "fail" }); // 인터넷이 없으면 OCR로 넘어간다
+    }
   }
-  setCamMsg("영양성분표 글자를 이 휴대폰에서 읽는 중입니다.");
+  setPipe({ ocr: "run", note: "글자 인식" });
   let parsed = null;
   let ocrText = "";
   let ocrError = "";
   try {
-    ocrText = await window.RamenSources.recognize(img, setCamMsg);
-    parsed = window.RamenSources.parseNutrition(ocrText);
+    ocrText = await window.RamenSources.recognize(img, (msg) => setPipe({ note: msg }));
+    parsed = window.RamenSources.parseNutrition(ocrText, loadJSON(STORE.learn, null));
+    if (parsed.applied.length) diagLog(`학습 보정 적용: ${parsed.applied.join(", ")}`);
+    setPipe({ ocr: parsed.found >= 2 ? "ok" : "miss", note: `숫자 ${parsed.found}개${parsed.applied.length ? ` · 보정 ${parsed.applied.length}` : ""}` });
     const got = Object.entries(parsed.nutrition).filter(([, v]) => v != null).map(([k, v]) => `${k} ${v}`);
     diagLog(`3순위 OCR: 숫자 ${got.length}개 · ${got.join(", ") || "없음"}`);
   } catch (error) {
     ocrError = error.message || "글자를 읽지 못했습니다.";
+    setPipe({ ocr: "fail", note: "OCR 실패" });
     diagLog(`3순위 OCR 실패: ${ocrError}`);
   }
   if (state.view !== "camera") return;
   const draft = Object.assign({}, base || {});
   if (parsed) for (const [key, value] of Object.entries(parsed.nutrition)) if (value != null) draft[key] = value;
   openReview(draft, {
-    source: "ocr", barcode: code, img, ocrText,
+    source: "ocr", barcode: code, img, ocrText, ocrParsed: parsed,
     basis: parsed ? parsed.basis : "",
-    error: ocrError || (parsed && parsed.found < 2 ? "성분표 숫자를 거의 읽지 못했습니다. 표가 화면에 크고 반듯하게 나오게 다시 찍거나 직접 고쳐 주세요." : ""),
+    applied: parsed ? parsed.applied : [],
+    error: ocrError || (parsed && parsed.found < 2 ? "숫자를 거의 못 읽음 · 표를 크고 반듯하게 다시 찍거나 직접 입력" : ""),
     doubtful: parsed ? parsed.doubtful : [],
   });
 }
@@ -878,9 +953,9 @@ const REVIEW_FIELDS = [
   ["chol", "콜레스테롤", "mg"], ["pro", "단백질", "g"],
 ];
 const SOURCE_LABEL = {
-  off: "Open Food Facts(무료 공개 DB)에서 찾았습니다",
-  ocr: "이 휴대폰에서 영양성분표를 읽었습니다",
-  gemini: "Gemini Flash-Lite로 다시 읽었습니다",
+  off: "Open Food Facts",
+  ocr: "온디바이스 OCR",
+  gemini: "Gemini Flash-Lite",
   manual: "직접 입력",
 };
 
@@ -941,8 +1016,16 @@ function saveReview() {
   };
   registerItem(item);
   if (r.barcode) linkBarcode(r.barcode, item.name);
+  // 오차 자가 학습: OCR이 읽은 값과 사용자가 확인한 값의 차이를 다음 파싱 규칙으로 남긴다.
+  let learnedNotes = [];
+  if (r.ocrParsed && r.ocrText) {
+    const result = window.RamenSources.learnFromCorrection(r.ocrText, r.ocrParsed, d, loadJSON(STORE.learn, null));
+    saveJSON(STORE.learn, result.learned);
+    learnedNotes = result.notes;
+    learnedNotes.forEach((note) => diagLog(`학습: ${note}`));
+  }
   state.review = null;
-  toast(r.barcode ? "저장했습니다. 다음부터는 바코드만 비추면 바로 열립니다." : "저장했습니다.");
+  toast(learnedNotes.length ? `저장 · OCR 보정 ${learnedNotes.length}건 학습` : r.barcode ? "저장 · 바코드 연결" : "저장");
   openProduct(item.name, { source: r.source, created: true, barcode: r.barcode });
 }
 
@@ -950,7 +1033,8 @@ async function reviewWithGemini() {
   const r = state.review;
   readReviewForm();
   if (!r.img) { toast("Gemini에 보낼 사진이 없습니다. 사진을 찍어 주세요."); return; }
-  r.busy = "Gemini Flash-Lite로 읽는 중입니다…";
+  r.busy = "Gemini Flash-Lite 판독 중";
+  setPipe({ gemini: "run", note: "Gemini" });
   renderCamera();
   try {
     const result = await askGemini(imageToBase64(r.img, 1600));
@@ -970,11 +1054,13 @@ async function reviewWithGemini() {
     if (typeof allergy === "string") allergy = allergy.split(",");
     if (Array.isArray(allergy) && allergy.length) d.allergy = allergy.map((a) => String(a).trim()).filter(Boolean);
     r.source = "gemini";
+    setPipe({ gemini: "ok", note: "Gemini 완료" });
     r.error = "";
     r.doubtful = [];
     r.basis = "1봉지(1컵) 전체 기준으로 요청";
   } catch (error) {
     r.error = error.message;
+    setPipe({ gemini: "fail", note: "Gemini 실패" });
   }
   r.busy = "";
   renderCamera();
@@ -989,15 +1075,17 @@ function reviewBody() {
   const countries = state.base.countries;
   return `
     <div class="card">
-      <b>확인하고 저장</b>
-      <p class="sub">${esc(SOURCE_LABEL[r.source] || "")}${r.barcode ? ` · 바코드 ${esc(r.barcode)}` : ""}</p>
-      ${r.basis ? `<p class="sub">기준: ${esc(r.basis)}</p>` : ""}
-      <p class="sub">숫자가 포장과 다르면 고친 뒤 저장하세요. 저장하면 이 휴대폰 DB에 계속 남습니다.</p>
+      <div class="brand"><b>확인 후 저장</b><span class="badge ok">${esc(SOURCE_LABEL[r.source] || "")}</span></div>
+      <div class="meta">
+        ${r.barcode ? `<span class="pill">${esc(r.barcode)}</span>` : ""}
+        ${r.basis ? `<span class="pill">${esc(r.basis)}</span>` : ""}
+        ${(r.applied || []).length ? `<span class="badge ok">학습 보정 ${r.applied.length}</span>` : ""}
+      </div>
     </div>
     ${r.error ? `<div class="warnbox">${esc(r.error)}</div>` : ""}
     ${r.busy ? `<div class="tip">${esc(r.busy)}</div>` : ""}
     ${matches.length ? `
-      <p class="sub" style="margin-top:10px">이미 목록에 있는 라면이면 누르세요.</p>
+      <h3>목록에 있는 제품</h3>
       ${matches.map((name) => `<button class="card product rv-match" data-name="${esc(name)}"><b>${esc(name)}</b></button>`).join("")}` : ""}
     <label class="field">제품명</label>
     <input class="input" id="rv-name" value="${val(d.name)}" placeholder="예: 신라면">
@@ -1020,16 +1108,15 @@ function reviewBody() {
     <input class="input" id="rv-allergy" value="${esc((d.allergy || []).join(", "))}" placeholder="밀, 대두">
     <label class="field">원재료</label>
     <textarea id="rv-ingredients" placeholder="선택">${esc(d.ingredients || "")}</textarea>
-    <button class="primary" id="rv-save" style="width:100%;margin-top:12px" ${r.busy ? "disabled" : ""}>확인 · 저장하고 분석</button>
+    <button class="primary block" id="rv-save" style="margin-top:12px" ${r.busy ? "disabled" : ""}>${A.icon("save")}저장 · 분석</button>
     <div class="actions" style="margin-top:8px">
-      <button class="ghost" id="rv-retake">성분표 다시 찍기</button>
+      <button class="ghost" id="rv-retake">${A.icon("camera")}다시 찍기</button>
       <button class="ghost" id="rv-cancel">취소</button>
     </div>
-    ${r.barcode ? `<button class="ghost" id="rv-link" style="width:100%;margin-top:8px">목록에 있는 라면과 연결하기</button>` : ""}
+    ${r.barcode ? `<button class="ghost block" id="rv-link" style="margin-top:8px">목록 제품과 연결</button>` : ""}
     ${geminiEnabled() && r.img ? `
-      <button class="ghost" id="rv-gemini" style="width:100%;margin-top:8px" ${r.busy ? "disabled" : ""}>정 안 읽히면: Gemini Flash-Lite로 다시 읽기</button>
-      <p class="sub">선택 기능 · 사진이 Google로 전송되고 무료 티어 한도 안에서 쓰입니다.</p>` : ""}
-    ${r.ocrText ? `<details class="card" style="margin-top:10px"><summary class="sub">읽은 글자 보기</summary><pre class="ocr">${esc(r.ocrText)}</pre></details>` : ""}`;
+      <button class="ghost block" id="rv-gemini" style="margin-top:8px" ${r.busy ? "disabled" : ""}>${A.icon("agent")}Gemini Flash-Lite로 다시 읽기</button>` : ""}
+    ${r.ocrText ? `<details class="card" style="margin-top:10px"><summary class="sub">OCR 원문</summary><pre class="ocr">${esc(r.ocrText)}</pre></details>` : ""}`;
 }
 
 function bindReview() {
@@ -1038,7 +1125,7 @@ function bindReview() {
     button.onclick = () => {
       if (r.barcode) linkBarcode(r.barcode, button.dataset.name);
       state.review = null;
-      if (r.barcode) toast("다음부터는 바코드만 비추면 바로 열립니다.");
+      if (r.barcode) toast("바코드 연결");
       openProduct(button.dataset.name, { source: "barcode", barcode: r.barcode });
     };
   });
@@ -1071,7 +1158,7 @@ function renderLinking() {
     button.onclick = () => {
       linkBarcode(link.barcode, button.dataset.name);
       state.linking = null;
-      toast("다음부터는 바코드만 비추면 바로 열립니다.");
+      toast("바코드 연결");
       openProduct(button.dataset.name, { source: "barcode", barcode: link.barcode });
     };
   });
@@ -1087,17 +1174,17 @@ function renderCamera() {
   } else if (link) {
     body = `
       <div class="card">
-        <b>처음 보는 바코드 ${esc(link.barcode)}</b>
-        <p class="sub">${esc(link.note || "")}</p>
-        <p class="sub">목록에 있는 라면이면 한 번만 골라 주세요. 없으면 영양성분표를 찍어 등록하세요.</p>
+        <div class="brand"><b>${esc(link.barcode)}</b><span class="badge warn">미등록</span></div>
+        ${link.note ? `<div class="meta"><span class="pill">${esc(link.note)}</span></div>` : ""}
       </div>
-      <button class="primary" id="link-photo" style="width:100%">영양성분표 찍어서 등록</button>
-      <input class="search" id="link-q" placeholder="라면 이름으로 찾기" value="${esc(link.query)}" style="margin-top:10px">
-      <div id="link-list"></div>
-      <div class="actions" style="margin-top:10px">
-        <button class="ghost" id="link-manual">숫자 직접 입력</button>
-        <button class="ghost" id="link-cancel">다시 스캔</button>
-      </div>`;
+      <button class="primary block" id="link-photo">${A.icon("camera")}영양성분표 OCR</button>
+      <div class="actions" style="margin-top:8px">
+        <button class="ghost" id="link-manual">직접 입력</button>
+        <button class="ghost" id="link-cancel">${A.icon("scan")}다시 스캔</button>
+      </div>
+      <h3>목록 제품과 연결</h3>
+      <input class="search" id="link-q" placeholder="이름 검색" value="${esc(link.query)}">
+      <div id="link-list"></div>`;
   } else {
     body = `
       ${live ? `
@@ -1106,23 +1193,29 @@ function renderCamera() {
           <div class="guide"><i></i></div>
           ${diag.on ? `<div class="diag-body diag-overlay" id="diag-body">${diagBody()}</div>` : ""}
         </div>
-        <div class="actions" style="margin-top:10px">
-          <button class="primary" id="snap">이 화면으로 성분표 읽기</button>
-          <button class="ghost" id="cam-off">카메라 끄기</button>
+        <div class="actions" style="margin-top:8px">
+          <button class="primary" id="snap">${A.icon("camera")}성분표 OCR</button>
+          <button class="ghost" id="cam-off">${A.icon("power")}끄기</button>
         </div>
       ` : `
-        <button class="shot" id="cam-on" ${cameraSupported() ? "" : "disabled"}>바코드 스캔 시작<br><span class="sub">${cameraSupported() ? "카메라로 바코드를 비추면 바로 찾습니다" : "https 주소에서만 카메라를 쓸 수 있습니다"}</span></button>
+        <button class="shot" id="cam-on" ${cameraSupported() ? "" : "disabled"}>${A.icon("scan")}바코드 스캔<span class="sub">${cameraSupported() ? "" : "HTTPS에서만 카메라 사용 가능"}</span></button>
       `}
-      <button class="ghost" id="pick-file" style="width:100%;margin-top:10px">영양성분표 찍기 · 앨범에서 고르기</button>
-      <div class="card" style="margin-top:12px">
-        <p><b>바코드</b> → 이 휴대폰 DB → Open Food Facts(무료) 순서로 찾습니다.</p>
-        <p class="sub">없으면 <b>영양성분표</b>를 찍으세요. 글자는 이 휴대폰 안에서 읽고(무료), 확인·수정 후 저장하면 계속 남습니다.</p>
-        <p class="sub">Gemini는 정 안 읽힐 때만 쓰는 선택 기능입니다('나' 탭에서 켜기).</p>
-      </div>`;
+      <button class="ghost block" id="pick-file" style="margin-top:8px">${A.icon("image")}성분표 사진 · 앨범</button>
+      ${(() => {
+        const learned = window.RamenSources.learnedCount(loadJSON(STORE.learn, null));
+        const mine = loadJSON(STORE.custom, []).length;
+        return `<div class="meta" style="margin-top:10px">
+          <span class="badge">내 DB ${mine}</span>
+          <span class="badge">바코드 ${Object.keys(loadJSON(STORE.barcodes, {})).length}</span>
+          <span class="badge ${learned ? "ok" : ""}">OCR 학습 ${learned}</span>
+          <span class="badge ${geminiEnabled() ? "ok" : ""}">Gemini ${geminiEnabled() ? "켜짐" : "꺼짐"}</span>
+        </div>`;
+      })()}`;
   }
   $("main").innerHTML = `
     <input id="file" type="file" accept="image/*" hidden>
-    <p class="sub" id="cam-msg">${esc(state.cameraMsg)}</p>
+    <div class="pipe" id="pipe">${pipeHtml()}</div>
+    ${state.cameraMsg ? `<div class="warnbox" id="cam-msg" style="margin:0 0 8px">${esc(state.cameraMsg)}</div>` : `<div id="cam-msg" hidden></div>`}
     ${diagPanel(live && !review && !link)}
     ${body}`;
   $("diag-toggle").onclick = () => {
@@ -1160,6 +1253,7 @@ function renderSettings() {
   const hasKey = !!(localStorage.getItem(STORE.key) || "").trim();
   const customCount = loadJSON(STORE.custom, []).length;
   const linkCount = Object.keys(loadJSON(STORE.barcodes, {})).length;
+  const learnCount = window.RamenSources.learnedCount(loadJSON(STORE.learn, null));
   $("main").innerHTML = `
     <label class="field">성별</label>
     <div class="chips" id="sex">
@@ -1169,47 +1263,50 @@ function renderSettings() {
     <select id="age">${E.AGES.map((name) => `<option ${state.profile.age === name ? "selected" : ""}>${esc(name)}</option>`).join("")}</select>
     <label class="field">기저질환</label>
     <select id="condition">${E.CONDITIONS.map((name) => `<option ${state.profile.condition === name ? "selected" : ""}>${esc(name)}</option>`).join("")}</select>
-    <label class="field">기본으로 피하는 알레르기</label>
+    <label class="field">피하는 알레르기</label>
     <div class="chips wrap" id="allergy">
       ${allergies.map((name) => `<button class="${selected.has(name) ? "on" : ""}" data-allergy="${esc(name)}">${esc(name)}</button>`).join("")}
     </div>
 
-    <h3>Gemini (선택)</h3>
-    <div class="card">
-      <p class="sub">기본은 돈이 들지 않습니다: 바코드 → Open Food Facts → 휴대폰 안 글자 인식. Gemini는 성분표가 정 안 읽힐 때 버튼을 눌러야만 쓰고, 무료 티어 Flash-Lite 모델만 부릅니다.</p>
-      <label class="toggle"><input type="checkbox" id="gemini-on" ${localStorage.getItem(STORE.geminiOn) === "1" ? "checked" : ""}> 확인 화면에 'Gemini로 다시 읽기' 버튼 보이기</label>
-      <p class="sub">Google(aistudio.google.com)에서 받은 'AIza'로 시작하는 키를 넣으세요. 키는 이 휴대폰에만 저장되고, 버튼을 누를 때만 사진이 Google로 갑니다.</p>
-      <input class="input" id="gemini-key" type="password" autocomplete="off" placeholder="${hasKey ? "저장됨 · 바꾸려면 새 키 입력" : "AIza..."}">
-      <div class="actions" style="margin-top:8px">
-        <button class="primary" id="key-save">키 저장</button>
-        <button class="ghost" id="key-clear" ${hasKey ? "" : "disabled"}>키 지우기</button>
-      </div>
+    <h3>로컬 데이터</h3>
+    <div class="stat-row">
+      <div><div class="k">식단</div><div class="v">${meals().length}</div></div>
+      <div><div class="k">내 DB</div><div class="v">${customCount}</div></div>
+      <div><div class="k">바코드</div><div class="v">${linkCount}</div></div>
+      <div><div class="k">OCR 학습</div><div class="v">${learnCount}</div></div>
     </div>
-
-    <h3>이 휴대폰에 저장된 것</h3>
-    <div class="card">
-      <p class="sub">식단 ${meals().length}건 · 내가 등록한 라면 ${customCount}개 · 연결한 바코드 ${linkCount}개</p>
-      <p class="sub">기록은 서버로 가지 않고 이 브라우저에만 남습니다. 브라우저 데이터를 지우면 함께 지워집니다.</p>
-      <div class="actions" style="margin-top:8px">
-        <button class="ghost" id="backup">백업 파일 받기</button>
-        <button class="ghost" id="restore">백업 불러오기</button>
-      </div>
-      <input id="restore-file" type="file" accept="application/json,.json" hidden>
+    <div class="actions">
+      <button class="ghost" id="backup">백업</button>
+      <button class="ghost" id="restore">복원</button>
     </div>
+    ${learnCount ? `<button class="ghost block" id="learn-reset" style="margin-top:8px">OCR 학습 초기화</button>` : ""}
+    <input id="restore-file" type="file" accept="application/json,.json" hidden>
 
-    <div class="card" style="margin-top:12px">
-      <b>앱으로 설치</b>
-      <p class="sub">아이폰은 사파리 공유 버튼 → '홈 화면에 추가', 안드로이드는 크롬 메뉴 → '홈 화면에 추가' 또는 '앱 설치'를 누르세요.</p>
+    <div class="section-hd"><h3>Gemini</h3><span class="badge ${geminiEnabled() ? "ok" : ""}">선택 · ${geminiEnabled() ? "켜짐" : "꺼짐"}</span></div>
+    <div class="card">
+      <label class="toggle"><input type="checkbox" id="gemini-on" ${localStorage.getItem(STORE.geminiOn) === "1" ? "checked" : ""}> OCR 실패 시 보조 판독</label>
+      <input class="input" id="gemini-key" type="password" autocomplete="off" placeholder="${hasKey ? "키 저장됨" : "API 키 (AIza…)"}">
+      <div class="actions" style="margin-top:8px">
+        <button class="primary" id="key-save">저장</button>
+        <button class="ghost" id="key-clear" ${hasKey ? "" : "disabled"}>삭제</button>
+      </div>
     </div>`;
   $("sex").onclick = (event) => {
     const button = event.target.closest("button");
     if (!button) return;
     state.profile.sex = button.dataset.sex;
     saveProfile();
+    renderTop();
     renderSettings();
   };
-  $("age").onchange = (event) => { state.profile.age = event.target.value; saveProfile(); };
-  $("condition").onchange = (event) => { state.profile.condition = event.target.value; saveProfile(); };
+  $("age").onchange = (event) => { state.profile.age = event.target.value; saveProfile(); renderTop(); };
+  $("condition").onchange = (event) => { state.profile.condition = event.target.value; saveProfile(); renderTop(); };
+  if ($("learn-reset")) $("learn-reset").onclick = () => {
+    if (!confirm("OCR 보정 학습을 지울까요?")) return;
+    localStorage.removeItem(STORE.learn);
+    toast("OCR 학습 초기화");
+    renderSettings();
+  };
   $("allergy").onclick = (event) => {
     const button = event.target.closest("button");
     if (!button) return;
@@ -1228,19 +1325,20 @@ function renderSettings() {
       return;
     }
     localStorage.setItem(STORE.key, value);
-    toast(value.startsWith("AIza") ? "키를 저장했습니다." : "저장했지만 보통 키는 'AIza'로 시작합니다. 확인해 주세요.");
+    toast(value.startsWith("AIza") ? "키 저장" : "저장 · 키 형식(AIza…) 확인 필요");
     renderSettings();
   };
   $("gemini-on").onchange = (event) => {
     if (event.target.checked) localStorage.setItem(STORE.geminiOn, "1");
     else localStorage.removeItem(STORE.geminiOn);
-    toast(event.target.checked ? (hasKey ? "Gemini 버튼을 켰습니다." : "켰습니다. 아래에 키도 넣어야 버튼이 보입니다.") : "Gemini를 껐습니다.");
+    toast(event.target.checked ? (hasKey ? "Gemini 켜짐" : "키를 넣어야 동작합니다") : "Gemini 꺼짐");
+    renderSettings();
   };
   $("key-clear").onclick = () => { localStorage.removeItem(STORE.key); toast("키를 지웠습니다."); renderSettings(); };
   $("backup").onclick = () => {
     const data = {
       app: "ramen-health", saved: new Date().toISOString(),
-      profile: state.profile, meals: meals(), custom: loadJSON(STORE.custom, []), barcodes: loadJSON(STORE.barcodes, {}),
+      profile: state.profile, meals: meals(), custom: loadJSON(STORE.custom, []), barcodes: loadJSON(STORE.barcodes, {}), ocrLearn: loadJSON(STORE.learn, null),
     };
     const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 1)], { type: "application/json" }));
     const a = document.createElement("a");
@@ -1261,6 +1359,7 @@ function renderSettings() {
       saveMeals(data.meals || []);
       saveJSON(STORE.custom, data.custom || []);
       saveJSON(STORE.barcodes, data.barcodes || {});
+      if (data.ocrLearn) saveJSON(STORE.learn, data.ocrLearn);
       rebuildItems();
       toast("백업을 불러왔습니다.");
       renderSettings();

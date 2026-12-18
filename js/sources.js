@@ -245,6 +245,9 @@
   // 한국 1일 영양성분 기준치. 표의 % 칸으로 OCR이 잘못 읽은 숫자('79 g' → '7909')를 바로잡는다.
   const DAILY = { na: 2000, carbo: 324, sugar: 100, fat: 54, sat_fat: 15, chol: 300, pro: 55, fiber: 25 };
   const UNIT = { na: "mg", chol: "mg" };
+  // 라면 1개에서 이보다 크면 소수점이 빠졌을 가능성이 높다.
+  const TYPICAL = { sugar: 20, sat_fat: 20, trans: 3, fat: 40, pro: 30, carbo: 150, fiber: 15 };
+  const LABEL = { na: "나트륨", carbo: "탄수화물", sugar: "당류", fat: "지방", sat_fat: "포화지방", trans: "트랜스지방", chol: "콜레스테롤", pro: "단백질", fiber: "식이섬유", kcal: "열량", weight: "총내용량" };
 
   function toNumber(raw) {
     let s = String(raw).replace(/[.,]$/, "");
@@ -254,7 +257,7 @@
   }
 
   // 항목 이름 뒤 같은 줄에서 양과 %를 꺼낸다.
-  function readLine(text, key, re) {
+  function readLine(text, key, re, ctx) {
     const m = (re || KEYS[key]).exec(text);
     if (!m) return null;
     const start = m.index + m[0].length;
@@ -265,6 +268,7 @@
     const first = tokens[0];
     if (first[2] === "%") return null;
     const raw = first[1];
+    if (ctx) ctx.raws[key] = raw;
     let pct = null;
     const pctToken = tokens.slice(1).find((tk) => tk[2] === "%") || (tokens.length > 1 ? tokens[tokens.length - 1] : null);
     if (pctToken) {
@@ -288,6 +292,22 @@
         if (best == null || diff < best.diff) best = { c, diff };
       }
       if (best.diff <= Math.max(3, pct * 0.2)) return best.c;
+    }
+    // 사용자가 전에 고쳐 준 버릇을 먼저 쓴다: 끝에 붙던 단위 찌꺼기, 빠지던 소수점.
+    const learned = ctx && ctx.learned;
+    if (learned) {
+      const digits = raw.replace(/,/g, "");
+      const sufs = Object.entries((learned.suffix || {})[key] || {}).sort((a, b) => b[1] - a[1]);
+      for (const [suf] of sufs) {
+        if (digits.length > suf.length && digits.endsWith(suf)) {
+          const n = toNumber(digits.slice(0, -suf.length));
+          if (n != null) { ctx.applied.push(`${key}: 끝 '${suf}' 제거`); return n; }
+        }
+      }
+      if ((learned.decimal || {})[key] && !/[.]/.test(raw) && candidates[0] >= 10 && candidates[0] > (TYPICAL[key] || Infinity)) {
+        ctx.applied.push(`${key}: 소수점 복원`);
+        return candidates[0] / 10;
+      }
     }
     const unitRead = first[2] && first[2] !== "9" ? first[2].toLowerCase() : "";
     if (!unitRead && UNIT[key] !== "mg" && /9$/.test(raw) && raw.length > 1 && candidates.length > 1) return candidates[1];
@@ -329,10 +349,22 @@
     }
   }
 
-  function parseNutrition(text) {
-    const t = normalize(text)
+  function applyAliases(t, learned, applied) {
+    const aliases = (learned && learned.aliases) || {};
+    for (const [label, key] of Object.entries(aliases).sort((a, b) => b[0].length - a[0].length)) {
+      if (!LABEL[key] || label.length < 2 || !t.includes(label)) continue;
+      t = t.split(label).join(` ${LABEL[key]} `);
+      applied.push(`'${label}' → ${LABEL[key]}`);
+    }
+    return t;
+  }
+
+  function parseNutrition(text, learned) {
+    const ctx = { learned: learned || null, raws: {}, applied: [] };
+    let t = normalize(text)
       .replace(/k\s*[ce]\s*a\s*[l1I]/gi, "kcal")
       .replace(/(^|[^a-z])[oO]\s*(?=m?g\b)/g, "$10");
+    t = applyAliases(t, learned, ctx.applied);
     const out = {};
     let weight = null;
     const w1 = /총?내용량[^\d\n]{0,6}(\d{2,4}(?:\.\d+)?)/.exec(t);
@@ -341,8 +373,8 @@
     else if (w2) weight = Number(w2[1]);
     // '1일 기준치 2,000kcal' 같은 안내 문구는 건너뛴다.
     const kcals = [...t.matchAll(/(\d[\d,]*)\s*kcal/gi)].map((m) => Number(m[1].replace(/,/g, ""))).filter((n) => n > 0 && n <= 1500);
-    out.kcal = kcals.length ? kcals[0] : readLine(t, "kcal", /열량/);
-    for (const key of Object.keys(KEYS)) out[key] = readLine(t, key);
+    out.kcal = kcals.length ? kcals[0] : readLine(t, "kcal", /열량/, ctx);
+    for (const key of Object.keys(KEYS)) out[key] = readLine(t, key, null, ctx);
     // 항목 이름이 망가져도('나트륨' → 'LIEE') 'mg'와 %가 기준치에 맞으면 나트륨·콜레스테롤로 본다.
     for (const line of t.split("\n")) {
       const m = /(\d[\d,]*)\s*mg[^\d\n]*(\d{1,3})\s*%/i.exec(line);
@@ -371,8 +403,78 @@
       if (out[key] != null && (out[key] < 0 || out[key] > max)) { doubtful.push(key); out[key] = null; }
     }
     const found = Object.values(out).filter((v) => v != null).length;
-    return { nutrition: { weight, ...out }, basis, found, doubtful };
+    return { nutrition: { weight, ...out }, basis, found, doubtful, raws: ctx.raws, applied: ctx.applied };
   }
 
-  window.RamenSources = { lookupOFF, offToDraft, recognize, parseNutrition, normalize, loadTesseract };
+  /* ---------- 오차 자가 학습 ----------
+     OCR이 읽은 값과 사용자가 고쳐 저장한 값을 비교해, 다음 파싱에 쓸 규칙을 남긴다.
+     - 항목 이름이 깨져 못 찾음 → 그 줄의 글자를 별칭으로 ("LIEE" → 나트륨)
+     - 숫자 끝에 단위가 붙음 → 끝 글자 패턴 ("7909" 인데 79 → "09")
+     - 소수점이 빠짐 → 그 항목은 10으로 나눠 본다 ("63" 인데 6.3) */
+  const LEARN_FIELDS = ["weight", "kcal", "na", "carbo", "sugar", "fat", "sat_fat", "trans", "chol", "pro"];
+
+  function emptyLearned() {
+    return { aliases: {}, suffix: {}, decimal: {}, history: [] };
+  }
+
+  function numStr(n) {
+    return String(Number(n));
+  }
+
+  function learnFromCorrection(ocrText, parsed, saved, learned) {
+    const L = Object.assign(emptyLearned(), learned || {});
+    const notes = [];
+    if (!ocrText || !parsed) return { learned: L, notes };
+    const t = normalize(ocrText).replace(/k\s*[ce]\s*a\s*[l1I]/gi, "kcal");
+    const lines = t.split("\n");
+    for (const key of LEARN_FIELDS) {
+      const got = parsed.nutrition[key];
+      const fixed = saved[key];
+      if (fixed == null || fixed === "" || !Number.isFinite(Number(fixed))) continue;
+      const want = Number(fixed);
+      if (got != null && Math.abs(got - want) < 0.05) continue;
+      const fixedStr = numStr(want);
+      const raw = parsed.raws && parsed.raws[key];
+      let rule = "";
+      if (raw) {
+        const digits = raw.replace(/,/g, "");
+        if (digits.length > fixedStr.length && digits.startsWith(fixedStr) && digits.length - fixedStr.length <= 2) {
+          const suf = digits.slice(fixedStr.length);
+          L.suffix[key] = L.suffix[key] || {};
+          L.suffix[key][suf] = (L.suffix[key][suf] || 0) + 1;
+          rule = `끝 '${suf}'는 단위 찌꺼기`;
+        } else if (!raw.includes(".") && Math.abs(Number(digits) / 10 - want) < 0.05) {
+          L.decimal[key] = (L.decimal[key] || 0) + 1;
+          rule = "소수점이 빠짐";
+        }
+      }
+      if (!rule && (got == null || !raw)) {
+        // 그 숫자가 있는 줄에서, 숫자 앞 글자를 이 항목의 별칭으로 기억한다.
+        const forms = [fixedStr.replace(".", "\\."), want.toLocaleString("en-US").replace(/[.,]/g, (c) => `\\${c}`)];
+        const pattern = new RegExp(`(^|[^\\d.,])(${forms.join("|")})(?!\\d)`);
+        for (const line of lines) {
+          const m = pattern.exec(line);
+          if (!m) continue;
+          const label = line.slice(0, m.index + m[1].length).replace(/[^가-힣A-Za-z]+/g, "");
+          if (label.length < 2 || label.length > 12) continue;
+          if ((KEYS[key] && KEYS[key].test(label)) || Object.values(LABEL).includes(label)) break;
+          L.aliases[label] = key;
+          rule = `'${label}'를 ${LABEL[key]}로 기억`;
+          break;
+        }
+      }
+      L.history.unshift({ at: new Date().toISOString().slice(0, 10), key, got: got == null ? null : got, fixed: want, rule });
+      if (rule) notes.push(`${LABEL[key]}: ${rule}`);
+    }
+    L.history = L.history.slice(0, 60);
+    return { learned: L, notes };
+  }
+
+  function learnedCount(learned) {
+    if (!learned) return 0;
+    const suf = Object.values(learned.suffix || {}).reduce((s, o) => s + Object.keys(o).length, 0);
+    return Object.keys(learned.aliases || {}).length + suf + Object.keys(learned.decimal || {}).length;
+  }
+
+  window.RamenSources = { lookupOFF, offToDraft, recognize, parseNutrition, normalize, loadTesseract, learnFromCorrection, learnedCount, emptyLearned };
 })();
