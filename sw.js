@@ -1,5 +1,5 @@
 /* 한 번 열면 인터넷 없이도 목록·분석·바코드가 되도록 앱 파일을 저장해 둔다. */
-const CACHE = "ramen-web-v2";
+const CACHE = "ramen-web-v3";
 const FILES = [
   "./", "index.html", "app.css", "manifest.webmanifest",
   "js/engine.js", "js/barcode.js", "js/sources.js", "js/app.js", "data/ramen.json",
@@ -23,7 +23,8 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(event.request.url);
   if (event.request.method !== "GET" || url.origin !== self.location.origin) return;
   event.respondWith(
-    fetch(event.request)
+    // 휴대폰 캐시에 묵은 파일이 남지 않게 매번 서버에 새 버전이 있는지 물어본다(바뀌지 않았으면 내려받지 않음).
+    fetch(event.request, { cache: "no-cache" })
       .then((response) => {
         if (response.ok) {
           const copy = response.clone();
