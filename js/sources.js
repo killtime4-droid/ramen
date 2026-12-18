@@ -343,6 +343,16 @@
     const kcals = [...t.matchAll(/(\d[\d,]*)\s*kcal/gi)].map((m) => Number(m[1].replace(/,/g, ""))).filter((n) => n > 0 && n <= 1500);
     out.kcal = kcals.length ? kcals[0] : readLine(t, "kcal", /열량/);
     for (const key of Object.keys(KEYS)) out[key] = readLine(t, key);
+    // 항목 이름이 망가져도('나트륨' → 'LIEE') 'mg'와 %가 기준치에 맞으면 나트륨·콜레스테롤로 본다.
+    for (const line of t.split("\n")) {
+      const m = /(\d[\d,]*)\s*mg[^\d\n]*(\d{1,3})\s*%/i.exec(line);
+      if (!m) continue;
+      const n = toNumber(m[1]);
+      const pct = Number(m[2]);
+      if (n == null || !pct) continue;
+      if (out.na == null && Math.abs((n / DAILY.na) * 100 - pct) <= Math.max(2, pct * 0.1)) out.na = n;
+      else if (out.chol == null && n !== out.na && Math.abs((n / DAILY.chol) * 100 - pct) <= Math.max(2, pct * 0.1)) out.chol = n;
+    }
     fixHeader(t, out, weight, (w) => { weight = w; });
     // 100g당으로 적힌 표면 내용량으로 환산한다.
     const per100 = /100\s*(?:g|ml)\s*당/i.test(t) && !/총내용량당/.test(t);
