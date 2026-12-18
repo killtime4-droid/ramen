@@ -6,7 +6,7 @@
 - 목록에서 라면을 고르면 성별·나이·기저질환 기준으로 분석
 - 바코드를 비추면 **이 휴대폰 DB → Open Food Facts(무료, 키 없음)** 순서로 찾아 분석
 - 그래도 없으면 **영양성분표 사진을 휴대폰 안에서 글자 인식(Tesseract.js, 무료)** → 숫자를 확인·수정해 저장 → 이 휴대폰 DB에 계속 누적
-- Gemini(무료 티어 Flash-Lite)는 정 안 읽힐 때만 누르는 선택 기능
+- 그래도 열량·나트륨을 못 읽은 제품만 **AI 서버리스 보조(Cloudflare Worker → Gemini)** 로 한 번 판독하고, 결과는 휴대폰 DB에 영구 저장해 다시 부르지 않음 (앱에는 API 키가 없음)
 - 식단 기록, 달력, 백업 파일 받기·불러오기
 
 건강 정보는 참고용입니다. 질환이 있으면 의료진의 안내를 따르세요.
@@ -32,14 +32,17 @@
 
 처음 바코드 스캔을 누르면 카메라 권한을 물어봅니다. **허용**을 누르세요.
 
-## Gemini 켜기 (선택, 기본은 꺼짐)
+## AI 서버리스 보조 연결 (선택)
 
-1. https://aistudio.google.com/apikey 에서 **Create API key** 로 `AIza` 로 시작하는 키를 받습니다.
-2. 앱의 **나** 탭 → **Gemini (선택)** 에서 버튼 보이기를 켜고, 키를 붙여 넣은 뒤 **키 저장**을 누릅니다.
-3. 성분표 확인 화면에 **Gemini Flash-Lite로 다시 읽기** 버튼이 생깁니다. 누를 때만 사진이 Google 로 갑니다.
+앱에는 API 키 입력란이 없습니다. 키는 Cloudflare Worker 의 시크릿에만 둡니다.
 
-키는 그 휴대폰 브라우저에만 저장되고, 저장소에는 올라가지 않습니다.
+1. `worker` 폴더에서 `npx wrangler deploy` 로 배포하고, `npx wrangler secret put GEMINI_API_KEY` 로 키를 넣습니다.
+2. 나온 주소 뒤에 `/api/analyze-ramen` 을 붙여 `js/config.js` 의 `aiEndpoint` 에 적고 다시 올립니다.
+3. 연결 전에는 AI 단계가 '미연결'로 표시되고, 앱은 로컬 DB → Open Food Facts → OCR 만으로 동작합니다.
 
+## 새 버전 올릴 때
+
+`version.json` 의 version 과 `js/app.js` 의 `APP_VERSION` 을 같은 새 값으로 바꾸고, `sw.js` 의 CACHE 이름도 올립니다. 휴대폰은 다음에 열 때 묵은 파일을 버리고 새로 받습니다.
 ## 글자 인식 데이터
 
 처음 영양성분표를 읽을 때 글자 인식 도구와 한국어 데이터(수 MB)를 jsDelivr 에서 한 번 내려받습니다. 그다음부터는 휴대폰에 저장된 것을 쓰고, 사진은 휴대폰 밖으로 나가지 않습니다.
@@ -52,4 +55,4 @@ PC 의 `ramen.db` 를 고친 뒤 아래 명령으로 `data/ramen.json` 을 다�
 venv\Scripts\python.exe mobile\build_web.py
 ```
 
-PC 에서 연결해 둔 바코드도 이때 함께 들어갑니다. 식단 기록과 API 키는 내보내지 않습니다.
+PC 에서 연결해 둔 바코드도 이때 함께 들어갑니다. 식단 기록은 내보내지 않습니다.

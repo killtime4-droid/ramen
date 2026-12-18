@@ -1,8 +1,8 @@
 /* 한 번 열면 인터넷 없이도 목록·분석·바코드가 되도록 앱 파일을 저장해 둔다. */
-const CACHE = "ramen-web-v8";
+const CACHE = "ramen-web-v9";
 const FILES = [
   "./", "index.html", "app.css", "manifest.webmanifest",
-  "js/engine.js", "js/enhance.js", "js/barcode.js", "js/sources.js", "js/agent.js", "js/app.js", "data/ramen.json",
+  "js/config.js", "js/engine.js", "js/enhance.js", "js/barcode.js", "js/sources.js", "js/agent.js", "js/app.js", "data/ramen.json",
   "icons/icon-192.png", "icons/icon-512.png",
 ];
 
@@ -18,10 +18,11 @@ self.addEventListener("activate", (event) => {
   self.clients.claim();
 });
 
-// 같은 사이트 파일만: 먼저 인터넷에서 새로 받고, 안 되면 저장본을 쓴다. Gemini 요청은 건드리지 않는다.
+// 같은 사이트 파일만: 먼저 인터넷에서 새로 받고, 안 되면 저장본을 쓴다. AI Worker 요청(다른 주소)은 건드리지 않는다.
 self.addEventListener("fetch", (event) => {
   const url = new URL(event.request.url);
-  if (event.request.method !== "GET" || url.origin !== self.location.origin) return;
+  // version.json 은 늘 서버에서 직접(앱이 새 버전을 알아채는 신호)
+  if (event.request.method !== "GET" || url.origin !== self.location.origin || url.pathname.endsWith("/version.json")) return;
   event.respondWith(
     // 휴대폰 캐시에 묵은 파일이 남지 않게 매번 서버에 새 버전이 있는지 물어본다(바뀌지 않았으면 내려받지 않음).
     fetch(event.request, { cache: "no-cache" })
