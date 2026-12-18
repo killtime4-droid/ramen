@@ -55,13 +55,14 @@
     return { digits, parity };
   }
 
-  function decodeRuns(runs, firstIsBar, out) {
+  function decodeRuns(runs, firstIsBar, out, stats) {
     const n = runs.length;
     for (let i = firstIsBar ? 0 : 1; i < n - 42; i += 2) {
       const module = (runs[i] + runs[i + 1] + runs[i + 2]) / 3;
       if (module < 0.8 || !guardOk(runs, i, 3, module, 0.6)) continue;
       const quiet = i > 0 ? runs[i - 1] : module * 10;
       if (quiet < module * 2.5) continue;
+      if (stats) stats.guards += 1;
       if (i + 59 <= n) {
         const left = decodeSide(runs, i + 3, 6, true);
         if (left && guardOk(runs, i + 27, 5, module, 0.7) && FIRST[left.parity] !== undefined) {
@@ -69,6 +70,7 @@
           if (right && guardOk(runs, i + 56, 3, module, 0.7)) {
             const code = String(FIRST[left.parity]) + left.digits.join("") + right.digits.join("");
             if (checksumOk(code)) { out.push(code); continue; }
+            if (stats) { stats.checksumFail += 1; stats.badCode = code; }
           }
         }
       }
@@ -78,6 +80,7 @@
         if (right8 && guardOk(runs, i + 40, 3, module, 0.7)) {
           const code = left8.digits.join("") + right8.digits.join("");
           if (checksumOk(code)) out.push(code);
+          else if (stats) { stats.checksumFail += 1; stats.badCode = code; }
         }
       }
     }
@@ -108,12 +111,24 @@
     return [firstIsBar, runs];
   }
 
-  function scanLine(values, out) {
+  function scanLine(values, out, stats) {
     const n = values.length;
     let min = 255;
     let max = 0;
     for (let i = 0; i < n; i += 1) { if (values[i] < min) min = values[i]; if (values[i] > max) max = values[i]; }
+    if (stats) {
+      stats.lines += 1;
+      if (max - min > stats.contrast) stats.contrast = max - min;
+    }
     if (n < 60 || max - min < 40) return;
+    if (stats) {
+      // 선명도: 이웃 픽셀 사이 가장 큰 밝기 차이 / 전체 밝기 폭. 초점이 흐리면 가장자리가 완만해져 작아진다.
+      let edge = 0;
+      for (let i = 1; i < n; i += 1) { const d = Math.abs(values[i] - values[i - 1]); if (d > edge) edge = d; }
+      stats.contrastLines += 1;
+      stats.sharpSum += edge / (max - min);
+    }
+    const guardsBefore = stats ? stats.guards : 0;
     const smooth = new Float32Array(n);
     for (let i = 0; i < n; i += 1) {
       const a = values[Math.max(0, i - 1)];
@@ -139,17 +154,18 @@
       for (const threshold of [mid, local]) {
         for (const reverse of [false, true]) {
           const [firstIsBar, runs] = runsOf(line, threshold, reverse);
-          decodeRuns(runs, firstIsBar, out);
+          decodeRuns(runs, firstIsBar, out, stats);
         }
       }
     }
+    if (stats && stats.guards > guardsBefore) stats.barcodeLines += 1;
   }
 
   /* gray: Uint8ClampedArray 밝기, width, height */
   // 진짜 바코드는 여러 줄에서 같은 숫자로 읽힌다. 한 줄에서만 나온 숫자는 우연으로 본다.
   const MIN_LINES = 2;
 
-  function readGray(gray, width, height, lines) {
+  function readGray(gray, width, height, lines, stats) {
     lines = lines || 48;
     const votes = new Map();
     const rowBuf = new Float32Array(width);
@@ -159,23 +175,24 @@
       const y = Math.floor(height * 0.03 + ((height * 0.94) * k) / (lines - 1));
       for (let x = 0; x < width; x += 1) rowBuf[x] = gray[y * width + x];
       const fromRow = [];
-      scanLine(rowBuf, fromRow);
+      scanLine(rowBuf, fromRow, stats);
       vote(fromRow);
       const x0 = Math.floor(width * 0.03 + ((width * 0.94) * k) / (lines - 1));
       for (let y2 = 0; y2 < height; y2 += 1) colBuf[y2] = gray[y2 * width + x0];
       const fromCol = [];
-      scanLine(colBuf, fromCol);
+      scanLine(colBuf, fromCol, stats);
       vote(fromCol);
     }
     let best = null;
     let bestCount = 0;
     votes.forEach((count, code) => { if (count > bestCount) { best = code; bestCount = count; } });
+    if (stats) { stats.topCode = best; stats.topVotes = bestCount; }
     return bestCount >= MIN_LINES ? best : null;
   }
 
   /* source: video, img, canvas. crop 은 가운데 일부만 읽을 때 비율로 준다(예: {x:.05,y:.25,w:.9,h:.5}).
      긴 변을 maxSide 로 줄여서 읽는다. */
-  function readFrom(source, maxSide, crop) {
+  function readFrom(source, maxSide, crop, diag) {
     const fullW = source.videoWidth || source.naturalWidth || source.width;
     const fullH = source.videoHeight || source.naturalHeight || source.height;
     if (!fullW || !fullH) return null;
@@ -199,7 +216,32 @@
     for (let i = 0, j = 0; i < gray.length; i += 1, j += 4) {
       gray[i] = (rgba[j] * 299 + rgba[j + 1] * 587 + rgba[j + 2] * 114) / 1000;
     }
-    return readGray(gray, cw, ch);
+    if (!diag) return readGray(gray, cw, ch);
+    const stats = newStats();
+    let glare = 0;
+    for (let i = 0; i < gray.length; i += 7) if (gray[i] >= 254) glare += 1;  // 하얗게 날아간(포화된) 점만 센다
+    stats.glare = glare / Math.ceil(gray.length / 7);
+    stats.size = `${cw}x${ch}`;
+    const code = readGray(gray, cw, ch, 48, stats);
+    Object.assign(diag, stats, { code, reason: explain(stats, code) });
+    return code;
+  }
+
+  function newStats() {
+    return { lines: 0, contrast: 0, contrastLines: 0, sharpSum: 0, guards: 0, barcodeLines: 0, checksumFail: 0, badCode: "", topCode: null, topVotes: 0, glare: 0 };
+  }
+
+  // 실패 이유를 사람이 알아들을 말로 고른다. 앞에 있을수록 먼저 고쳐야 하는 문제다.
+  function explain(s, code) {
+    s.sharp = s.contrastLines ? s.sharpSum / s.contrastLines : 0;
+    if (code) return "성공";
+    if (s.contrast < 40) return "대비 부족 · 너무 어둡거나 바코드가 화면에 없음";
+    if (!s.barcodeLines && s.sharp < 0.2) return "초점 흐림 · 조금 멀리 떨어졌다가 화면을 눌러 초점을 맞추세요";
+    if (s.glare > 0.08 && s.barcodeLines < 2) return "빛 반사 · 봉지를 살짝 기울여 번들거림을 피하세요";
+    if (!s.barcodeLines) return "바코드 모양을 못 찾음 · 가까이, 막대가 가로로 놓이게";
+    if (s.checksumFail) return "숫자 일부 오독(체크섬 불일치) · 흔들림·곡면 때문일 수 있음";
+    if (s.topVotes === 1) return "한 줄에서만 읽힘 · 조금 더 가만히 대 주세요";
+    return s.sharp < 0.2 ? "막대 폭 판독 실패 · 초점이 흐림" : "막대 폭 판독 실패 · 곡면이나 기울어짐";
   }
 
   window.RamenBarcode = { readFrom, readGray, checksumOk };

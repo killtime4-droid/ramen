@@ -507,6 +507,49 @@ function renderDiary() {
 /* ---------- 촬영: 실시간 바코드 + 사진 분석 ---------- */
 const cam = { stream: null, timer: null, busy: false };
 
+/* ---------- 진단 로그: 실물 바코드가 어디서 막히는지 보여 준다 ---------- */
+const DIAG_KEY = "ramen-diag";
+const diag = { on: localStorage.getItem(DIAG_KEY) === "1", tries: 0, last: null, lastReason: "", log: [] };
+
+function diagLog(text) {
+  const time = new Date().toTimeString().slice(0, 8);
+  diag.log.unshift(`${time} ${text}`);
+  if (diag.log.length > 12) diag.log.length = 12;
+  paintDiag();
+}
+
+function diagBody() {
+  const s = diag.last;
+  const rows = [];
+  if (s) {
+    const digits = s.code ? `${s.code} ✓`
+      : s.topCode ? `${s.topCode} (${s.topVotes}줄, 2줄 이상 필요)`
+      : s.badCode ? `${s.badCode} ✗ 체크섬 틀림`
+      : "-";
+    rows.push(`<div>시도 #${diag.tries} · ${esc(s.area || "")} ${esc(s.size || "")}</div>`);
+    rows.push(`<div>읽힌 숫자: <b>${esc(digits)}</b></div>`);
+    rows.push(`<div>대비 ${Math.round(s.contrast)}/255 · 선명도 ${(s.sharp || 0).toFixed(2)} · 반사 ${Math.round((s.glare || 0) * 100)}% · 바코드 후보 ${s.barcodeLines}줄</div>`);
+    rows.push(`<div class="${s.code ? "lv-양호" : "lv-주의"}">상태: ${esc(s.reason)}</div>`);
+  } else {
+    rows.push(`<div>아직 스캔 시도가 없습니다.</div>`);
+  }
+  if (diag.log.length) rows.push(`<ol>${diag.log.map((line) => `<li>${esc(line)}</li>`).join("")}</ol>`);
+  return rows.join("");
+}
+
+function paintDiag() {
+  const node = $("diag-body");
+  if (node) node.innerHTML = diagBody();
+}
+
+function diagPanel(live) {
+  return `
+    <div class="diag">
+      <button class="diag-toggle" id="diag-toggle">${diag.on ? "진단 끄기" : "진단 보기"}</button>
+      ${diag.on && !live ? `<div class="diag-body" id="diag-body">${diagBody()}</div>` : ""}
+    </div>`;
+}
+
 function cameraSupported() {
   return !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && window.isSecureContext);
 }
@@ -559,9 +602,19 @@ function scanFrame() {
   cam.tick = (cam.tick || 0) + 1;
   try {
     // 번갈아 읽는다: 가운데 띠는 원래 해상도로(작은 바코드), 전체 화면은 줄여서(삐뚤어진 위치).
+    const info = diag.on ? {} : null;
     const code = cam.tick % 2
-      ? window.RamenBarcode.readFrom(video, 1280, { x: 0.04, y: 0.28, w: 0.92, h: 0.44 })
-      : window.RamenBarcode.readFrom(video, 1280);
+      ? window.RamenBarcode.readFrom(video, 1280, { x: 0.04, y: 0.28, w: 0.92, h: 0.44 }, info)
+      : window.RamenBarcode.readFrom(video, 1280, null, info);
+    if (info) {
+      diag.tries += 1;
+      info.area = cam.tick % 2 ? "가운데 띠" : "전체 화면";
+      diag.last = info;
+      if (info.reason !== diag.lastReason) {
+        diag.lastReason = info.reason;
+        diagLog(`스캔: ${info.reason}`);
+      } else paintDiag();
+    }
     if (code) {
       stopCamera();
       handleBarcode(code);
@@ -574,6 +627,8 @@ function scanFrame() {
 /* 바코드 순서: 이 휴대폰 DB → Open Food Facts(무료) → 성분표 사진 OCR(무료, 기기 안) → Gemini(선택) */
 async function handleBarcode(code) {
   const name = barcodeLinks()[code];
+  diagLog(`바코드 ${code} 판독`);
+  diagLog(name && findItem(name) ? `1순위 로컬 DB: 있음 → ${name}` : "1순위 로컬 DB: 미등록");
   if (name && findItem(name)) {
     if (navigator.vibrate) navigator.vibrate(60);
     openProduct(name, { source: "barcode", barcode: code });
@@ -590,8 +645,12 @@ async function handleBarcode(code) {
   try {
     off = await window.RamenSources.lookupOFF(code);
     if (!off.found) note = "Open Food Facts에도 없는 바코드입니다.";
+    diagLog(!off.found ? "2순위 Open Food Facts: 없음 → 3순위 성분표 사진으로"
+      : off.hasNumbers ? `2순위 Open Food Facts: 찾음 (${off.basis})`
+      : "2순위 Open Food Facts: 제품만 있고 영양성분 없음 → 3순위 성분표 사진으로");
   } catch (error) {
     note = "인터넷이 안 되어 Open Food Facts를 찾지 못했습니다.";
+    diagLog(`2순위 Open Food Facts: 연결 실패 (${error.message || error.name})`);
   }
   if (state.view !== "camera") return;
   if (off && off.found && off.hasNumbers) {
@@ -764,7 +823,13 @@ async function analyzePhoto(blob) {
     setCamMsg(error.message);
     return;
   }
-  const code = (pendingBarcode && pendingBarcode.barcode) || window.RamenBarcode.readFrom(img, 1400) || "";
+  const photoInfo = {};
+  const code = (pendingBarcode && pendingBarcode.barcode) || window.RamenBarcode.readFrom(img, 1400, null, photoInfo) || "";
+  if (!pendingBarcode) {
+    photoInfo.area = "사진";
+    diag.last = photoInfo;
+    diagLog(`사진 바코드: ${photoInfo.reason || "판독 안 함"}`);
+  }
   const linked = code && barcodeLinks()[code];
   if (linked && findItem(linked)) {
     openProduct(linked, { source: "barcode", barcode: code });
@@ -789,8 +854,11 @@ async function analyzePhoto(blob) {
   try {
     ocrText = await window.RamenSources.recognize(img, setCamMsg);
     parsed = window.RamenSources.parseNutrition(ocrText);
+    const got = Object.entries(parsed.nutrition).filter(([, v]) => v != null).map(([k, v]) => `${k} ${v}`);
+    diagLog(`3순위 OCR: 숫자 ${got.length}개 · ${got.join(", ") || "없음"}`);
   } catch (error) {
     ocrError = error.message || "글자를 읽지 못했습니다.";
+    diagLog(`3순위 OCR 실패: ${ocrError}`);
   }
   if (state.view !== "camera") return;
   const draft = Object.assign({}, base || {});
@@ -1036,6 +1104,7 @@ function renderCamera() {
         <div class="viewfinder">
           <video id="video" autoplay playsinline muted></video>
           <div class="guide"><i></i></div>
+          ${diag.on ? `<div class="diag-body diag-overlay" id="diag-body">${diagBody()}</div>` : ""}
         </div>
         <div class="actions" style="margin-top:10px">
           <button class="primary" id="snap">이 화면으로 성분표 읽기</button>
@@ -1054,7 +1123,14 @@ function renderCamera() {
   $("main").innerHTML = `
     <input id="file" type="file" accept="image/*" hidden>
     <p class="sub" id="cam-msg">${esc(state.cameraMsg)}</p>
+    ${diagPanel(live && !review && !link)}
     ${body}`;
+  $("diag-toggle").onclick = () => {
+    diag.on = !diag.on;
+    if (diag.on) localStorage.setItem(DIAG_KEY, "1");
+    else localStorage.removeItem(DIAG_KEY);
+    renderCamera();
+  };
   $("file").onchange = () => {
     const file = $("file").files[0];
     if (file) analyzePhoto(file);
