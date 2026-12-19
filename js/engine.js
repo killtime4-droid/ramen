@@ -1,5 +1,7 @@
 /* 라면 건강 분석 로직. mobile/engine.py 의 analyze 를 그대로 옮겼다. */
 (function () {
+  // 화면 문구는 i18n 으로. 계산·저장에 쓰는 값(국물/위험도 등)은 한국어 키 그대로 둔다.
+  const T = (s, v) => (window.I18N ? window.I18N.t(s, v) : s);
   const REF_PROFILES = {
     "남성|성인 (19~64세)":   { na: 2000, sat_fat: 15, kcal: 2600, carbo: 325, sugar: 50, fat: 65, fiber: 25, chol: 300 },
     "여성|성인 (19~64세)":   { na: 2000, sat_fat: 12, kcal: 2000, carbo: 260, sugar: 40, fat: 50, fiber: 20, chol: 300 },
@@ -81,10 +83,10 @@
     else if (item.broth) lead = "국물을 절반 남기면 나트륨을 30~50% 줄일 수 있습니다.";
     else lead = "볶음·비빔은 국물 대신 소스에 나트륨이 몰려 있습니다. 소스를 남기세요.";
     const tips = [
-      { level: "ok", text: lead },
-      { level: "ok", text: "달걀, 두부, 닭가슴살을 더하면 포만감이 늘고 혈당이 덜 급하게 오릅니다." },
-      { level: "ok", text: "먹은 뒤 물 300~500mL가 나트륨 배출에 도움이 됩니다." },
-      { level: "ok", text: "주 1~2회, 야식보다 점심이 혈당 관리에 유리합니다." },
+      { level: "ok", text: T(lead) },
+      { level: "ok", text: T("달걀, 두부, 닭가슴살을 더하면 포만감이 늘고 혈당이 덜 급하게 오릅니다.") },
+      { level: "ok", text: T("먹은 뒤 물 300~500mL가 나트륨 배출에 도움이 됩니다.") },
+      { level: "ok", text: T("주 1~2회, 야식보다 점심이 혈당 관리에 유리합니다.") },
     ];
     const extra = {
       "고혈압": "고혈압은 국물을 거의 남기고, 나트륨 1,500mg을 넘기지 않게 양을 줄이세요.",
@@ -92,7 +94,7 @@
       "고지혈증": "고지혈증은 포화지방 7g을 넘기는 제품과 기름진 스프를 피하세요.",
       "간 질환": "간 질환은 튀긴 유탕면보다 건면이 부담이 적습니다.",
     };
-    if (extra[condition]) tips.push({ level: "warn", text: extra[condition] });
+    if (extra[condition]) tips.push({ level: "warn", text: T(extra[condition]) });
     return tips;
   }
 
@@ -153,12 +155,13 @@
       { name: "단백질", kcal: pyRound(v.pro * 4, 1) },
       { name: "지방", kcal: pyRound(v.fat * 9, 1) },
     ];
+    const TV = (x) => (window.I18N ? window.I18N.tv(x) : x);
     const share = [
-      `[${item.name}] 건강 분석`,
-      `섭취량 x${portion.toFixed(1)}배 · ${spice}`,
-      `열량 ${v.kcal}kcal (${percents.kcal}%)`,
-      `나트륨 ${v.na}mg (${percents.na}%)`,
-      `포화지방 ${v.sat_fat}g (${percents.sat_fat}%)`,
+      T("[{name}] 건강 분석", { name: item.name }),
+      T("섭취량 x{p}배 · {spice}", { p: portion.toFixed(1), spice: TV(spice) }),
+      T("열량 {v}kcal ({p}%)", { v: v.kcal, p: percents.kcal }),
+      T("나트륨 {v}mg ({p}%)", { v: v.na, p: percents.na }),
+      T("포화지방 {v}g ({p}%)", { v: v.sat_fat, p: percents.sat_fat }),
     ].join("\n");
     return {
       name: item.name,
@@ -180,11 +183,11 @@
       diseases,
       tips: buildTips(condition, item),
       share,
-      caption: {
+      caption: T({
         "고혈압": "고혈압이라 나트륨 100% 기준을 1,500mg으로 계산합니다.",
         "고지혈증": "고지혈증이라 포화지방 100% 기준을 7g으로 계산합니다.",
         "당뇨": "당뇨라 당류 100% 기준을 25g으로 계산합니다.",
-      }[condition] || "",
+      }[condition] || ""),
     };
   }
 

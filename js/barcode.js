@@ -238,7 +238,7 @@
     Object.assign(diag, stats, {
       code, passes, used,
       ms: passes.reduce((s, p) => s + p.ms, 0),
-      reason: code && used !== "원본" ? `성공 (${used})` : reason,
+      reason: code && used !== "원본" ? (window.I18N ? window.I18N.t("성공 ({v})", { v: window.I18N.t(used) }) : `성공 (${used})`) : reason,
     });
     return code;
   }

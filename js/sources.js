@@ -6,7 +6,7 @@
   const OFF_FIELDS = [
     "code", "product_name", "product_name_ko", "generic_name", "brands", "quantity", "product_quantity",
     "serving_size", "serving_quantity", "nutriments", "ingredients_text", "ingredients_text_ko", "ingredients_text_en", "allergens_tags",
-    "nutrition_data_per",
+    "nutrition_data_per", "image_front_small_url", "image_front_url", "image_small_url", "image_url",
   ].join(",");
   const OFF_ALLERGY = {
     "en:gluten": "밀", "en:wheat": "밀", "en:soybeans": "대두", "en:milk": "우유", "en:eggs": "계란",
@@ -20,6 +20,10 @@
 
   /* ---------- Open Food Facts ---------- */
   // 찾으면 { found: true, draft, basis }, 없으면 { found: false }, 인터넷이 안 되면 예외.
+  const T = (s, v) => (window.I18N ? window.I18N.t(s, v) : s);
+  const EN_LABEL = { na: "sodium", carbo: "carbs", sugar: "sugars", fat: "fat", sat_fat: "sat. fat", trans: "trans fat", chol: "cholesterol", pro: "protein", fiber: "fiber", kcal: "calories", weight: "net weight" };
+  const isEn = () => window.I18N && window.I18N.lang === "en";
+
   async function lookupOFF(code) {
     const url = `https://world.openfoodfacts.org/api/v2/product/${encodeURIComponent(code)}.json?fields=${OFF_FIELDS}`;
     const controller = new AbortController();
@@ -31,7 +35,7 @@
       clearTimeout(timer);
     }
     if (res.status === 404) return { found: false };
-    if (!res.ok) throw new Error(`Open Food Facts 응답 ${res.status}`);
+    if (!res.ok) throw new Error(T("Open Food Facts 응답 {s}", { s: res.status }));
     const data = await res.json();
     if (data.status !== 1 || !data.product) return { found: false };
     return { found: true, ...offToDraft(data.product) };
@@ -71,15 +75,17 @@
       trans: pick("trans-fat"), chol: pick("cholesterol", true), pro: pick("proteins"), fiber: pick("fiber"),
     };
     const hasNumbers = nutrition.kcal != null || nutrition.na != null;
-    const basis = !hasNumbers ? "영양성분이 등록되어 있지 않음"
-      : serving ? `1회 제공량 ${serving}g 기준`
-      : weight ? `100g당 값을 내용량 ${weight}g으로 환산`
-      : "기준 무게를 몰라 100g/1회 값 그대로";
+    const basis = !hasNumbers ? T("영양성분이 등록되어 있지 않음")
+      : serving ? T("1회 제공량 {g}g 기준", { g: serving })
+      : weight ? T("100g당 값을 내용량 {g}g으로 환산", { g: weight })
+      : T("기준 무게를 몰라 100g/1회 값 그대로");
+    // 제품 사진(앞면): 작은 것 우선, 없으면 큰 것. https 만 쓴다.
+    const image = [p.image_front_small_url, p.image_front_url, p.image_small_url, p.image_url].find((u) => typeof u === "string" && /^https:\/\//.test(u)) || "";
     return {
       hasNumbers,
       basis,
       draft: {
-        name, brand,
+        name, brand, image,
         form: /컵|사발|cup|bowl/i.test(`${name} ${p.quantity || ""}`) ? "컵라면" : "봉지라면",
         ingredients: (p.ingredients_text_ko || p.ingredients_text_en || p.ingredients_text || "").trim(),
         allergy: [...new Set((p.allergens_tags || []).map((tag) => OFF_ALLERGY[tag]).filter(Boolean))],
@@ -100,7 +106,7 @@
         script.src = TESSERACT_URL;
         script.crossOrigin = "anonymous";
         script.onload = () => resolve(window.Tesseract);
-        script.onerror = () => { tesseractLoading = null; reject(new Error("글자 인식 도구를 내려받지 못했습니다. 처음 한 번은 인터넷이 필요합니다.")); };
+        script.onerror = () => { tesseractLoading = null; reject(new Error(T("글자 인식 도구를 내려받지 못했습니다. 처음 한 번은 인터넷이 필요합니다."))); };
         document.head.appendChild(script);
       });
     }
@@ -117,8 +123,8 @@
     worker = await T.createWorker(["kor", "eng"], 1, {
       logger: (m) => {
         if (!progressCb || !m) return;
-        if (m.status === "recognizing text") progressCb(`${progressTag}글자 읽는 중 ${Math.round((m.progress || 0) * 100)}%`);
-        else if (/loading|download/i.test(m.status || "")) progressCb(`인식 데이터 준비 ${Math.round((m.progress || 0) * 100)}% (최초 1회)`);
+        if (m.status === "recognizing text") progressCb(`${progressTag}${T("글자 읽는 중 {p}%", { p: Math.round((m.progress || 0) * 100) })}`);
+        else if (/loading|download/i.test(m.status || "")) progressCb(T("인식 데이터 준비 {p}% (최초 1회)", { p: Math.round((m.progress || 0) * 100) }));
       },
     });
     return worker;
@@ -248,7 +254,7 @@
     for (let k = 0; k < variants.length; k += 1) {
       const v = variants[k];
       const t0 = performance.now();
-      progressTag = k ? `${v.label} 재시도 · ` : "";
+      progressTag = k ? `${T("{v} 재시도", { v: T(v.label) })} · ` : "";
       const { data } = await w.recognize(rotate(v.make(), angle));
       const text = (data && data.text) || "";
       const s = score(text);
@@ -342,11 +348,11 @@
       for (const [suf] of sufs) {
         if (digits.length > suf.length && digits.endsWith(suf)) {
           const n = toNumber(digits.slice(0, -suf.length));
-          if (n != null) { ctx.applied.push(`${key}: 끝 '${suf}' 제거`); return n; }
+          if (n != null) { ctx.applied.push(isEn() ? `${key}: drop "${suf}"` : `${key}: 끝 '${suf}' 제거`); return n; }
         }
       }
       if ((learned.decimal || {})[key] && !/[.]/.test(raw) && candidates[0] >= 10 && candidates[0] > (TYPICAL[key] || Infinity)) {
-        ctx.applied.push(`${key}: 소수점 복원`);
+        ctx.applied.push(isEn() ? `${key}: restore decimal` : `${key}: 소수점 복원`);
         return candidates[0] / 10;
       }
     }
@@ -429,13 +435,13 @@
     fixHeader(t, out, weight, (w) => { weight = w; });
     // 100g당으로 적힌 표면 내용량으로 환산한다.
     const per100 = /100\s*(?:g|ml)\s*당/i.test(t) && !/총내용량당/.test(t);
-    let basis = "포장 1개 전체 기준";
+    let basis = T("포장 1개 전체 기준");
     if (per100 && weight) {
       const f = weight / 100;
       for (const key of Object.keys(out)) if (out[key] != null) out[key] = key === "na" || key === "chol" || key === "kcal" ? Math.round(out[key] * f) : round1(out[key] * f);
-      basis = `100g당 값을 내용량 ${weight}g으로 환산`;
+      basis = T("100g당 값을 내용량 {g}g으로 환산", { g: weight });
     } else if (per100) {
-      basis = "100g당 값 그대로 (내용량을 못 읽음)";
+      basis = T("100g당 값 그대로 (내용량을 못 읽음)");
     }
     // 말이 안 되는 숫자는 비워서 사용자가 보게 한다.
     const limits = { kcal: 1500, na: 6000, carbo: 250, sugar: 100, fat: 100, sat_fat: 60, trans: 10, chol: 500, pro: 80, fiber: 40 };
@@ -506,7 +512,7 @@
       }
       const now = new Date();
       L.history.unshift({ at: `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`, key, got: got == null ? null : got, raw: raw || "", fixed: want, rule });
-      if (rule) notes.push(`${LABEL[key]}: ${rule}`);
+      if (rule) notes.push(isEn() ? `${EN_LABEL[key] || key}: ${ruleEn(rule)}` : `${LABEL[key]}: ${rule}`);
     }
     L.history = L.history.slice(0, 60);
     return { learned: L, notes };
@@ -528,8 +534,19 @@
     return a;
   }
 
+  // 저장된 규칙 메모(한국어)를 영어 화면용으로 바꾼다.
+  function ruleEn(rule) {
+    let m = /^끝 '(.+)'는 단위 찌꺼기$/.exec(rule);
+    if (m) return `trailing "${m[1]}" is unit noise`;
+    if (rule === "소수점이 빠짐") return "missing decimal point";
+    m = /^'(.+)'.\s(.+?)(?:으로|로) 기억$/.exec(rule);
+    if (m) return `remember "${m[1]}" as ${EN_LABEL[Object.keys(LABEL).find((k) => LABEL[k] === m[2])] || m[2]}`;
+    return rule;
+  }
+
   /* 학습 규칙을 사람이 볼 수 있는 목록으로. id 로 개별 삭제한다. */
   function listRules(learned) {
+    if (isEn()) return listRulesEn(learned);
     const L = Object.assign(emptyLearned(), learned || {});
     const example = (key, test) => L.history.find((h) => h.key === key && test(h));
     const rules = [];
@@ -559,6 +576,29 @@
         text: h ? `${LABEL[key] || key}${josa(LABEL[key] || key, "을", "를")} ${h.raw || h.got}${josa(String(h.raw || h.got), "으로", "로")} 읽던 패턴 → ${h.fixed} 보정` : `${LABEL[key] || key} 소수점 복원`,
         example: `÷10 · ${count}회`,
       });
+    }
+    return rules;
+  }
+
+  function listRulesEn(learned) {
+    const L = Object.assign(emptyLearned(), learned || {});
+    const example = (key, test) => L.history.find((h) => h.key === key && test(h));
+    const name = (key) => EN_LABEL[key] || key;
+    const rules = [];
+    for (const [label, key] of Object.entries(L.aliases)) {
+      const h = example(key, (x) => (x.rule || "").startsWith(`'${label}'`));
+      rules.push({ id: `alias:${label}`, type: "라벨", key, field: name(key), text: `Read "${label}" as ${name(key)}`, example: h ? `${h.at} · ${h.fixed}${UNIT[key] || ""}` : "" });
+    }
+    for (const [key, map] of Object.entries(L.suffix)) {
+      for (const [suf, count] of Object.entries(map)) {
+        const h = example(key, (x) => (x.rule || "").startsWith(`끝 '${suf}'`));
+        const raw = h && h.raw ? h.raw : `${h ? h.fixed : "N"}${suf}`;
+        rules.push({ id: `suffix:${key}:${suf}`, type: "끝자리", key, field: name(key), count, text: `${name(key)} read as ${raw} → corrected to ${h ? h.fixed : `drop "${suf}"`}`, example: `drop "${suf}" · ${count}×` });
+      }
+    }
+    for (const [key, count] of Object.entries(L.decimal)) {
+      const h = example(key, (x) => x.rule === "소수점이 빠짐");
+      rules.push({ id: `decimal:${key}`, type: "소수점", key, field: name(key), count, text: h ? `${name(key)} read as ${h.raw || h.got} → corrected to ${h.fixed}` : `Restore decimal point in ${name(key)}`, example: `÷10 · ${count}×` });
     }
     return rules;
   }

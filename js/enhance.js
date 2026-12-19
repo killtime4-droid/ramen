@@ -124,7 +124,8 @@
   function summary(passes) {
     if (!passes || !passes.length) return "";
     const ms = passes.reduce((s, p) => s + p.ms, 0);
-    return `${passes.map((p) => `${p.label} ${p.ok ? "성공" : "실패"}`).join(" → ")} · ${Math.round(ms)}ms`;
+    const T = (s) => (window.I18N ? window.I18N.t(s) : s);
+    return `${passes.map((p) => `${T(p.label)} ${p.ok ? T("성공") : T("실패")}`).join(" → ")} · ${Math.round(ms)}ms`;
   }
 
   window.RamenEnhance = { toGray, stretch, clahe, adaptive, PASSES, grayToCanvas, summary };

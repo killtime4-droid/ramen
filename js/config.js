@@ -4,4 +4,5 @@
 window.RAMEN_CONFIG = {
   aiEndpoint: "",
   aiDailyLimit: 20,   // 이 휴대폰에서 하루에 AI 를 부를 수 있는 최대 횟수(서버 한도와 별도)
+  thumbEndpoint: "",  // 비우면 aiEndpoint 의 /api/analyze-ramen 을 /api/generate-product-image 로 바꿔 쓴다. 둘 다 없으면 기기 안 Canvas 썸네일
 };

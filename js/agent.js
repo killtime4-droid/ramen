@@ -35,6 +35,8 @@
   const SAUCE_SHARE = 0.7;
 
   const fmt = (n) => Math.round(n).toLocaleString("ko-KR");
+  const T = (s, v) => (window.I18N ? window.I18N.t(s, v) : s);
+  const TV = (x) => (window.I18N ? window.I18N.tv(x) : x);
   const ceil10 = (n) => Math.min(100, Math.ceil(n / 10) * 10);
 
   function itemNameOf(meal) {
@@ -54,15 +56,20 @@
     const remaining = limit - today;
     const broth = report.cook === "국물";
     const share = broth ? BROTH_SHARE : SAUCE_SHARE;
-    const what = broth ? "국물" : "스프(소스)";
+    // 국물/소스에 따라 문장을 통째로 고른다(조사와 영어 어순을 함께 맞추기 위해).
+    const S = broth
+      ? { all: "국물까지 다 먹어도 오늘 나트륨 {pct}% ({total}/{limit}mg).", leave: "국물을 {p}% 이상 남기면 오늘 기준 안 (예상 {after}/{limit}mg).",
+          cut: "국물을 다 남겨도 기준을 넘습니다. 면을 {portion}배로 줄이고 국물을 남기면 기준 안.", over: "국물을 다 남겨도 오늘 나트륨 기준을 넘습니다 (여유 {left}mg)." }
+      : { all: "소스까지 다 먹어도 오늘 나트륨 {pct}% ({total}/{limit}mg).", leave: "소스를 {p}% 이상 남기면 오늘 기준 안 (예상 {after}/{limit}mg).",
+          cut: "소스를 다 남겨도 기준을 넘습니다. 면을 {portion}배로 줄이고 소스를 남기면 기준 안.", over: "소스를 다 남겨도 오늘 나트륨 기준을 넘습니다 (여유 {left}mg)." };
 
     if (remaining <= 0) {
-      out.push({ level: "bad", text: `오늘 나트륨이 이미 ${fmt(today)}mg으로 기준 ${fmt(limit)}mg을 넘었습니다. 이 라면은 다음 날로 미루는 편이 낫습니다.` });
+      out.push({ level: "bad", text: T("오늘 나트륨이 이미 {today}mg으로 기준 {limit}mg을 넘었습니다. 이 라면은 다음 날로 미루는 편이 낫습니다.", { today: fmt(today), limit: fmt(limit) }) });
     } else if (total <= limit) {
       const pct = Math.round((total / limit) * 100);
       out.push({
         level: pct > 80 ? "warn" : "ok",
-        text: `${what}까지 다 먹어도 오늘 나트륨 ${pct}% (${fmt(total)}/${fmt(limit)}mg).${pct > 80 ? ` 남은 끼니는 싱겁게.` : ""}`,
+        text: T(S.all, { pct, total: fmt(total), limit: fmt(limit) }) + (pct > 80 ? ` ${T("남은 끼니는 싱겁게.")}` : ""),
       });
     } else {
       const over = total - limit;
@@ -70,14 +77,12 @@
       if (leave <= 1) {
         const p = ceil10(leave * 100);
         const after = total - na * share * (p / 100);
-        out.push({ level: "warn", text: `${what}을 ${p}% 이상 남기면 오늘 기준 안 (예상 ${fmt(after)}/${fmt(limit)}mg).` });
+        out.push({ level: "warn", text: T(S.leave, { p, after: fmt(after), limit: fmt(limit) }) });
       } else {
         const portion = Math.floor((remaining / (na * (1 - share))) * 10) / 10;
         out.push({
           level: "bad",
-          text: portion >= 0.3
-            ? `${what}을 다 남겨도 기준을 넘습니다. 면을 ${portion.toFixed(1)}배로 줄이고 ${what}을 남기면 기준 안.`
-            : `${what}을 다 남겨도 오늘 나트륨 기준을 넘습니다 (여유 ${fmt(remaining)}mg).`,
+          text: portion >= 0.3 ? T(S.cut, { portion: portion.toFixed(1) }) : T(S.over, { left: fmt(remaining) }),
         });
       }
     }
@@ -86,34 +91,34 @@
     const mine = ctx.mine;
     if (mine.size) {
       const hits = (report.allergy || []).filter((a) => mine.has(a));
-      if (hits.length) out.push({ level: "bad", text: `알레르기 주의: ${hits.join(", ")} 포함.` });
-      else if (!(report.allergy || []).length) out.push({ level: "warn", text: "알레르기 표시 정보가 없습니다. 포장 표시를 확인하세요." });
-      else out.push({ level: "ok", text: `내 알레르기(${[...mine].join(", ")}) 성분 없음.` });
+      if (hits.length) out.push({ level: "bad", text: T("알레르기 주의: {list} 포함.", { list: hits.map(TV).join(", ") }) });
+      else if (!(report.allergy || []).length) out.push({ level: "warn", text: T("알레르기 표시 정보가 없습니다. 포장 표시를 확인하세요.") });
+      else out.push({ level: "ok", text: T("내 알레르기({list}) 성분 없음.", { list: [...mine].map(TV).join(", ") }) });
     }
 
     // 질환별
     const pc = report.percents;
     const cond = ctx.profile.condition;
     if (cond === "당뇨") {
-      out.push({ level: pc.carbo > 30 || pc.sugar > 30 ? "warn" : "ok", text: `탄수화물 ${pc.carbo}% · 당류 ${pc.sugar}%. 면을 2/3로 줄이고 계란·채소를 먼저 먹으면 혈당 상승이 완만합니다.` });
+      out.push({ level: pc.carbo > 30 || pc.sugar > 30 ? "warn" : "ok", text: T("탄수화물 {c}% · 당류 {s}%. 면을 2/3로 줄이고 계란·채소를 먼저 먹으면 혈당 상승이 완만합니다.", { c: pc.carbo, s: pc.sugar }) });
     } else if (cond === "고지혈증") {
-      out.push({ level: pc.sat_fat > 50 ? "warn" : "ok", text: `포화지방 ${pc.sat_fat}% (기준 ${report.profile.sat_limit}g). 국물 위 기름을 걷어내면 줄어듭니다.` });
+      out.push({ level: pc.sat_fat > 50 ? "warn" : "ok", text: T("포화지방 {p}% (기준 {g}g). 국물 위 기름을 걷어내면 줄어듭니다.", { p: pc.sat_fat, g: report.profile.sat_limit }) });
     } else if (cond === "간 질환") {
-      out.push({ level: pc.kcal > 30 ? "warn" : "ok", text: `열량 ${pc.kcal}% · 지방 ${report.values.fat}g. 반 개만 먹고 채소로 양을 채우세요.` });
+      out.push({ level: pc.kcal > 30 ? "warn" : "ok", text: T("열량 {p}% · 지방 {g}g. 반 개만 먹고 채소로 양을 채우세요.", { p: pc.kcal, g: report.values.fat }) });
     } else if (cond === "고혈압") {
-      out.push({ level: "warn", text: `고혈압 기준 ${fmt(limit)}mg으로 계산했습니다. 국물은 가능한 한 남기세요.` });
+      out.push({ level: "warn", text: T("고혈압 기준 {n}mg으로 계산했습니다. 국물은 가능한 한 남기세요.", { n: fmt(limit) }) });
     }
 
     // 열량
     const kcalTotal = (ctx.todayKcal || 0) + report.values.kcal;
-    if (kcalTotal > ctx.ref.kcal) out.push({ level: "warn", text: `오늘 열량 ${fmt(kcalTotal)}kcal로 기준 ${fmt(ctx.ref.kcal)}kcal를 넘습니다.` });
+    if (kcalTotal > ctx.ref.kcal) out.push({ level: "warn", text: T("오늘 열량 {a}kcal로 기준 {b}kcal를 넘습니다.", { a: fmt(kcalTotal), b: fmt(ctx.ref.kcal) }) });
 
-    if (/노인/.test(ctx.profile.age)) out.push({ level: "ok", text: `65세 이상이라 나트륨 기준을 ${fmt(limit)}mg으로 낮춰 계산했습니다.` });
+    if (/노인/.test(ctx.profile.age)) out.push({ level: "ok", text: T("65세 이상이라 나트륨 기준을 {n}mg으로 낮춰 계산했습니다.", { n: fmt(limit) }) });
 
     // 권장 섭취 방식으로 먹은 뒤 남는 나트륨으로 다음 끼니를 안내한다.
     const sim = simulate(report, ctx);
     const guide = nextMealGuide(limit - sim.today - sim.pick.mg, mealsLeft(false));
-    guide.text = `${sim.pick.label}${/만$/.test(sim.pick.label) ? "으로" : "로"} 먹으면 → ${guide.text}`;
+    guide.text = T(/만$/.test(sim.pick.key) ? "{label}으로 먹으면 → {guide}" : "{label}로 먹으면 → {guide}", { label: sim.pick.label, guide: guide.text });
     out.push(guide);
     return out;
   }
@@ -129,11 +134,11 @@
     const options = broth
       ? [["국물 100%", 1], ["국물 50%", 0.5], ["면만", 0]]
       : [["소스 100%", 1], ["소스 50%", 0.5], ["소스 30%", 0.3]];
-    const rows = options.map(([label, keep]) => {
+    const rows = options.map(([key, keep]) => {
       const mg = na * (1 - share * (1 - keep));
       const total = today + mg;
       const pct = Math.round((total / limit) * 100);
-      return { label, mg, saved: na - mg, total, pct, level: pct > 100 ? "bad" : pct > 80 ? "warn" : "ok" };
+      return { key, label: T(key), mg, saved: na - mg, total, pct, level: pct > 100 ? "bad" : pct > 80 ? "warn" : "ok" };
     });
     // 기준 안에 드는 것 중 가장 많이 먹는 선택을 권장한다. 없으면 가장 적게 먹는 선택.
     const pick = rows.find((r) => r.pct <= 100) || rows[rows.length - 1];
@@ -144,10 +149,10 @@
   function renderSim(sim) {
     return `
       <section class="sim">
-        <div class="hd">${icon("pulse")}국물 시뮬레이션 <span>오늘 기준 ${fmt(sim.limit)}mg</span></div>
+        <div class="hd">${icon("pulse")}${T("국물 시뮬레이션")} <span>${T("오늘 기준 {n}mg", { n: fmt(sim.limit) })}</span></div>
         ${sim.rows.map((r) => `
           <div class="sim-row ${r.level}${r.best ? " best" : ""}">
-            <span class="l">${r.label}${r.best ? `<em>${r.pct <= 100 ? "권장" : "최소"}</em>` : ""}</span>
+            <span class="l">${r.label}${r.best ? `<em>${r.pct <= 100 ? T("권장") : T("최소")}</em>` : ""}</span>
             <span class="v">${fmt(r.mg)}<small>mg</small></span>
             <span class="d">${r.saved > 0 ? `-${fmt(r.saved)}` : "-"}</span>
             <span class="p">${r.pct}%</span>
@@ -169,15 +174,15 @@
   function nextMealGuide(remaining, left) {
     if (left <= 0) {
       return remaining <= 0
-        ? { level: "bad", text: "오늘 남은 끼니 없음 · 야식은 건너뛰고 물을 충분히." }
-        : { level: "ok", text: `오늘 남은 끼니 없음 · 여유 ${fmt(remaining)}mg, 야식은 피하는 편이 좋습니다.` };
+        ? { level: "bad", text: T("오늘 남은 끼니 없음 · 야식은 건너뛰고 물을 충분히.") }
+        : { level: "ok", text: T("오늘 남은 끼니 없음 · 여유 {n}mg, 야식은 피하는 편이 좋습니다.", { n: fmt(remaining) }) };
     }
-    if (remaining <= 0) return { level: "bad", text: `다음 끼니 권장: 무염식 (과일·우유·삶은 달걀·생채소) · 남은 ${left}끼 모두.` };
+    if (remaining <= 0) return { level: "bad", text: T("다음 끼니 권장: 무염식 (과일·우유·삶은 달걀·생채소) · 남은 {left}끼 모두.", { left }) };
     const per = remaining / left;
-    const food = per < 500 ? "국·찌개·김치 빼고 두부·달걀·생채소 위주"
-      : per < 900 ? "국물 없는 한식 1인분 (비빔밥·생선구이 등)"
-      : "일반 한식 1인분 가능, 국물은 절반만";
-    return { level: per < 500 ? "warn" : "ok", text: `다음 끼니 권장: 나트륨 ${fmt(per)}mg 이하 (남은 ${left}끼) · ${food}.` };
+    const food = per < 500 ? T("국·찌개·김치 빼고 두부·달걀·생채소 위주")
+      : per < 900 ? T("국물 없는 한식 1인분 (비빔밥·생선구이 등)")
+      : T("일반 한식 1인분 가능, 국물은 절반만");
+    return { level: per < 500 ? "warn" : "ok", text: T("다음 끼니 권장: 나트륨 {n}mg 이하 (남은 {left}끼) · {food}.", { n: fmt(per), left, food }) };
   }
 
   function allergyHits(list, mine) {
@@ -193,21 +198,21 @@
     const kcal = ctx.done.reduce((s, m) => s + (m.kcal || 0), 0);
     const remaining = limit - na;
     if (!ctx.done.length && !ctx.waiting.length) {
-      out.push({ level: "ok", text: `오늘 기록 없음 · 나트륨 여유 ${fmt(limit)}mg (라면 약 ${(limit / ctx.avgNa).toFixed(1)}개 분량).` });
+      out.push({ level: "ok", text: T("오늘 기록 없음 · 나트륨 여유 {n}mg (라면 약 {r}개 분량).", { n: fmt(limit), r: (limit / ctx.avgNa).toFixed(1) }) });
     } else if (remaining < 0) {
-      out.push({ level: "bad", text: `나트륨 ${fmt(na)}mg · 기준보다 ${fmt(-remaining)}mg 많습니다. 남은 끼니는 국물·장류·김치를 빼고 물을 충분히.` });
+      out.push({ level: "bad", text: T("나트륨 {n}mg · 기준보다 {o}mg 많습니다. 남은 끼니는 국물·장류·김치를 빼고 물을 충분히.", { n: fmt(na), o: fmt(-remaining) }) });
     } else {
       const ramen = remaining / ctx.avgNa;
       out.push({
         level: remaining < limit * 0.3 ? "warn" : "ok",
-        text: `나트륨 여유 ${fmt(remaining)}mg. ${ramen >= 1 ? `라면 1개는 국물을 남기면 가능합니다.` : `라면은 국물을 다 남겨도 빠듯합니다 (평균 ${fmt(ctx.avgNa)}mg).`}`,
+        text: `${T("나트륨 여유 {n}mg.", { n: fmt(remaining) })} ${ramen >= 1 ? T("라면 1개는 국물을 남기면 가능합니다.") : T("라면은 국물을 다 남겨도 빠듯합니다 (평균 {n}mg).", { n: fmt(ctx.avgNa) })}`,
       });
     }
-    if (kcal > ctx.ref.kcal) out.push({ level: "warn", text: `열량 ${fmt(kcal)}kcal · 기준 ${fmt(ctx.ref.kcal)}kcal 초과.` });
+    if (kcal > ctx.ref.kcal) out.push({ level: "warn", text: T("열량 {a}kcal · 기준 {b}kcal 초과.", { a: fmt(kcal), b: fmt(ctx.ref.kcal) }) });
 
     if (ctx.waiting.length) {
       const all = na + ctx.waiting.reduce((s, m) => s + (m.na || 0), 0);
-      out.push({ level: all > limit ? "warn" : "ok", text: `대기 ${ctx.waiting.length}건까지 먹으면 나트륨 ${Math.round((all / limit) * 100)}%.` });
+      out.push({ level: all > limit ? "warn" : "ok", text: T("대기 {n}건까지 먹으면 나트륨 {p}%.", { n: ctx.waiting.length, p: Math.round((all / limit) * 100) }) });
     }
 
     // 오늘 먹은 라면의 알레르기
@@ -219,14 +224,14 @@
         const list = meal.allergy || (item && item.allergy) || [];
         for (const a of list) if (ctx.mine.has(a)) found.set(a, name);
       }
-      if (found.size) out.push({ level: "bad", text: `알레르기 성분 섭취: ${[...found].map(([a, n]) => `${a}(${n})`).join(", ")}.` });
-      else if (ctx.done.length) out.push({ level: "ok", text: "오늘 기록에 내 알레르기 성분 없음." });
+      if (found.size) out.push({ level: "bad", text: T("알레르기 성분 섭취: {list}.", { list: [...found].map(([a, n]) => `${TV(a)}(${window.I18N ? window.I18N.pname(n) : n})`).join(", ") }) });
+      else if (ctx.done.length) out.push({ level: "ok", text: T("오늘 기록에 내 알레르기 성분 없음.") });
     }
 
     out.push(nextMealGuide(remaining, mealsLeft(true)));
-    if (ctx.done.some((m) => m.category === "야식")) out.push({ level: "warn", text: "야식 기록 있음 · 자기 전 짠 음식은 아침 붓기로 이어집니다." });
+    if (ctx.done.some((m) => m.category === "야식")) out.push({ level: "warn", text: T("야식 기록 있음 · 자기 전 짠 음식은 아침 붓기로 이어집니다.") });
     const cond = ctx.profile.condition;
-    if (cond !== "없음") out.push({ level: "ok", text: `${cond} 기준 적용 · 나트륨 ${fmt(limit)}mg · 열량 ${fmt(ctx.ref.kcal)}kcal.` });
+    if (cond !== "없음") out.push({ level: "ok", text: T("{cond} 기준 적용 · 나트륨 {n}mg · 열량 {k}kcal.", { cond: TV(cond), n: fmt(limit), k: fmt(ctx.ref.kcal) }) });
     return out;
   }
 
