@@ -15,7 +15,7 @@ const STORE = {
   aiUse: "ramen-ai-use",       // { day, count } 이 휴대폰의 하루 AI 호출 수
 };
 // 앱 버전: version.json 과 다르면 묵은 캐시를 버리고 새로 받는다. 배포할 때 version.json·sw.js 와 같이 올린다.
-const APP_VERSION = "2026.12.20-db1";
+const APP_VERSION = "2026.12.20-db2";
 const CFG = window.RAMEN_CONFIG || {};
 // 기기 지역: 첫 실행에서만 감지해 저장하고, 국가별 1일 나트륨 기준을 엔진에 연결한다(사용자가 바꾼 값이 항상 우선).
 const Region = window.RamenRegion || null;
@@ -568,6 +568,9 @@ function noticeHiddenToday() {
 function showNotice(force) {
   if ($("notice-modal")) return;
   if (!force && noticeHiddenToday()) return;
+  // 새 버전 자동 새로고침(SW 교체·버전 확인)으로 같은 세션에서 페이지가 다시 열려도 자동 팝업은 한 번만 띄운다(깜빡임 방지).
+  // 다시 보려면 메뉴의 "주의 사항 다시 보기"(force)를 쓴다.
+  try { if (!force) { if (sessionStorage.getItem("ramen-notice-shown")) return; sessionStorage.setItem("ramen-notice-shown", "1"); } } catch (_) { /* 세션 저장 불가면 그대로 표시 */ }
   const lines = NOTICE_LINES;
   const wrap = document.createElement("div");
   wrap.className = "modal-back";
