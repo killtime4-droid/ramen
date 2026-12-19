@@ -15,7 +15,7 @@ const STORE = {
   aiUse: "ramen-ai-use",       // { day, count } 이 휴대폰의 하루 AI 호출 수
 };
 // 앱 버전: version.json 과 다르면 묵은 캐시를 버리고 새로 받는다. 배포할 때 version.json·sw.js 와 같이 올린다.
-const APP_VERSION = "2026.12.20-match3";
+const APP_VERSION = "2026.12.20-db1";
 const CFG = window.RAMEN_CONFIG || {};
 // 기기 지역: 첫 실행에서만 감지해 저장하고, 국가별 1일 나트륨 기준을 엔진에 연결한다(사용자가 바꾼 값이 항상 우선).
 const Region = window.RamenRegion || null;
@@ -97,7 +97,13 @@ function linkBarcode(code, name) {
   if (window.RamenGenesis) window.RamenGenesis.onLink(code, name);   // 기여 큐에 자동 기록
   return true;
 }
-function findItem(name) { return state.items.find((item) => item.name === name) || null; }
+function findItem(name) {
+  const hit = state.items.find((item) => item.name === name);
+  if (hit) return hit;
+  // DB 업데이트로 이름이 바뀐 제품(예: "(100g당)" → "(85g)")도 옛 이름(식단 기록·바코드 연결)으로 찾아진다.
+  const renamed = state.base && state.base.renames && state.base.renames[name];
+  return renamed ? state.items.find((item) => item.name === renamed) || null : null;
+}
 
 /* ---------- 이상치 검증 ----------
    - 1개 열량 100~1200kcal, 나트륨 100~4500mg 밖이면 '확인 필요'.
@@ -116,18 +122,29 @@ function rangeIssues(values) {
   }
   return out;
 }
+// 검증 스크립트가 남긴 issues 코드 → 사람이 읽는 말 (열량/나트륨 없음은 아래에서 따로 붙인다)
+const VSRC_TEXT = { curated: "수록 제품 · 점검 통과", "off-check": "해외DB 값 · 점검 통과", "off-live": "오픈푸드DB 재확인 · 점검 통과", user: "내가 확인한 값" };
+const ISSUE_TEXT = {
+  basis100: "100g 기준 값 (1개 무게를 몰라 환산 못함)", kcal_low: "열량이 낮음 (200kcal 미만)", kcal_high: "열량이 높음 (800kcal 초과)",
+  na_low: "나트륨이 낮음 (100mg 미만)", na_high: "나트륨이 높음 (3,500mg 초과)", macro_mismatch: "탄·단·지로 계산한 열량과 25% 이상 차이",
+  sat_gt_fat: "포화지방이 지방보다 큼", sugar_gt_carbo: "당류가 탄수화물보다 큼", density: "무게 대비 열량이 비정상", weight: "내용량 확인 필요",
+};
 function auditItem(raw) {
   const item = Object.assign({}, raw);
   const reasons = [];
   let converted = false;
   const verified = !item.source && !item.custom;
+  const audited = item.verified !== undefined;   // 전수 검증 스크립트를 거친 데이터는 환산이 이미 반영돼 있다
   const per100 = /\(100g당\)\s*$/.test(item.name);
   const wet = /우동|생면|냉면|숙면|쌀국수|면사리|볶음|야끼|udon|fresh|chilled|soba|wok|yakisoba|焼そば|cooked|ready/i.test(item.name);
   // 100g당 건면 값(300~550kcal)이 1개 무게(110g 이상)에 그대로 들어온 경우만 환산한다.
-  if (!verified && !per100 && !wet && item.weight >= 110 && item.kcal >= 300 && item.kcal <= 550 && item.kcal / item.weight < 3.2) {
+  if (!audited && !verified && !per100 && !wet && item.weight >= 110 && item.kcal >= 300 && item.kcal <= 550 && item.kcal / item.weight < 3.2) {
     const k = item.weight / 100;
     for (const key of NUTRI_KEYS) if (item[key] != null) item[key] = key === "kcal" || key === "na" || key === "chol" ? Math.round(item[key] * k) : Math.round(item[key] * k * 10) / 10;
     converted = true;
+  }
+  if (item.verified === false && Array.isArray(item.issues)) {
+    for (const code of item.issues) if (ISSUE_TEXT[code] && !reasons.includes(t(ISSUE_TEXT[code]))) reasons.push(t(ISSUE_TEXT[code]));
   }
   reasons.push(...rangeIssues(item));
   // 스프를 뺀 면만의 값이거나 조리 후 100g 값일 때 흔한 패턴: 즉석면은 보통 100g당 나트륨 800mg 이상.
@@ -739,7 +756,8 @@ function renderDetail() {
         ${logged ? `<span class="badge ok">${esc(t("{meal} 기록됨", { meal: tv(logged.category) }))}</span>` : ""}
         ${srcBadge(src)}${auditBadges(src)}
       </div>
-      ${src._audit && src._audit.check ? `<div class="warnbox" style="margin:8px 0 0">${t("확인 필요")} · ${esc(src._audit.reasons.join(" · "))}</div>` : ""}
+      ${src._audit && src._audit.check ? `<div class="warnbox" style="margin:8px 0 0">${t("확인 필요")} · ${esc(src._audit.reasons.join(" · "))}${src.verified === false ? `<br><button type="button" class="linkbtn" id="fix-values">${t("값 수정·제보 (저장하면 확인 완료)")}</button>` : ""}</div>` : ""}
+      ${src.verified === true && src.vsrc ? `<p class="vtag">${t(VSRC_TEXT[src.vsrc] || "검증됨")}</p>` : ""}
       ${src._audit && src._audit.converted ? `<div class="tip" style="margin:8px 0 0">${t("100g 기준 값으로 보여 {w}g 1개 기준으로 환산했습니다.", { w: Math.round(src.weight) })}</div>` : ""}
       ${allergyHit.length ? `<div class="alert-bad">${A.icon("alert")}${t("알레르기 충돌")} · ${esc(allergyHit.map(tv).join(", "))}</div>` : ""}
       <div class="hero">
@@ -771,6 +789,12 @@ function renderDetail() {
       <button class="ghost" id="share">${A.icon("share")}${t("공유")}</button>
     </div>
     <p class="sub" style="margin-top:14px">${t("참고용 정보 · 질환이 있으면 의료진 안내가 우선입니다.")}</p>`;
+  if ($("fix-values")) $("fix-values").onclick = () => {
+    // 확인 화면을 현재 값으로 채워 연다. 저장하면 내 값이 우선(userEdited)이 되고 verified 가 true 로 바뀐다.
+    const d = { name: src.name, brand: src.brand, form: src.form, country: src.country, spiciness: src.spiciness, allergy: src.allergy || [], ingredients: src.ingredients || "", weight: src.weight, image: src.image };
+    for (const k of NUTRI_KEYS) d[k] = src[k] == null ? null : src[k];
+    openReview(d, { source: "manual", barcode: src.barcode || "", basis: "" });
+  };
   $("portion").oninput = (event) => {
     state.profile.portion = Number(event.target.value);
     saveProfile();
@@ -1715,6 +1739,7 @@ function saveReview() {
     fat: num(d.fat), sat_fat: num(d.sat_fat), trans: num(d.trans), chol: num(d.chol), pro: num(d.pro), fiber: num(d.fiber),
     source: r.source, barcode: r.barcode || "", saved_at: new Date().toISOString(),
     custom: true,
+    userEdited: true, verified: true, vsrc: "user",   // 내가 확인하고 저장한 값: 확인 필요 표시를 끄고 자동 업데이트가 건드리지 않는다
   };
   // 진화 엔진: 처음 값에서 이상치로 잡힌 항목을 사용자가 고쳤는지/그대로 뒀는지 학습하고, 확인 후 저장한 항목은 배지를 다시 띄우지 않는다.
   const Evo = window.RamenEvolution;
@@ -2072,10 +2097,11 @@ function renderSettings() {
     <p class="sub" style="margin-top:6px">${window.RamenGenesis ? window.RamenGenesis.summary({ a: customCount, b: linkCount, c: learnCount }) : t("내 DB {a} · 바코드 {b} · 학습 {c} → JSON 1개", { a: customCount, b: linkCount, c: learnCount })} → JSON</p>
     <input id="sync-file" type="file" accept="application/json,.json" hidden>
     ${window.RamenGenesis ? `${window.RamenGenesis.suggestCard()}${window.RamenGenesis.contribCard()}` : ""}`;
+  const accUpd = window.RamenAutoUpdate ? Wd("s-upd", t("DB 자동 업데이트"), window.RamenAutoUpdate.panel("st-upd"), window.RamenAutoUpdate.statusLine(), true) : "";
   const accSync = Wd("s-sync", t("통합 동기화"), syncBody, `${t("식단")} ${meals().length} · ${t("기여 대기 {n}건", { n: pend })}`, true);
   const noticeBody = `<ul class="notice-list">${NOTICE_LINES.map((l) => `<li>${esc(t(l))}</li>`).join("")}</ul><p class="notice-link"><button class="linkbtn" id="notice-open">${t("주의 사항 다시 보기")}</button></p>`;
   const accNotice = Wd("s-notice", t("주의 사항"), noticeBody, t("참고용 정보 · 의학적 진단 대체 불가"), false);
-  const settingsBar = window.RamenAcc ? window.RamenAcc.bar([["s-evo", true], ["report", true], ["s-sync", true], ["s-notice", false]]) : "";
+  const settingsBar = window.RamenAcc ? window.RamenAcc.bar([["s-evo", true], ["report", true], ["s-upd", true], ["s-sync", true], ["s-notice", false]]) : "";
   $("main").innerHTML = `
     ${window.RamenUI.summaryBox(learnCount)}
     <label class="field">${t("성별")}</label>
@@ -2107,6 +2133,7 @@ function renderSettings() {
       <button class="ghost" id="restore">${t("복원")}</button>
     </div>
     <input id="restore-file" type="file" accept="application/json,.json" hidden>
+    ${accUpd}
     ${accSync}
 
     <div class="section-hd"><h3>${t("자동 보조")}</h3><span class="badge ok">${t("사용 중")}</span></div>
@@ -2119,6 +2146,7 @@ function renderSettings() {
     </div>
     ${accNotice}`;
   $("notice-open").onclick = () => showNotice(true);
+  if (window.RamenAutoUpdate) window.RamenAutoUpdate.bindPanel("st-upd", (r) => { if (!r) renderSettings(); });
   if ($("region")) $("region").onchange = (event) => {
     if (Region) Region.setCode(event.target.value);
     applyRegionCountry();
@@ -2366,6 +2394,8 @@ function render() {
 /* ---------- 새 껍데기(ui.js) 연결 ---------- */
 window.RamenUI.bind({
   t, tv, dn, findItem, meals, brand: dbrand,
+  updPanel: () => (window.RamenAutoUpdate ? window.RamenAutoUpdate.panel("sd-upd") : ""),
+  updBind: (onChange) => (window.RamenAutoUpdate ? window.RamenAutoUpdate.bindPanel("sd-upd", onChange) : null),
   go: (view) => { state.view = view; render(); },
   open: (name) => openProduct(name),
   items: () => state.items,
@@ -2406,6 +2436,16 @@ async function boot() {
     }
   }
   state.base.barcodes = state.base.barcodes || {};
+  if (window.RamenAutoUpdate) {
+    window.RamenAutoUpdate.bind({
+      base: () => state.base,
+      items: () => state.items,
+      customNames: () => new Set(loadJSON(STORE.custom, []).map((c) => c.name)),   // 내가 저장·수정한 제품은 업데이트가 덮어쓰지 않는다
+      lookupOFF: (code) => window.RamenSources.lookupOFF(code),
+      apply: () => { rebuildItems(); if (state.view !== "camera" && !state.busy && !document.querySelector(".ov-bg, .sd-panel, .modal")) render(); },
+    });
+    try { state.base = await window.RamenAutoUpdate.applyAtBoot(state.base); } catch (_) { /* 저장본이 깨져도 번들 DB 로 계속 */ }
+  }
   if (window.RamenEvolution) window.RamenEvolution.bind({ meals: () => meals(), lookup: (name) => findItem(name) });
   if (window.RamenGenesis) {
     window.RamenGenesis.bind({
@@ -2421,6 +2461,7 @@ async function boot() {
   rebuildItems();
   applyRegionCountry();
   render();
+  if (window.RamenAutoUpdate) window.RamenAutoUpdate.autoStart();
   // 내가 등록한 사진을 불러와 목록에도 보여 준다.
   window.RamenThumbs.all().then((all) => {
     const keys = Object.keys(all || {});
@@ -2446,7 +2487,7 @@ boot().catch((error) => {
 /* ---------- 배포 갱신 ----------
    1) 서비스 워커는 HTTP 캐시를 거치지 않고(updateViaCache: none) 확인하고, 새 워커가 자리 잡으면 한 번 새로고침.
    2) version.json 을 캐시 없이 받아 APP_VERSION 과 다르면 앱 파일을 강제로 다시 받고 새로고침. */
-const APP_FILES = ["./", "index.html", "app.css", "js/config.js", "js/i18n-en.js", "js/region.js", "js/i18n.js", "js/ko-data.js", "js/ko.js", "js/thumbs.js", "js/engine.js", "js/enhance.js", "js/barcode.js", "js/sources.js", "js/agent.js", "js/evolution.js", "js/genesis.js", "js/charts.js", "js/acc.js", "js/ui.js", "js/fuzzy.js", "js/app.js", "data/ramen.json"];
+const APP_FILES = ["./", "index.html", "app.css", "js/config.js", "js/i18n-en.js", "js/region.js", "js/i18n.js", "js/ko-data.js", "js/ko.js", "js/thumbs.js", "js/engine.js", "js/enhance.js", "js/barcode.js", "js/sources.js", "js/agent.js", "js/evolution.js", "js/genesis.js", "js/charts.js", "js/acc.js", "js/ui.js", "js/fuzzy.js", "js/autoupdate.js", "js/app.js", "data/ramen.json", "data/db-version.json"];
 function registerWorker() {
   if (!("serviceWorker" in navigator)) return;
   const hadController = !!navigator.serviceWorker.controller;

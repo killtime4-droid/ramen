@@ -366,3 +366,27 @@ Object.assign(window.RAMEN_EN = window.RAMEN_EN || {}, {
   "바코드 먼저 찾는 중": "Looking for a barcode first",
   "바코드 없음 → 글자 인식": "No barcode → reading text",
 });
+
+/* db1: DB 자동 업데이트 · 영양성분 검증 */
+Object.assign(window.RAMEN_EN = window.RAMEN_EN || {}, {
+  "DB 자동 업데이트": "Database auto-update", "자동 업데이트": "Auto-update", "업데이트 주기": "Update frequency",
+  "앱 실행 시": "On app launch", "하루 1회": "Once a day", "일주일 1회": "Once a week", "와이파이·수동만": "Wi-Fi / manual only",
+  "지금 바로 업데이트 확인": "Check for updates now",
+  "새 버전 확인 중…": "Checking for a new version…", "변경된 제품만 내려받는 중…": "Downloading changed products only…", "영양성분 다시 확인 중…": "Re-checking nutrition values…",
+  "신규 {a}건 · 수정 {u}건 반영": "{a} new · {u} updated", "신규 {a}건 · 수정 {u}건": "{a} new · {u} updated",
+  "최신 상태입니다": "Up to date", "연결이 어려워 건너뜀 · 나중에 다시 시도": "Connection unavailable — skipped, will retry later",
+  "아직 확인하지 않았습니다.": "Not checked yet.", "아직 안 함": "never", "방금 전": "just now",
+  "{n}분 전": "{n} min ago", "{n}시간 전": "{n} h ago", "{n}일 전": "{n} d ago",
+  "현재 DB v{v}": "DB v{v}", "마지막 확인: {t}": "Last check: {t}", "자동 ON": "Auto ON", "자동 OFF": "Auto OFF",
+  "100g 기준 값 (1개 무게를 몰라 환산 못함)": "Per-100g values (pack weight unknown)",
+  "열량이 낮음 (200kcal 미만)": "Low energy (<200 kcal)", "열량이 높음 (800kcal 초과)": "High energy (>800 kcal)",
+  "나트륨이 낮음 (100mg 미만)": "Low sodium (<100 mg)", "나트륨이 높음 (3,500mg 초과)": "High sodium (>3,500 mg)",
+  "탄·단·지로 계산한 열량과 25% 이상 차이": "Energy differs by 25%+ from carbs/protein/fat",
+  "포화지방이 지방보다 큼": "Saturated fat exceeds total fat", "당류가 탄수화물보다 큼": "Sugars exceed carbohydrates",
+  "무게 대비 열량이 비정상": "Energy per gram looks off", "내용량 확인 필요": "Check the pack weight",
+});
+Object.assign(window.RAMEN_EN = window.RAMEN_EN || {}, {
+  "값 수정·제보 (저장하면 확인 완료)": "Edit values / report (saving marks it verified)",
+  "수록 제품 · 점검 통과": "Curated · passed checks", "해외DB 값 · 점검 통과": "Overseas DB · passed checks",
+  "오픈푸드DB 재확인 · 점검 통과": "Re-checked on Open Food Facts · passed checks", "내가 확인한 값": "Confirmed by you", "검증됨": "Verified",
+});

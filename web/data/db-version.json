@@ -1,0 +1,18 @@
+{
+ "version": "2026.12.19",
+ "date": "2026-12-19",
+ "count": 1224,
+ "verified": 676,
+ "unverified": 548,
+ "hash": "xph1z5",
+ "changes": [
+  {
+   "version": "2026.12.19",
+   "date": "2026-12-19",
+   "added": 0,
+   "updated": 37,
+   "note": "영양성분 전수 검증·보정"
+  }
+ ],
+ "source": "ramen.json"
+}

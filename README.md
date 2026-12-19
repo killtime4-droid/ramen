@@ -34,3 +34,9 @@ python -m http.server 8765 --directory web
 - **Open Food Facts** — 데이터베이스 [ODbL](https://opendatacommons.org/licenses/odbl/1-0/), 개별 내용 [DbCL](https://opendatacommons.org/licenses/dbcl/1-0/), 제품 이미지 [CC BY-SA](https://creativecommons.org/licenses/by-sa/3.0/). 파생 DB 를 공개할 때는 같은 조건(ODbL 동일조건변경허락)과 출처 표시를 지켜 주세요.
 - **식품의약품안전처** 공공데이터(식품영양성분 등) — 공공누리/공공데이터 이용 조건에 따라 출처를 표시합니다.
 - 글자 인식 Tesseract.js(Apache-2.0)는 첫 사용 때 jsDelivr 에서 내려받습니다.
+
+## DB 영양성분 검증 · 자동 업데이트
+
+- `node mobile/verify_nutrition.js` — 전 제품을 1개(봉지/컵) 기준으로 통일하고 이상치를 점검해 `verified`/`issues` 를 붙이고 `web/data/db-version.json` 을 만든다(`--dry` 는 미리보기). 확정할 수 없는 값은 채우지 않고 `verified:false` 로 남긴다.
+- 앱의 `autoupdate.js` 는 `db-version.json` 으로 새 버전을 감지해 바뀐 제품만 병합(IndexedDB)하고, 확인 필요 제품을 Open Food Facts에서 조금씩 다시 확인한다. 내 DB·바코드 연결·OCR 학습·식단·사진은 건드리지 않는다. 우측 메뉴와 '기준' 탭에서 켜고 끄고 주기를 고르고 수동 실행할 수 있다.
+- 새 데이터를 올릴 때: `ramen.json` 수정 → `node mobile/verify_nutrition.js` → 커밋·push (GitHub Pages 배포 후 앱이 알아서 감지).

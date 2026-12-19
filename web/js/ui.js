@@ -101,7 +101,9 @@
       ${row("sd-notice", "info", T("주의 사항 다시 보기"), "")}
       ${row("sd-region", "pin", T("기기 지역으로 다시 맞추기"), "")}
       ${row("sd-contrib", "share", T("기여 데이터 JSON 내보내기"), pend ? String(pend) : "")}
-      ${row("sd-sync", "sync", T("통합 동기화"), "")}`;
+      ${row("sd-sync", "sync", T("통합 동기화"), "")}
+      <div class="sd-sec">${esc(T("DB 자동 업데이트"))}</div>
+      ${H.updPanel ? H.updPanel() : ""}`;
   }
   function paintSide() {
     const body = document.querySelector(".sd-body");
@@ -117,6 +119,7 @@
     $("sd-region").onclick = () => { closeAll(); H.redetect(); };
     $("sd-contrib").onclick = () => { closeAll(); H.contrib(); };
     $("sd-sync").onclick = () => { closeAll(); H.go("settings"); };
+    if (H.updBind) H.updBind((r) => { if (!r) paintSide(); });
   }
   function openSide() {
     mountOv("sd", `
