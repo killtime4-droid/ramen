@@ -15,7 +15,7 @@ const STORE = {
   aiUse: "ramen-ai-use",       // { day, count } 이 휴대폰의 하루 AI 호출 수
 };
 // 앱 버전: version.json 과 다르면 묵은 캐시를 버리고 새로 받는다. 배포할 때 version.json·sw.js 와 같이 올린다.
-const APP_VERSION = "2026.12.21-gen2";
+const APP_VERSION = "2026.12.22-gen3";
 const CFG = window.RAMEN_CONFIG || {};
 // 기기 지역: 첫 실행에서만 감지해 저장하고, 국가별 1일 나트륨 기준을 엔진에 연결한다(사용자가 바꾼 값이 항상 우선).
 const Region = window.RamenRegion || null;
@@ -413,13 +413,15 @@ function agentContext() {
   return { profile: p, ref, mine: new Set(p.allergies || []), evo };
 }
 
-function openProduct(name, note) {
+function openProduct(name, note, keepPortion) {
   const item = findItem(name);
   if (!item) {
     toast(t("목록에 없는 라면입니다."));
     return;
   }
   const p = state.profile;
+  // 상세를 새로 열 때마다 섭취량은 x1.0(1개 총량)으로 시작해 찾기 목록 수치와 맞춘다. 슬라이더로 바꾼 직후 재계산은 keepPortion.
+  if (!keepPortion && p.portion !== 1) { p.portion = 1; saveProfile(); }
   if (window.RamenGenesis) window.RamenGenesis.view(name);   // 자주 본 제품일수록 '확인 필요' 보강 우선순위가 올라간다
   state.photoNote = note || null;
   state.report = E.analyze(item, p.portion, p.sex, p.age, p.condition, (note && note.spiciness) || "");
@@ -769,7 +771,7 @@ function renderDetail() {
         </div>
         <div>
           <div class="big">${noNa ? t("정보 없음") : `${report.values.na.toLocaleString((window.RamenRegion ? window.RamenRegion.numLocale() : "en-US"))}<small>mg</small>`}</div>
-          <p class="sub">${t("기준 {n}mg", { n: report.profile.na_limit.toLocaleString((window.RamenRegion ? window.RamenRegion.numLocale() : "en-US")) })} · ${esc(report.grams)}g · x${report.portion.toFixed(1)}</p>
+          <p class="sub">${t("기준 {n}mg", { n: report.profile.na_limit.toLocaleString((window.RamenRegion ? window.RamenRegion.numLocale() : "en-US")) })} · ${esc(report.grams)}g · x${report.portion.toFixed(1)}${Math.abs(report.portion - 1) < 0.001 ? "" : ` · <button type="button" class="linkbtn" id="portion-reset-top">${t("1개로 되돌리기")}</button>`}</p>
           ${baseNa ? `<p class="sub">${t("오늘 누적 {n}mg", { n: Math.round(baseNa).toLocaleString((window.RamenRegion ? window.RamenRegion.numLocale() : "en-US")) })}${logged ? ` ${t("(이 기록 제외)")}` : ""}</p>` : ""}
         </div>
       </div>
@@ -778,6 +780,7 @@ function renderDetail() {
     ${accBrief}
     ${accSim}
     <label class="field" id="portion-label">${t("섭취량")} · x${Number(p.portion).toFixed(1)}</label>
+    <p class="portion-note" id="portion-note" ${Math.abs(p.portion - 1) < 0.001 ? "hidden" : ""}><span id="portion-note-t">${t("현재 x{n} 적용됨", { n: Number(p.portion).toFixed(1) })}</span> · <button type="button" class="linkbtn" id="portion-reset">${t("1개로 되돌리기")}</button></p>
     <input class="range" id="portion" type="range" min="0.3" max="1.5" step="0.1" value="${p.portion}">
     ${accNutri}
     ${accDisease}
@@ -802,10 +805,20 @@ function renderDetail() {
     state.profile.portion = Number(event.target.value);
     saveProfile();
     $("portion-label").textContent = `${t("섭취량")} · x${state.profile.portion.toFixed(1)}`;
+    $("portion-note").hidden = Math.abs(state.profile.portion - 1) < 0.001;
+    $("portion-note-t").textContent = t("현재 x{n} 적용됨", { n: state.profile.portion.toFixed(1) });
+  };
+  if ($("portion-reset-top")) $("portion-reset-top").onclick = () => $("portion-reset").click();
+  $("portion-reset").onclick = () => {
+    state.profile.portion = 1;
+    saveProfile();
+    const top = $("main").scrollTop;
+    openProduct(report.name, state.photoNote, true);
+    $("main").scrollTop = top;
   };
   $("portion").onchange = () => {
     const top = $("main").scrollTop;
-    openProduct(report.name, state.photoNote);
+    openProduct(report.name, state.photoNote, true);
     $("main").scrollTop = top;
   };
   $("meals").onclick = (event) => {

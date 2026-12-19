@@ -407,3 +407,6 @@ Object.assign(window.RAMEN_EN = window.RAMEN_EN || {}, {
   "모든 로컬 데이터를 초기화했습니다. 잠시 후 처음 상태로 다시 시작합니다.": "All local data reset. Restarting from the initial state shortly.",
   "처리하지 못했습니다. 다시 시도해 주세요.": "Could not complete. Please try again.",
 });
+Object.assign(window.RAMEN_EN = window.RAMEN_EN || {}, {
+  "현재 x{n} 적용됨": "x{n} applied", "1개로 되돌리기": "Back to 1 pack",
+});
