@@ -48,6 +48,15 @@
     } catch (_) { return false; }
   }
 
+  // 전체 초기화용: 병합된 DB(IndexedDB overlay)와 설정·기록을 지운다. 번들 ramen.json 은 그대로.
+  async function reset() {
+    try {
+      const db = await idb();
+      await new Promise((resolve) => { const tx = db.transaction("overlay", "readwrite"); tx.objectStore("overlay").clear(); tx.oncomplete = () => resolve(); tx.onerror = () => resolve(); });
+    } catch (_) { /* 저장소가 없으면 지울 것도 없다 */ }
+    try { localStorage.removeItem(KEY); } catch (_) { /* 무시 */ }
+  }
+
   /* ---------- 도구 ---------- */
   const cmpVer = (a, b) => {
     const x = String(a || "0").split(".").map(Number), y = String(b || "0").split(".").map(Number);
@@ -330,5 +339,5 @@
   }
 
   function bind(h) { host = Object.assign(host, h); }
-  window.RamenAutoUpdate = { bind, applyAtBoot, check, autoStart, panel, bindPanel, statusLine, load, set, evaluate, hashOf, diffMerge, cmpVer };
+  window.RamenAutoUpdate = { reset, bind, applyAtBoot, check, autoStart, panel, bindPanel, statusLine, load, set, evaluate, hashOf, diffMerge, cmpVer };
 })();

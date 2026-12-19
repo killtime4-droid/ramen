@@ -97,6 +97,8 @@
     save(store);
   }
   function dropRule(id) { const s = load(); delete s.rules[id]; save(s); }
+  // OCR 학습 초기화: 규칙 통계 + 앞면 사진 별칭 + 자동 교정 횟수를 비운다(식단 기반 프로필·이상치 범위는 유지)
+  function resetLearning() { const s = load(); s.rules = {}; s.aliases = []; s.autoFix = 0; save(s); }
   function resetRules() { const s = load(); s.rules = {}; s.autoFix = 0; save(s); }
 
   /* ---------- 3. 이상치 자가 감지 ---------- */
@@ -291,7 +293,7 @@
   function importData(data) { if (data && typeof data === "object") save(Object.assign(blank(), data)); }
 
   window.RamenEvolution = {
-    bind, ranker, confidence, onHold, ruleInfo, afterSave, dropRule, resetRules,
+    bind, ranker, confidence, onHold, ruleInfo, afterSave, dropRule, resetRules, resetLearning,
     aliases, learnAlias, ranges, anomalies, anomalyOutcome, computeProfile, refreshProfile, insights, stats, card, exportData, importData,
   };
 })();

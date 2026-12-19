@@ -1,6 +1,6 @@
 /* 창세(Genesis): 서버 없이 기기끼리 데이터를 모으고, 앱이 스스로 '무엇을 더 채워야 하는지' 알려 주는 층.
    1) 통합 동기화 — 식단·내 라면·내 사진·바코드 연결·OCR 학습·진화 상태를 ID/타임스탬프 기준으로 안전하게 병합.
-   2) 기여 큐 — 새 라면 등록·바코드 연결·값 보정을 자동으로 쌓고, 공용 ramen.json 에 병합하기 좋은 JSON 으로 내보낸다.
+   2) 기여 큐 — 새 라면 등록·바코드 연결·값 보정을 자동으로 쌓고, 통합 백업/동기화 파일에 함께 실려 기기 간에 병합된다(별도 내보내기 UI 없음).
    3) 에이전트 리포트 — DB 확장 제안(못 찾은 검색·바코드, 확인 필요 제품) + 주간/월간 변화 리포트. */
 (function () {
   const K = { contrib: "ramen-contrib", misses: "ramen-misses", views: "ramen-views", tombs: "ramen-tombs", noask: "ramen-photo-noask", period: "ramen-gen-period" };
@@ -74,66 +74,6 @@
     const pend = list.filter((e) => !e.exportedAt);
     const n = (arr, type) => arr.filter((e) => e.type === type).length;
     return { total: list.length, pending: pend.length, items: n(pend, "item"), barcodes: n(pend, "barcode"), fixes: n(pend, "fix") };
-  }
-  // 대기 중인 것만(없으면 all=true 로 전부) 공용 ramen.json 에 병합하기 좋은 형태로
-  function buildContrib(all) {
-    const list = queue().filter((e) => all || !e.exportedAt);
-    const items = list.filter((e) => e.type === "item").map((e) => e.item);
-    const barcodes = {};
-    for (const e of list) {
-      if (e.type === "barcode") barcodes[e.code] = e.name;
-      if (e.type === "item" && e.item.barcode) barcodes[e.item.barcode] = e.item.name;
-    }
-    const fixes = list.filter((e) => e.type === "fix").map((e) => ({ name: e.name, barcode: e.barcode, fixes: e.fixes }));
-    return { app: "ramen-contrib", v: 1, exported: new Date().toISOString(), items, barcodes, fixes };
-  }
-  function markExported(data) {
-    const now = Date.now();
-    const names = new Set(data.items.map((i) => `i:${i.name}`));
-    const list = queue().map((e) => {
-      const hit = names.has(e.id) || (e.type === "barcode" && data.barcodes[e.code] === e.name) || (e.type === "fix" && data.fixes.some((f) => `f:${f.barcode || f.name}` === e.id));
-      return hit && !e.exportedAt ? Object.assign(e, { exportedAt: now }) : e;
-    });
-    sv(K.contrib, list);
-  }
-  async function shareFile(name, blob) {
-    try {
-      const file = new File([blob], name, { type: "application/json" });
-      if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file], title: name }); return true; }
-    } catch (error) { if (error && error.name === "AbortError") return false; }
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url; a.download = name; a.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-    return true;
-  }
-  // 반환: "empty" | "cancel" | "ok"
-  async function exportContrib() {
-    let all = false;
-    let data = buildContrib(false);
-    if (!data.items.length && !Object.keys(data.barcodes).length && !data.fixes.length) {
-      if (!queue().length) return "empty";
-      if (!confirm(T("이미 내보낸 기여 데이터 {n}건을 다시 내보낼까요?", { n: queue().length }))) return "cancel";
-      all = true;
-      data = buildContrib(true);
-    }
-    const ok = await shareFile(`ramen-contrib-${ymd(new Date())}.json`, new Blob([JSON.stringify(data, null, 1)], { type: "application/json" }));
-    if (!ok) return "cancel";
-    if (!all) markExported(data);
-    return "ok";
-  }
-  function contribCard() {
-    const c = queueCounts();
-    return `
-      <section class="gen" id="gen-contrib">
-        <div class="gen-hd"><b>${esc(T("기여 데이터"))}</b><span class="badge ${c.pending ? "ok" : ""}">${esc(T("대기 {n}건", { n: c.pending }))}</span></div>
-        <div class="gen-grid">
-          <div class="gen-cell"><div class="v">${c.items}</div><div class="k">${esc(T("신규 라면"))}</div></div>
-          <div class="gen-cell"><div class="v">${c.barcodes}</div><div class="k">${esc(T("바코드"))}</div></div>
-          <div class="gen-cell"><div class="v">${c.fixes}</div><div class="k">${esc(T("보정값"))}</div></div>
-        </div>
-        <button class="ghost block" id="contrib-export" style="margin-top:8px">${esc(T("기여 데이터 JSON 내보내기"))}</button>
-      </section>`;
   }
 
   /* ================= 3-a. DB 확장 제안 ================= */
@@ -421,7 +361,7 @@
 
   window.RamenGenesis = {
     bind, tomb, view, miss, noteSearch, onRegister, onLink, onFix,
-    queueCounts, exportContrib, buildContrib, contribCard, suggestions, suggestCard, reportCard, report, setPeriod,
+    queueCounts, suggestions, suggestCard, reportCard, report, setPeriod,
     buildExtra, mergeExtra, summary,
   };
 })();

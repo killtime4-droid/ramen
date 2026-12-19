@@ -15,7 +15,7 @@ const STORE = {
   aiUse: "ramen-ai-use",       // { day, count } 이 휴대폰의 하루 AI 호출 수
 };
 // 앱 버전: version.json 과 다르면 묵은 캐시를 버리고 새로 받는다. 배포할 때 version.json·sw.js 와 같이 올린다.
-const APP_VERSION = "2026.12.20-db2";
+const APP_VERSION = "2026.12.21-gen2";
 const CFG = window.RAMEN_CONFIG || {};
 // 기기 지역: 첫 실행에서만 감지해 저장하고, 국가별 1일 나트륨 기준을 엔진에 연결한다(사용자가 바꾼 값이 항상 우선).
 const Region = window.RamenRegion || null;
@@ -2076,11 +2076,116 @@ function redetectRegion() {
   toast(t("기기 지역으로 다시 맞췄습니다."));
   render();
 }
-async function exportContribNow() {
-  if (!window.RamenGenesis) return;
-  const res = await window.RamenGenesis.exportContrib();
-  if (res === "empty") toast(t("내보낼 기여 데이터가 없습니다."));
-  else if (res === "ok") { toast(t("기여 데이터 저장")); if (state.view === "settings") renderSettings(); }
+/* ---------- 로컬 데이터 항목별 초기화 ----------
+   모든 삭제는 확인 모달을 거친다(전체 초기화는 2단계). 내장 ramen.json 은 어떤 경우에도 건드리지 않는다. */
+function dmCounts() {
+  const S = window.RamenSources;
+  return {
+    meals: meals().length,
+    mine: loadJSON(STORE.custom, []).length,
+    photos: userThumbs.size,
+    barcodes: Object.keys(loadJSON(STORE.barcodes, {})).length,
+    ocr: S ? S.learnedCount(loadJSON(STORE.learn, null)) : 0,
+  };
+}
+function askConfirm(title, body, okLabel) {
+  return new Promise((resolve) => {
+    if ($("dm-modal")) $("dm-modal").remove();
+    const wrap = document.createElement("div");
+    wrap.className = "modal-back";
+    wrap.id = "dm-modal";
+    wrap.innerHTML = `
+      <div class="modal" role="alertdialog" aria-modal="true" aria-labelledby="dm-t">
+        <p id="dm-t"><b>${esc(title)}</b></p>
+        <p class="dm-body">${esc(body)}</p>
+        <div class="actions" style="margin-top:12px">
+          <button class="ghost" id="dm-no">${esc(t("취소"))}</button>
+          <button class="danger" id="dm-yes">${esc(okLabel)}</button>
+        </div>
+      </div>`;
+    document.body.appendChild(wrap);
+    const done = (v) => { document.removeEventListener("keydown", onKey); wrap.remove(); resolve(v); };
+    const onKey = (event) => { if (event.key === "Escape") done(false); };
+    document.addEventListener("keydown", onKey);
+    wrap.onclick = (event) => { if (event.target === wrap) done(false); };
+    $("dm-no").onclick = () => done(false);
+    $("dm-yes").onclick = () => done(true);
+    $("dm-no").focus();
+  });
+}
+async function dmClearPhotos() {
+  try {
+    const all = (await window.RamenThumbs.all()) || {};
+    for (const key of new Set([...Object.keys(all), ...userThumbs.keys()])) await window.RamenThumbs.remove(key);
+  } catch (_) { /* 저장소를 못 열어도 메모리 사본은 비운다 */ }
+  userThumbs.clear();
+  try { localStorage.removeItem(NOASK_KEY); } catch (_) { /* 무시 */ }
+}
+async function dmResetAll() {
+  await dmClearPhotos();
+  if (window.RamenAutoUpdate && window.RamenAutoUpdate.reset) await window.RamenAutoUpdate.reset();
+  try {
+    const keys = [];
+    for (let i = 0; i < localStorage.length; i += 1) { const k = localStorage.key(i); if (k && k.startsWith("ramen-")) keys.push(k); }
+    keys.forEach((k) => localStorage.removeItem(k));
+    sessionStorage.removeItem("ramen-notice-shown");
+  } catch (_) { /* 무시 */ }
+  toast(t("모든 로컬 데이터를 초기화했습니다. 잠시 후 처음 상태로 다시 시작합니다."));
+  setTimeout(() => location.reload(), 1200);
+}
+// kind: meals | mine | barcodes | ocr | all
+async function dmRun(kind) {
+  const c = dmCounts();
+  const sure = t("되돌릴 수 없습니다.");
+  if (kind === "meals") {
+    if (!(await askConfirm(t("식단 기록 지우기"), t("식단 기록 {n}건을 모두 지웁니다.", { n: c.meals }) + " " + sure, t("지우기")))) return;
+    if (window.RamenGenesis) meals().forEach((m) => window.RamenGenesis.tomb(m.id));   // 동기화 때 다른 기기에서 되살아나지 않게
+    saveMeals([]);
+    toast(t("식단 기록을 지웠습니다."));
+  } else if (kind === "mine") {
+    if (!(await askConfirm(t("내 등록 DB / 사진 지우기"), t("직접 등록한 라면 {a}개와 내 사진 {p}장을 지웁니다. 기본 내장 DB는 그대로 유지됩니다.", { a: c.mine, p: c.photos }) + " " + sure, t("지우기")))) return;
+    saveJSON(STORE.custom, []);
+    await dmClearPhotos();
+    toast(t("내 등록 DB와 사진을 지웠습니다."));
+  } else if (kind === "barcodes") {
+    if (!(await askConfirm(t("바코드 연결 초기화"), t("직접 연결한 바코드 {n}건을 지웁니다. 기본 바코드 목록은 그대로 유지됩니다.", { n: c.barcodes }) + " " + sure, t("초기화")))) return;
+    try { localStorage.removeItem(STORE.barcodes); } catch (_) { /* 무시 */ }
+    toast(t("바코드 연결을 초기화했습니다."));
+  } else if (kind === "ocr") {
+    if (!(await askConfirm(t("OCR 학습 규칙 초기화"), t("학습된 OCR 규칙 {n}개와 앞면 사진 별칭을 지우고 진화 레벨을 다시 계산합니다.", { n: c.ocr }) + " " + sure, t("초기화")))) return;
+    try { localStorage.removeItem(STORE.learn); } catch (_) { /* 무시 */ }
+    if (window.RamenEvolution) window.RamenEvolution.resetLearning();
+    toast(t("OCR 학습을 초기화했습니다."));
+  } else if (kind === "all") {
+    if (!(await askConfirm(t("전체 로컬 데이터 초기화"), t("식단·내 DB·사진·바코드 연결·OCR 학습·자동 업데이트 캐시·앱 설정을 모두 지우고 처음 상태로 되돌립니다.") + " " + sure, t("계속")))) return;
+    if (!(await askConfirm(t("정말 모두 지울까요?"), t("마지막 확인입니다. 이 기기의 모든 라면 앱 데이터가 사라집니다."), t("모두 초기화")))) return;
+    await dmResetAll();
+    return;
+  }
+  rebuildItems();
+  if (state.view !== "camera") render();
+}
+const DM_ROWS = [
+  ["meals", "식단 기록 지우기", (c) => t("{n}건", { n: c.meals }), (c) => c.meals],
+  ["mine", "내 등록 DB / 사진 지우기", (c) => t("내 DB {a} · 사진 {p}", { a: c.mine, p: c.photos }), (c) => c.mine + c.photos],
+  ["barcodes", "바코드 연결 초기화", (c) => t("{n}건", { n: c.barcodes }), (c) => c.barcodes],
+  ["ocr", "OCR 학습 규칙 초기화", (c) => t("{n}건", { n: c.ocr }), (c) => c.ocr],
+];
+function dataPanel(p) {
+  const c = dmCounts();
+  return `<div class="dm-wrap">
+    ${DM_ROWS.map(([k, label, sum, cnt]) => `
+      <div class="dm-row"><div class="dm-t"><b>${esc(t(label))}</b><span>${esc(sum(c))}</span></div>
+        <button type="button" class="ghost danger sm" id="${p}-${k}" ${cnt(c) ? "" : "disabled"}>${esc(t("지우기"))}</button></div>`).join("")}
+    <div class="dm-row"><div class="dm-t"><b>${esc(t("전체 로컬 데이터 초기화"))}</b><span>${esc(t("내장 DB는 유지 · 2단계 확인"))}</span></div>
+      <button type="button" class="danger sm" id="${p}-all">${esc(t("전체 초기화"))}</button></div>
+  </div>`;
+}
+function dataBind(p) {
+  [...DM_ROWS.map((r) => r[0]), "all"].forEach((k) => {
+    const b = $(`${p}-${k}`);
+    if (b) b.onclick = () => { dmRun(k).catch(() => toast(t("처리하지 못했습니다. 다시 시도해 주세요."))); };
+  });
 }
 function renderSettings() {
   const allergies = [...new Set(state.items.flatMap((item) => item.allergy || []))].sort((a, b) => a.localeCompare(b, "ko"));
@@ -2091,7 +2196,6 @@ function renderSettings() {
   const Wd = (id, title, body, sum, def) => (window.RamenAcc ? window.RamenAcc.wrap(id, title, body, sum, def) : `<h3>${esc(title)}</h3>${body}`);
   const evoStats = window.RamenEvolution ? window.RamenEvolution.stats(learnCount) : null;
   const accEvo = window.RamenEvolution ? Wd("s-evo", t("학습 상태"), window.RamenEvolution.card(learnCount), `Lv.${evoStats.level} · ${t("학습 규칙 {n}개", { n: learnCount })}`, true) : "";
-  const pend = window.RamenGenesis ? window.RamenGenesis.queueCounts().pending : 0;
   const syncBody = `
     <div class="actions">
       <button class="ghost" id="sync-export">${A.icon("share")}${t("내보내기")}</button>
@@ -2099,12 +2203,13 @@ function renderSettings() {
     </div>
     <p class="sub" style="margin-top:6px">${window.RamenGenesis ? window.RamenGenesis.summary({ a: customCount, b: linkCount, c: learnCount }) : t("내 DB {a} · 바코드 {b} · 학습 {c} → JSON 1개", { a: customCount, b: linkCount, c: learnCount })} → JSON</p>
     <input id="sync-file" type="file" accept="application/json,.json" hidden>
-    ${window.RamenGenesis ? `${window.RamenGenesis.suggestCard()}${window.RamenGenesis.contribCard()}` : ""}`;
+    ${window.RamenGenesis ? window.RamenGenesis.suggestCard() : ""}`;
   const accUpd = window.RamenAutoUpdate ? Wd("s-upd", t("DB 자동 업데이트"), window.RamenAutoUpdate.panel("st-upd"), window.RamenAutoUpdate.statusLine(), true) : "";
-  const accSync = Wd("s-sync", t("통합 동기화"), syncBody, `${t("식단")} ${meals().length} · ${t("기여 대기 {n}건", { n: pend })}`, true);
+  const accSync = Wd("s-sync", t("통합 동기화"), syncBody, `${t("식단")} ${meals().length} · ${t("내 DB")} ${customCount}`, true);
+  const accData = Wd("s-data", t("데이터 관리"), dataPanel("dm"), `${t("식단")} ${meals().length} · ${t("내 DB")} ${customCount} · ${t("바코드")} ${linkCount}`, false);
   const noticeBody = `<ul class="notice-list">${NOTICE_LINES.map((l) => `<li>${esc(t(l))}</li>`).join("")}</ul><p class="notice-link"><button class="linkbtn" id="notice-open">${t("주의 사항 다시 보기")}</button></p>`;
   const accNotice = Wd("s-notice", t("주의 사항"), noticeBody, t("참고용 정보 · 의학적 진단 대체 불가"), false);
-  const settingsBar = window.RamenAcc ? window.RamenAcc.bar([["s-evo", true], ["report", true], ["s-upd", true], ["s-sync", true], ["s-notice", false]]) : "";
+  const settingsBar = window.RamenAcc ? window.RamenAcc.bar([["s-evo", true], ["report", true], ["s-upd", true], ["s-sync", true], ["s-data", false], ["s-notice", false]]) : "";
   $("main").innerHTML = `
     ${window.RamenUI.summaryBox(learnCount)}
     <label class="field">${t("성별")}</label>
@@ -2138,6 +2243,7 @@ function renderSettings() {
     <input id="restore-file" type="file" accept="application/json,.json" hidden>
     ${accUpd}
     ${accSync}
+    ${accData}
 
     <div class="section-hd"><h3>${t("자동 보조")}</h3><span class="badge ok">${t("사용 중")}</span></div>
     <div class="agent-status">
@@ -2170,13 +2276,7 @@ function renderSettings() {
   $("condition").onchange = (event) => { state.profile.condition = event.target.value; saveProfile(); renderTop(); };
   $("learn-open").onclick = openLearnDrawer;
   if ($("evo-rules")) $("evo-rules").onclick = openLearnDrawer;
-  if ($("contrib-export")) {
-    $("contrib-export").onclick = async () => {
-      const res = await window.RamenGenesis.exportContrib();
-      if (res === "empty") toast(t("내보낼 기여 데이터가 없습니다."));
-      else if (res === "ok") { toast(t("기여 데이터 저장")); renderSettings(); }
-    };
-  }
+  dataBind("dm");
   if (window.RamenEvolution) window.RamenEvolution.refreshProfile();   // 최근 식단에서 내 패턴을 다시 학습해 저장
   $("sync-export").onclick = exportSync;
   $("sync-import").onclick = () => $("sync-file").click();
@@ -2406,11 +2506,11 @@ window.RamenUI.bind({
   today: () => todayStr(),
   lang: () => I.lang,
   cameraOk: () => cameraSupported(),
-  pending: () => (window.RamenGenesis ? window.RamenGenesis.queueCounts().pending : 0),
+  dataPanel: () => dataPanel("sd-dm"),
+  dataBind: () => dataBind("sd-dm"),
   toggleLang, toggleTheme,
   notice: () => showNotice(true),
   redetect: redetectRegion,
-  contrib: exportContribNow,
   // 가운데 + 시트: 스캔 화면으로 가서 해당 버튼을 바로 누른다(사용자 터치 직후라 파일 선택창도 열린다).
   quick: (act) => {
     state.view = "camera";
