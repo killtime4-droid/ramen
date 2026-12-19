@@ -15,7 +15,7 @@ const STORE = {
   aiUse: "ramen-ai-use",       // { day, count } 이 휴대폰의 하루 AI 호출 수
 };
 // 앱 버전: version.json 과 다르면 묵은 캐시를 버리고 새로 받는다. 배포할 때 version.json·sw.js 와 같이 올린다.
-const APP_VERSION = "2026.12.20-match2";
+const APP_VERSION = "2026.12.20-match3";
 const CFG = window.RAMEN_CONFIG || {};
 // 기기 지역: 첫 실행에서만 감지해 저장하고, 국가별 1일 나트륨 기준을 엔진에 연결한다(사용자가 바꾼 값이 항상 우선).
 const Region = window.RamenRegion || null;
@@ -1059,16 +1059,19 @@ function diagPanel(live) {
 }
 
 /* ---------- 스캔 파이프라인 1줄 표시등: 로컬 DB → OFF → OCR → AI 서버리스 보조 ---------- */
-const PIPE_STEPS = [["local", "로컬 DB"], ["off", "오픈푸드DB"], ["ocr", "온디바이스 OCR"], ["ai", "보조 판독"]];
-state.pipe = { local: "", off: "", ocr: "", ai: "", note: "대기" };
+// 진행 순서: ① 바코드 → ② 온디바이스 OCR → ③ 로컬 DB(바코드 연결·이름 퍼지) → ④ 오픈푸드DB → ⑤ 보조 판독. 칸마다 대기/진행/완료/건너뜀/없음/실패를 글자로도 구분한다.
+const PIPE_STEPS = [["barcode", "바코드"], ["ocr", "온디바이스 OCR"], ["local", "로컬 DB"], ["off", "오픈푸드DB"], ["ai", "보조 판독"]];
+const PIPE_WORD = { run: "진행", ok: "완료", skip: "건너뜀", miss: "없음", fail: "실패" };
+const pipeBlank = () => ({ barcode: "", ocr: "", local: "", off: "", ai: "", note: "" });
+state.pipe = Object.assign(pipeBlank(), { note: "대기" });
 
 function pipeHtml() {
-  return PIPE_STEPS.map(([key, label]) => `<span class="st ${state.pipe[key] || ""}">${t(label)}</span>`).join(`<span class="sep">›</span>`)
+  return PIPE_STEPS.map(([key, label]) => `<span class="st ${state.pipe[key] || "wait"}">${t(label)}${PIPE_WORD[state.pipe[key]] ? `<em>${t(PIPE_WORD[state.pipe[key]])}</em>` : ""}</span>`).join(`<span class="sep">›</span>`)
     + `<span class="msg">${esc(t(state.pipe.note || ""))}</span>`;
 }
 
 function setPipe(update, reset) {
-  if (reset) state.pipe = { local: "", off: "", ocr: "", ai: "", note: "" };
+  if (reset) state.pipe = pipeBlank();
   Object.assign(state.pipe, update);
   if ($("pipe")) $("pipe").innerHTML = pipeHtml();
   if ($("pb-step")) $("pb-step").textContent = t(state.pipe.note || "");
@@ -1114,7 +1117,7 @@ async function startCamera() {
     if (state.view === "camera") renderCamera();
   }));
   state.cameraMsg = "";
-  setPipe({ note: "스캔 중" }, true);
+  setPipe({ barcode: "run", note: "스캔 중" }, true);
   renderCamera();
   cam.timer = setInterval(scanFrame, 450);
 }
@@ -1171,7 +1174,9 @@ async function handleBarcode(code, snap) {
   const name = barcodeLinks()[code];
   diagLog(t("바코드 {code} 판독", { code }));
   diagLog(name && findItem(name) ? t("1순위 로컬 DB: 있음 → {name}", { name }) : t("1순위 로컬 DB: 미등록"));
-  setPipe({ local: name && findItem(name) ? "ok" : "miss", off: name && findItem(name) ? "" : "run", note: code }, true);
+  setPipe(name && findItem(name)
+    ? { barcode: "ok", ocr: "skip", local: "ok", off: "skip", ai: "skip", note: code }
+    : { barcode: "ok", local: "miss", off: "run", note: code }, true);
   if (name && findItem(name)) {
     if (navigator.vibrate) navigator.vibrate(60);
     openKnownProduct(name, { source: "barcode", barcode: code }, snap);   // 사진 미등록 제품이면 대표 이미지 등록을 한 번 묻는다
@@ -1429,7 +1434,7 @@ async function analyzePhoto(file) {
   state.cameraMsg = "";
   try { setPhotoUrl(URL.createObjectURL(file)); } catch (_) { setPhotoUrl(""); }   // 고르자마자 미리보기부터
   state.busy = true;
-  if (!pendingBarcode) setPipe({ local: "run", note: "사진 판독" }, true);
+  if (!pendingBarcode) setPipe({ barcode: "run", note: "바코드 먼저 찾는 중" }, true);
   render();
   try {
     await new Promise((resolve) => setTimeout(resolve, 30));   // 로딩 화면이 먼저 그려지게
@@ -1505,7 +1510,7 @@ async function analyzeImage(img, pendingBarcode) {
   // ① 바코드 최우선(OCR 보다 먼저): 전체 → 아래·가운데 크롭 → 90° 회전, 각 영역마다 대비 보정본까지
   let code = (pendingBarcode && pendingBarcode.barcode) || window.RamenBarcode.readFrom(img, 1400, null, photoInfo) || "";
   if (!code && !pendingBarcode && window.RamenBarcode.readDeep) {
-    setPipe({ note: "바코드 찾는 중" });
+    setPipe({ barcode: "run", note: "바코드 찾는 중" });
     const deep = window.RamenBarcode.readDeep(img, photoInfo);
     if (deep.code) { code = deep.code; photoInfo.reason = `성공 (${deep.used})`; }
     diagLog(`${t("바코드 영역 탐색")}: ${deep.tried.map((x) => `${t(x.label)} ${x.ok ? "✓" : "–"}`).join(" ")}`);
@@ -1518,19 +1523,19 @@ async function analyzeImage(img, pendingBarcode) {
   }
   const cached = aiCacheGet(aiKeys(code, img));
   if (cached && !(code && barcodeLinks()[code])) {
-    setPipe({ local: "ok", ai: "ok", note: "AI 캐시" });
+    setPipe({ barcode: code ? "ok" : "miss", ocr: "skip", local: "ok", off: "skip", ai: "skip", note: "AI 캐시" });
     diagLog(t("AI 캐시: {name} (API 호출 없음)", { name: cached }));
     openKnownProduct(cached, { source: "barcode", barcode: code }, img);
     return;
   }
   const linked = code && barcodeLinks()[code];
   if (linked && findItem(linked)) {
-    setPipe({ local: "ok", note: code });
+    setPipe({ barcode: "ok", ocr: "skip", local: "ok", off: "skip", ai: "skip", note: code });
     openKnownProduct(linked, { source: "barcode", barcode: code }, img);
     return;
   }
   let base = (pendingBarcode && pendingBarcode.draft) || null;
-  if (!pendingBarcode) setPipe({ local: "miss", off: code ? "run" : "", note: code || "바코드 없음" });
+  if (!pendingBarcode) setPipe({ barcode: code ? "ok" : "miss", note: code ? `${code} · ${t("로컬 DB에 없음")}` : "바코드 없음 → 글자 인식" });
   setPipe({ ocr: "run", note: "글자 인식" });
   let parsed = null;
   let ocrText = "";
@@ -1553,7 +1558,7 @@ async function analyzeImage(img, pendingBarcode) {
     diagLog(`${t("OCR 전처리")}: ${ocr.passes.map((x) => `${t(x.label)} ${x.score}`).join(" → ")} · ${Math.round(ocr.passes.reduce((s, x) => s + x.ms, 0))}ms · ${t("{v} 채택", { v: t(ocr.used) })}`);
     parsed = window.RamenSources.parseNutrition(ocrText, learned);
     if (parsed.applied.length) diagLog(`${t("학습 보정 적용")}: ${parsed.applied.join(", ")}`);
-    setPipe({ ocr: parsed.found >= 2 ? "ok" : "miss", note: t("숫자 {n}개", { n: parsed.found }) + (parsed.applied.length ? ` · ${t("보정 {n}", { n: parsed.applied.length })}` : "") });
+    setPipe({ ocr: parsed.found >= 2 || String(ocrText).replace(/\s+/g, "").length >= 3 ? "ok" : "miss", note: t("숫자 {n}개", { n: parsed.found }) + (parsed.applied.length ? ` · ${t("보정 {n}", { n: parsed.applied.length })}` : "") });
     const got = Object.entries(parsed.nutrition).filter(([, v]) => v != null).map(([k, v]) => `${k} ${v}`);
     diagLog(`${t("3순위 OCR")}: ${t("숫자 {n}개", { n: got.length })} · ${got.join(", ") || t("없음")}`);
   } catch (error) {
@@ -1570,7 +1575,7 @@ async function analyzeImage(img, pendingBarcode) {
     diagLog(`${t("2순위 로컬 DB 이름 검색")}: ${hits.length ? hits.slice(0, 3).map((h) => `${dn(h.item)} ${Math.round(h.score * 100)}%`).join(", ") : t("없음")}`);
   }
   if (!pendingBarcode && hits.length && hits[0].score >= FUZZY_OK) {
-    setPipe({ local: "ok", note: "후보 찾음" });
+    setPipe({ local: "ok", off: "skip", ai: "skip", note: "후보 찾음" });
     showCandidates(hits, { img, code, pendingBarcode, base, parsed, ocrText, ocrError, ocrPasses });
     return;
   }
@@ -1581,7 +1586,7 @@ async function analyzeImage(img, pendingBarcode) {
 async function analyzeRest(ctx) {
   const { img, code, pendingBarcode, parsed, ocrText, ocrError, ocrPasses, hits } = ctx;
   let base = ctx.base;
-  setPipe({ local: "miss", off: code ? "run" : "" });
+  setPipe({ local: "miss", off: code ? "run" : "skip" });
   if (code && !pendingBarcode) {
     try {
       const off = await window.RamenSources.lookupOFF(code);
@@ -1621,6 +1626,8 @@ async function analyzeRest(ctx) {
       setPipe({ ai: "miss" });
       diagLog(t("4순위 AI 보조: 서버 미연결 → 확인 화면"));
     }
+  } else {
+    setPipe({ ai: "skip" });
   }
   if (state.view !== "camera") return;
   // 열량·나트륨을 하나도 못 읽고 AI 도 못 썼다면 빈 폼 대신 안내 화면(미리보기 + 다시 촬영 / 직접 입력 / DB에서 찾기)

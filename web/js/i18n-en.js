@@ -358,3 +358,11 @@ Object.assign(window.RAMEN_EN = window.RAMEN_EN || {}, {
   "90° 아래 1/3 영역": "90° bottom third",
   "90° 위 영역": "90° top",
 });
+
+/* match3 */
+Object.assign(window.RAMEN_EN = window.RAMEN_EN || {}, {
+  "진행": "running", "완료": "done", "건너뜀": "skipped",
+  "로컬 DB에 없음": "not in local DB",
+  "바코드 먼저 찾는 중": "Looking for a barcode first",
+  "바코드 없음 → 글자 인식": "No barcode → reading text",
+});

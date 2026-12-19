@@ -1,10 +1,10 @@
-﻿/* 로컬 DB 유연(퍼지) 이름 매칭: 앞면 사진처럼 바코드가 없을 때 OCR 글자로 DB 제품을 찾는다.
+/* 로컬 DB 유연(퍼지) 이름 매칭: 앞면 사진처럼 바코드가 없을 때 OCR 글자로 DB 제품을 찾는다.
    - 공백·특수문자·숫자+단위(g/ml/kcal…)를 지우고 비교한다.
    - 제품명을 단어(토큰)로 나눠, 글자 속에서 정확히 또는 오타 1~2자 이내로 찾는다(부분 문자열 근사 일치).
    - 브랜드·내용량·덜 구체적인 후보를 반영해 0~1 일치도를 준다.
    - 사용자가 후보를 골라 준 오인식 → 제품 매핑(별칭)이 있으면 그것을 먼저 쓴다(진화 엔진이 저장). */
 (function () {
-  const GENERIC = new Set(["라면", "면", "맛", "컵라면", "봉지", "컵", "큰", "소", "미니", "국수", "쌀국수", "사발", "사발면", "큰사발면", "소컵", "용기", "누들", "볶음", "탕", "ramen", "ramyun", "ramyeon", "noodle", "noodles", "instant", "cup", "soup", "flavor", "flavour", "mi", "mie", "pho", "rice", "spicy", "hot", "chicken", "beef", "pork", "shrimp", "seafood", "vegetable", "original"]);
+  const GENERIC = new Set(["라면", "면", "맛", "컵라면", "봉지", "컵", "큰", "소", "미니", "국수", "쌀국수", "사발", "사발면", "큰사발면", "라멘", "라면류", "매운", "매운맛", "매콤", "얼큰", "얼큰한", "얼큰한맛", "순한", "순한맛", "진한", "진짜", "정통", "오리지널", "컵면", "봉지면", "비빔", "짜장", "해물", "김치", "소고기", "쇠고기", "닭고기", "치킨", "buldak", "소컵", "용기", "누들", "볶음", "탕", "ramen", "ramyun", "ramyeon", "noodle", "noodles", "instant", "cup", "soup", "flavor", "flavour", "mi", "mie", "pho", "rice", "spicy", "hot", "chicken", "beef", "pork", "shrimp", "seafood", "vegetable", "original"]);
   const hangulCount = (s) => (String(s || "").match(/[가-힣]/g) || []).length;
   const norm = (s) => String(s ?? "").normalize("NFKC").toLowerCase().replace(/[^0-9a-z가-힣]/g, "");
   // 숫자+단위는 비교에서 뺀다(용량은 따로 쓴다).
@@ -98,7 +98,13 @@
     for (const v of variants) {
       const ts = parts(item, v);
       if (!ts.length) continue;
-      let W = 0, M = 0, chars = 0, coreHit = 0;
+      const brandN = norm(item.brand);
+      let bh = 0;
+      if (brandN.length >= 2) {
+        if (text.includes(brandN)) bh = 1;
+        else if (brandN.length >= 3 && approx(text, brandN) <= 1) bh = 0.5;
+      }
+      let W = 0, M = 0, chars = 0, coreHit = 0, coreChars = 0;
       const hit = [];
       for (const t of ts) {
         W += t.w;
@@ -106,16 +112,11 @@
         M += t.w * q;
         if (q > 0) {
           chars += Math.max(0, t.tok.length - d) * (t.generic ? 0.4 : 1);
-          if (!t.generic) { coreHit += 1; hit.push(t.tok); }
+          // 두 글자짜리 이름 조각("육개" 등)은 브랜드까지 맞아야 핵심으로 인정한다(우연 방지).
+          if (!t.generic && (t.tok.length >= 3 || bh)) { coreHit += 1; coreChars += t.tok.length - d; hit.push(t.tok); }
         }
       }
       if (!W) continue;
-      const brandN = norm(item.brand);
-      let bh = 0;
-      if (brandN.length >= 2) {
-        if (text.includes(brandN)) bh = 1;
-        else if (brandN.length >= 3 && approx(text, brandN) <= 1) bh = 0.5;
-      }
       let conflict = false;
       if (!bh && brandsInText.size) conflict = true;   // 글자에 다른 브랜드가 또렷이 있으면 감점
       const ex = Math.min(1, (chars + (bh ? brandN.length : 0)) / Math.max(3, Math.min(text.length, 14)));
@@ -124,7 +125,8 @@
       if (ex >= 0.95 && coreHit && coreOnly(hit, item) && M / W >= 0.7) score = Math.max(score, 0.6 + 0.2 * (M / W));
       if (item.weight && wantWeights.has(Math.round(item.weight))) score += 0.06;
       // 핵심 단어(브랜드 제외)가 하나도 안 맞으면 흔한 말(라면·국수·사발…)만 겹친 것이므로 후보가 될 수 없다.
-      if (!coreHit) score = Math.min(score * 0.3, 0.25);
+      if (!coreHit) score = Math.min(score * 0.3, 0.28);   // 일반어만 겹치면 30% 미만
+      else if (coreChars < 3 && !bh) score = Math.min(score, 0.5);
       // 브랜드만 맞고 제품명 핵심 단어는 안 맞으면 높은 점수를 주지 않는다.
       else if (!coreOnly(hit, item)) score = Math.min(score, 0.45);
       if (conflict) score *= 0.6;
@@ -183,7 +185,14 @@
       if (q < 1) inexact += 1;
       s0 = Math.min(s0, w.s); e0 = Math.max(e0, w.e);
     }
-    if (!found || e0 < 0) return null;
+    if (!found || e0 < 0) {
+      // 제품 단어가 하나도 안 맞게 읽혔다면(예: 전혀 다른 글자) 읽힌 글자 중 가장 또렷한 한 덩어리를 "이 글자 = 이 제품"으로 배운다.
+      const brandN = norm(item.brand);
+      const runs = String(rawText || "").split(/[^0-9A-Za-z가-힣]+/).map(norm)
+        .filter((w) => w.length >= 3 && w.length <= 20 && !GENERIC.has(w) && w !== brandN && !/^\d+$/.test(w) && (hangulCount(w) >= 3 || w.length >= 5));
+      runs.sort((x, y) => y.length - x.length);
+      return runs.length ? { from: runs[0], inexact: 1, found: 0, forced: true } : null;
+    }
     const from = text.slice(s0, e0);
     if (from.length < 3 || from.length > 30) return null;
     return { from, inexact, found };
