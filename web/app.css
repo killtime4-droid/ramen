@@ -952,3 +952,7 @@ main { padding-bottom: calc(96px + env(safe-area-inset-bottom)); scroll-padding-
 .portion-note { margin: -2px 0 8px; font-size: 12px; color: var(--accent); }
 .portion-note[hidden] { display: none; }
 .portion-note .linkbtn { padding: 4px 2px; color: var(--accent); font-size: 12px; }
+
+/* 우측 메뉴: 글자 굵기는 일반(400), 섹션 라벨·제목만 500 */
+.sd-panel.sd-panel, .sd-panel.sd-panel * { font-weight: 400; }
+.sd-panel.sd-panel .sd-sec, .sd-panel.sd-panel .sd-hd b { font-weight: 500; }

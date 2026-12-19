@@ -228,6 +228,8 @@
     opts = opts || {};
     const score = opts.score || ((text) => text.replace(/\s/g, "").length);
     const enough = opts.enough == null ? Infinity : opts.enough;
+    const maxPasses = Math.max(1, opts.maxPasses || 4);                 // 재시도 상한(기본 전체)
+    const deadline = opts.deadline ? performance.now() + opts.deadline : Infinity;   // 이 시각 이후엔 재시도를 시작하지 않는다
     const w = await getWorker(onProgress);
     const base = prepare(img);
     const angle = estimateSkew(base);
@@ -251,7 +253,8 @@
     ];
     const passes = [];
     let best = null;
-    for (let k = 0; k < variants.length; k += 1) {
+    for (let k = 0; k < Math.min(variants.length, maxPasses); k += 1) {
+      if (k && performance.now() > deadline) break;
       const v = variants[k];
       const t0 = performance.now();
       progressTag = k ? `${T("{v} 재시도", { v: T(v.label) })} · ` : "";

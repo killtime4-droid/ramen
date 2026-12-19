@@ -15,7 +15,7 @@ const STORE = {
   aiUse: "ramen-ai-use",       // { day, count } 이 휴대폰의 하루 AI 호출 수
 };
 // 앱 버전: version.json 과 다르면 묵은 캐시를 버리고 새로 받는다. 배포할 때 version.json·sw.js 와 같이 올린다.
-const APP_VERSION = "2026.12.22-gen3";
+const APP_VERSION = "2026.12.23-gen4";
 const CFG = window.RAMEN_CONFIG || {};
 // 기기 지역: 첫 실행에서만 감지해 저장하고, 국가별 1일 나트륨 기준을 엔진에 연결한다(사용자가 바꾼 값이 항상 우선).
 const Region = window.RamenRegion || null;
@@ -1490,6 +1490,8 @@ async function analyzePhoto(file) {
 }
 
 /* ---------- 앞면 사진: 로컬 DB 후보 ---------- */
+const OCR_LIMIT_MS = 12000;   // OCR 전체 상한
+const NA_OK = [100, 4500];    // 라면 1개 나트륨(mg) 정상 범위
 const FUZZY_OK = 0.55;   // 이 일치도 이상이면 외부 조회 전에 후보 카드를 먼저 보여 준다
 // 국가 설정이 한국이면 true, 아니면 undefined(글자의 한글 비중으로 자동 판단)
 function regionIsKr() { try { return Region && Region.current().code === "KR" ? true : undefined; } catch (_) { return undefined; } }
@@ -1583,15 +1585,17 @@ async function analyzeImage(img, pendingBarcode) {
   let ocrPasses = [];
   try {
     const learned = loadJSON(STORE.learn, null);
-    // 숫자를 5개 이상 읽으면 충분, 아니면 CLAHE → 이진화 보정본으로 최대 3회 다시 읽는다.
-    // 글자 인식 도구를 못 받거나 너무 오래 걸리면(느린 망) 90초 뒤 안내 화면으로 넘어간다.
+    // 숫자를 5개 이상 읽으면 충분, 아니면 보정본으로 최대 1회만 다시 읽는다.
+    // 글자 인식 도구를 못 받거나 너무 오래 걸리면(느린 망) 12초 뒤 안내 화면으로 넘어간다.
     const ocr = await Promise.race([
       window.RamenSources.recognize(img, (msg) => setPipe({ note: msg }), {
         // 숫자를 충분히 읽었거나, 글자가 로컬 DB 제품과 또렷이 맞으면 더 돌리지 않는다.
         score: (text) => Math.max(window.RamenSources.parseNutrition(text, learned).found, fuzzyConfident(text) ? 5 : 0),
         enough: 5,
+        maxPasses: 2,        // 처음 1회 + 재시도 최대 1회
+        deadline: 8000,      // 8초가 넘으면 재시도를 건너뛴다
       }),
-      new Promise((_, reject) => setTimeout(() => reject(new Error(t("글자 인식이 너무 오래 걸립니다. 네트워크를 확인하거나 직접 입력해 주세요."))), 90000)),
+      new Promise((_, reject) => setTimeout(() => reject(new Error(t("글자 인식이 너무 오래 걸립니다. 네트워크를 확인하거나 직접 입력해 주세요."))), OCR_LIMIT_MS)),
     ]);
     ocrText = ocr.text;
     ocrPasses = ocr.passes;
@@ -1643,7 +1647,13 @@ async function analyzeRest(ctx) {
   }
   if (state.view !== "camera") return;
   let draft = Object.assign({}, base || {});
-  if (parsed) for (const [key, value] of Object.entries(parsed.nutrition)) if (value != null) draft[key] = value;
+  let dropNote = "";
+  if (parsed) for (const [key, value] of Object.entries(parsed.nutrition)) {
+    if (value == null) continue;
+    // 정상 범위를 크게 벗어난 값(예: 나트륨 7)은 칸에 채우지 않고 비워 둔다.
+    if (key === "na" && (value < NA_OK[0] || value > NA_OK[1])) { dropNote = t("나트륨 {n}은 비정상 값이라 비워 두었습니다.", { n: value }); continue; }
+    draft[key] = value;
+  }
   // 4순위: OCR 로 열량·나트륨을 못 채웠을 때만 AI 서버리스 보조를 한 번 부른다.
   let aiError = "";
   let aiUsed = false;
@@ -1672,7 +1682,7 @@ async function analyzeRest(ctx) {
   if (state.view !== "camera") return;
   // 열량·나트륨을 하나도 못 읽고 AI 도 못 썼다면 빈 폼 대신 안내 화면(미리보기 + 다시 촬영 / 직접 입력 / DB에서 찾기)
   if (!present(draft.kcal) && !present(draft.na) && !aiUsed) {
-    photoFail(aiError || ocrError || (String(ocrText || "").replace(/\s+/g, "").length >= 3 ? t("제품명을 DB에서 확신할 수 없습니다. 읽힌 글자를 확인하고 직접 검색해 주세요.") : t("바코드와 영양성분을 찾지 못했습니다. 표가 크고 반듯하게 보이도록 다시 찍어 주세요.")), { barcode: code, draft: Object.keys(draft).length ? draft : null, text: ocrText, hits, img });
+    photoFail(dropNote || aiError || ocrError || (String(ocrText || "").replace(/\s+/g, "").length >= 3 ? t("제품명을 DB에서 확신할 수 없습니다. 읽힌 글자를 확인하고 직접 검색해 주세요.") : t("바코드와 영양성분을 찾지 못했습니다. 표가 크고 반듯하게 보이도록 다시 찍어 주세요.")), { barcode: code, draft: Object.keys(draft).length ? draft : null, text: ocrText, hits, img });
     return;
   }
   openReview(draft, {
@@ -1680,7 +1690,7 @@ async function analyzeRest(ctx) {
     basis: parsed ? parsed.basis : "",
     applied: parsed ? parsed.applied : [],
     passes: ocrPasses,
-    error: aiError || ocrError || (!aiUsed && parsed && parsed.found < 2 ? t("숫자를 거의 못 읽음 · 표를 크고 반듯하게 다시 찍거나 직접 입력") : ""),
+    error: dropNote || aiError || ocrError || (!aiUsed && parsed && parsed.found < 2 ? t("숫자를 거의 못 읽음 · 표를 크고 반듯하게 다시 찍거나 직접 입력") : ""),
     doubtful: parsed ? parsed.doubtful : [],
   });
 }
@@ -1950,12 +1960,14 @@ function renderCamera() {
         ${state.photoUrl ? `<img src="${esc(state.photoUrl)}" alt="">` : ""}
         <b>${t("사진에서 정보를 찾지 못했습니다")}</b>
         <p>${esc(f.message)}</p>
+        <input class="search" id="pf-q" type="search" autocomplete="off" placeholder="${esc(t("제품명 · 제조사 검색"))}" aria-label="${esc(t("제품명 · 제조사 검색"))}">
+        <div id="pf-list" class="cand-list"></div>
         ${near.length ? `<div class="sub" style="margin:0">${t("비슷한 후보")}</div><div class="cand-list" id="fail-cands">${candCards(near)}</div>` : ""}
         <div class="actions">
-          <button class="primary" id="pf-retake">${A.icon("camera")}${t("다시 촬영")}</button>
-          <button class="ghost" id="pf-manual">${t("직접 입력")}</button>
+          <button class="primary" id="pf-scan" ${cameraSupported() ? "" : "disabled"}>${A.icon("scan")}${t("실시간 바코드 스캔")}</button>
+          <button class="ghost" id="pf-retake">${A.icon("camera")}${t("영양표만 가까이 찍기")}</button>
         </div>
-        <button class="ghost block" id="pf-find" style="margin-top:8px">${A.icon("list")}${t("직접 검색하기")}</button>
+        <button class="ghost block" id="pf-manual" style="margin-top:8px">${t("직접 입력")}</button>
         ${ocrTextBox(f.text, f.barcode)}
       </div>`;
   } else if (link) {
@@ -2036,7 +2048,22 @@ function renderCamera() {
   if ($("pick-file")) $("pick-file").onclick = () => $("file").click();
   if ($("pf-retake")) $("pf-retake").onclick = () => { const f = state.fail; state.photoFor = f && f.barcode ? { barcode: f.barcode, draft: f.draft } : null; $("file-cam").click(); };
   if ($("pf-manual")) $("pf-manual").onclick = () => { const f = state.fail; state.fail = null; openReview((f && f.draft) || {}, { source: "manual", barcode: (f && f.barcode) || "", basis: t("포장 1개 전체 기준으로 입력") }); };
-  if ($("pf-find")) $("pf-find").onclick = () => { const f = state.fail; state.fail = null; state.linking = { barcode: (f && f.barcode) || "", query: "", note: "", draft: (f && f.draft) || null, ocrText: (f && f.text) || "", img: f && f.img }; renderCamera(); };
+  if ($("pf-scan")) $("pf-scan").onclick = startCamera;
+  if ($("pf-q")) {
+    const f = state.fail;
+    const paint = () => {
+      const q = $("pf-q").value.trim().toLowerCase();
+      const list = $("pf-list");
+      if (!q) { list.innerHTML = ""; return; }
+      const found = state.items.filter((it) => `${it.name} ${it.brand} ${it.name_ko || ""} ${it.brand_ko || ""}`.toLowerCase().includes(q)).slice(0, 8);
+      list.innerHTML = found.map((it, i) => `<button type="button" class="cand" data-i="${i}"><span class="cd-nm"><b>${esc(dn(it))}</b><small>${esc(dbrand(it))} · ${esc(tv(it.country))}</small></span></button>`).join("") || `<div class="empty">${t("맞는 라면이 없습니다. 영양성분표를 찍어 새로 등록하세요.")}</div>`;
+      list.querySelectorAll(".cand").forEach((b) => {
+        b.onclick = () => { const it = found[Number(b.dataset.i)]; state.fail = null; if (it) chooseCandidate(it.name, f.text, { img: f.img, code: f.barcode }); };
+      });
+    };
+    $("pf-q").addEventListener("input", paint);
+    setTimeout(() => { try { $("pf-q") && $("pf-q").focus({ preventScroll: true }); } catch (_) { /* 무시 */ } }, 50);
+  }
   if ($("fail-cands")) $("fail-cands").querySelectorAll(".cand").forEach((b) => {
     b.onclick = () => { const f = state.fail; const near = pickCands(f.hits, 0.45); const h = near[Number(b.dataset.i)]; state.fail = null; if (h) chooseCandidate(h.name, f.text, { img: f.img, code: f.barcode }); };
   });

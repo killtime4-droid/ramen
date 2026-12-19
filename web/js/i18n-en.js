@@ -410,3 +410,7 @@ Object.assign(window.RAMEN_EN = window.RAMEN_EN || {}, {
 Object.assign(window.RAMEN_EN = window.RAMEN_EN || {}, {
   "현재 x{n} 적용됨": "x{n} applied", "1개로 되돌리기": "Back to 1 pack",
 });
+Object.assign(window.RAMEN_EN = window.RAMEN_EN || {}, {
+  "제품명 · 제조사 검색": "Search product / brand", "실시간 바코드 스캔": "Live barcode scan", "영양표만 가까이 찍기": "Photo of nutrition table only",
+  "나트륨 {n}은 비정상 값이라 비워 두었습니다.": "Sodium {n} looks abnormal, so it was left blank.",
+});
