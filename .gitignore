@@ -1,0 +1,44 @@
+# 화이트리스트 방식: 먼저 전부 막고, 올릴 것만 다시 허용한다.
+# (이 폴더에는 예전 Streamlit 앱, API 키 파일, venv, DB 가 섞여 있어 실수로 올라가면 위험하다.)
+/*
+!/.gitignore
+!/.github/
+!/README.md
+!/web/
+!/worker/
+!/mobile/
+
+# 어디에 있든 올리면 안 되는 것
+.env
+.env.*
+*.env
+secrets.toml
+*api_key*
+*apikey*
+*.key
+*.pem
+.dev.vars
+.wrangler/
+node_modules/
+__pycache__/
+*.pyc
+venv/
+.venv/
+*.log
+*.tmp
+*.bak
+*.orig
+*.swp
+*~
+*복사본*
+Thumbs.db
+.DS_Store
+.claude/
+
+# 수집 캐시·임시 산출물
+/mobile/off_cache/
+/mobile/__pycache__/
+/mobile/static/
+/mobile/merge_report.json
+/mobile/off_report.json
+*.db
