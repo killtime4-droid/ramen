@@ -15,7 +15,7 @@ const STORE = {
   aiUse: "ramen-ai-use",       // { day, count } 이 휴대폰의 하루 AI 호출 수
 };
 // 앱 버전: version.json 과 다르면 묵은 캐시를 버리고 새로 받는다. 배포할 때 version.json·sw.js 와 같이 올린다.
-const APP_VERSION = "2026.12.20-match1";
+const APP_VERSION = "2026.12.20-match2";
 const CFG = window.RAMEN_CONFIG || {};
 // 기기 지역: 첫 실행에서만 감지해 저장하고, 국가별 1일 나트륨 기준을 엔진에 연결한다(사용자가 바꾼 값이 항상 우선).
 const Region = window.RamenRegion || null;
@@ -1446,10 +1446,12 @@ async function analyzePhoto(file) {
 
 /* ---------- 앞면 사진: 로컬 DB 후보 ---------- */
 const FUZZY_OK = 0.55;   // 이 일치도 이상이면 외부 조회 전에 후보 카드를 먼저 보여 준다
+// 국가 설정이 한국이면 true, 아니면 undefined(글자의 한글 비중으로 자동 판단)
+function regionIsKr() { try { return Region && Region.current().code === "KR" ? true : undefined; } catch (_) { return undefined; } }
 function aliasList() { try { return window.RamenEvolution ? window.RamenEvolution.aliases() : []; } catch (_) { return []; } }
 function fuzzyConfident(text) {
   try {
-    const top = window.RamenFuzzy && window.RamenFuzzy.search(state.items, text, { aliases: aliasList(), limit: 1 })[0];
+    const top = window.RamenFuzzy && window.RamenFuzzy.search(state.items, text, { aliases: aliasList(), limit: 1, kr: regionIsKr() })[0];
     return !!top && top.score >= FUZZY_OK;
   } catch (_) { return false; }
 }
@@ -1464,7 +1466,7 @@ function learnFrom(text, name) {
 }
 function pickCands(hits, min) {
   const top = hits && hits[0] ? hits[0].score : 0;
-  return (hits || []).filter((h) => h.score >= (min || 0.4) && h.score >= top - 0.3).slice(0, 3);
+  return (hits || []).filter((h) => h.score >= (min || 0.5) && h.score >= top - 0.25).slice(0, 3);
 }
 function candCards(list) {
   return list.map((h, i) => {
@@ -1476,9 +1478,10 @@ function candCards(list) {
     </button>`;
   }).join("");
 }
-function ocrTextBox(text) {
+function ocrTextBox(text, code) {
   const shown = String(text || "").replace(/\s+/g, " ").trim().slice(0, 500);
-  return `<details class="ocr-raw"><summary>${t("인식된 텍스트")}</summary><pre>${esc(shown || t("인식된 글자가 없습니다."))}</pre></details>`;
+  const line = `<p class="ocr-line">${t("읽힌 텍스트")}: ${esc(shown.slice(0, 60) || t("없음"))}${shown.length > 60 ? "…" : ""} · ${code ? `${t("바코드 번호")} ${esc(code)}` : t("바코드 미감지")}</p>`;
+  return line + `<details class="ocr-raw"><summary>${t("인식된 텍스트")}</summary><pre>${esc(shown || t("인식된 글자가 없습니다."))}</pre></details>`;
 }
 function showCandidates(hits, ctx) {
   state.busy = false;
@@ -1499,7 +1502,14 @@ function chooseCandidate(name, text, ctx) {
 
 async function analyzeImage(img, pendingBarcode) {
   const photoInfo = {};
-  const code = (pendingBarcode && pendingBarcode.barcode) || window.RamenBarcode.readFrom(img, 1400, null, photoInfo) || "";
+  // ① 바코드 최우선(OCR 보다 먼저): 전체 → 아래·가운데 크롭 → 90° 회전, 각 영역마다 대비 보정본까지
+  let code = (pendingBarcode && pendingBarcode.barcode) || window.RamenBarcode.readFrom(img, 1400, null, photoInfo) || "";
+  if (!code && !pendingBarcode && window.RamenBarcode.readDeep) {
+    setPipe({ note: "바코드 찾는 중" });
+    const deep = window.RamenBarcode.readDeep(img, photoInfo);
+    if (deep.code) { code = deep.code; photoInfo.reason = `성공 (${deep.used})`; }
+    diagLog(`${t("바코드 영역 탐색")}: ${deep.tried.map((x) => `${t(x.label)} ${x.ok ? "✓" : "–"}`).join(" ")}`);
+  }
   if (!pendingBarcode) {
     photoInfo.area = "사진";
     diag.last = photoInfo;
@@ -1556,7 +1566,7 @@ async function analyzeImage(img, pendingBarcode) {
   let hits = [];
   if (window.RamenFuzzy && ocrText) {
     setPipe({ local: "run", note: "DB에서 이름 찾는 중" });
-    try { hits = window.RamenFuzzy.search(state.items, ocrText, { aliases: aliasList(), limit: 6 }); } catch (_) { hits = []; }
+    try { hits = window.RamenFuzzy.search(state.items, ocrText, { aliases: aliasList(), limit: 6, kr: regionIsKr() }); } catch (_) { hits = []; }
     diagLog(`${t("2순위 로컬 DB 이름 검색")}: ${hits.length ? hits.slice(0, 3).map((h) => `${dn(h.item)} ${Math.round(h.score * 100)}%`).join(", ") : t("없음")}`);
   }
   if (!pendingBarcode && hits.length && hits[0].score >= FUZZY_OK) {
@@ -1615,7 +1625,7 @@ async function analyzeRest(ctx) {
   if (state.view !== "camera") return;
   // 열량·나트륨을 하나도 못 읽고 AI 도 못 썼다면 빈 폼 대신 안내 화면(미리보기 + 다시 촬영 / 직접 입력 / DB에서 찾기)
   if (!present(draft.kcal) && !present(draft.na) && !aiUsed) {
-    photoFail(aiError || ocrError || t("바코드와 영양성분을 찾지 못했습니다. 표가 크고 반듯하게 보이도록 다시 찍어 주세요."), { barcode: code, draft: Object.keys(draft).length ? draft : null, text: ocrText, hits, img });
+    photoFail(aiError || ocrError || (String(ocrText || "").replace(/\s+/g, "").length >= 3 ? t("제품명을 DB에서 확신할 수 없습니다. 읽힌 글자를 확인하고 직접 검색해 주세요.") : t("바코드와 영양성분을 찾지 못했습니다. 표가 크고 반듯하게 보이도록 다시 찍어 주세요.")), { barcode: code, draft: Object.keys(draft).length ? draft : null, text: ocrText, hits, img });
     return;
   }
   openReview(draft, {
@@ -1882,11 +1892,11 @@ function renderCamera() {
         <div class="cand-list">${candCards(c.list)}</div>
         <button class="ghost block" id="cd-none">${t("이 중에 없어요")}</button>
         <button class="ghost block" id="cd-find">${A.icon("list")}${t("직접 검색하기")}</button>
-        ${ocrTextBox(c.text)}
+        ${ocrTextBox(c.text, c.ctx && c.ctx.code)}
       </div>`;
   } else if (state.fail) {
     const f = state.fail;
-    const near = pickCands(f.hits, 0.3);
+    const near = pickCands(f.hits, 0.45);
     body = `
       <div class="photo-fail">
         ${state.photoUrl ? `<img src="${esc(state.photoUrl)}" alt="">` : ""}
@@ -1898,7 +1908,7 @@ function renderCamera() {
           <button class="ghost" id="pf-manual">${t("직접 입력")}</button>
         </div>
         <button class="ghost block" id="pf-find" style="margin-top:8px">${A.icon("list")}${t("직접 검색하기")}</button>
-        ${ocrTextBox(f.text)}
+        ${ocrTextBox(f.text, f.barcode)}
       </div>`;
   } else if (link) {
     body = `
@@ -1980,7 +1990,7 @@ function renderCamera() {
   if ($("pf-manual")) $("pf-manual").onclick = () => { const f = state.fail; state.fail = null; openReview((f && f.draft) || {}, { source: "manual", barcode: (f && f.barcode) || "", basis: t("포장 1개 전체 기준으로 입력") }); };
   if ($("pf-find")) $("pf-find").onclick = () => { const f = state.fail; state.fail = null; state.linking = { barcode: (f && f.barcode) || "", query: "", note: "", draft: (f && f.draft) || null, ocrText: (f && f.text) || "", img: f && f.img }; renderCamera(); };
   if ($("fail-cands")) $("fail-cands").querySelectorAll(".cand").forEach((b) => {
-    b.onclick = () => { const f = state.fail; const near = pickCands(f.hits, 0.3); const h = near[Number(b.dataset.i)]; state.fail = null; if (h) chooseCandidate(h.name, f.text, { img: f.img, code: f.barcode }); };
+    b.onclick = () => { const f = state.fail; const near = pickCands(f.hits, 0.45); const h = near[Number(b.dataset.i)]; state.fail = null; if (h) chooseCandidate(h.name, f.text, { img: f.img, code: f.barcode }); };
   });
   if (state.cands) {
     const c = state.cands;

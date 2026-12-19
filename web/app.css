@@ -906,3 +906,4 @@ main { padding: 6px 16px 40px; }
 .ocr-raw { border-top: 1px solid var(--line); padding-top: 4px; }
 .ocr-raw summary { min-height: var(--hit, 44px); display: flex; align-items: center; color: var(--muted); font-size: 12.5px; cursor: pointer; }
 .ocr-raw pre { margin: 0 0 8px; padding: 10px; max-height: 160px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--raised); border-radius: 10px; color: var(--ink); font: 12px/1.5 inherit; }
+.ocr-line { margin: 8px 0 2px; color: var(--muted); font-size: 11.5px; line-height: 1.45; overflow-wrap: anywhere; word-break: break-all; }

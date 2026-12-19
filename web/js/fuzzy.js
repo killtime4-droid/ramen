@@ -1,10 +1,11 @@
-/* 로컬 DB 유연(퍼지) 이름 매칭: 앞면 사진처럼 바코드가 없을 때 OCR 글자로 DB 제품을 찾는다.
+﻿/* 로컬 DB 유연(퍼지) 이름 매칭: 앞면 사진처럼 바코드가 없을 때 OCR 글자로 DB 제품을 찾는다.
    - 공백·특수문자·숫자+단위(g/ml/kcal…)를 지우고 비교한다.
    - 제품명을 단어(토큰)로 나눠, 글자 속에서 정확히 또는 오타 1~2자 이내로 찾는다(부분 문자열 근사 일치).
    - 브랜드·내용량·덜 구체적인 후보를 반영해 0~1 일치도를 준다.
    - 사용자가 후보를 골라 준 오인식 → 제품 매핑(별칭)이 있으면 그것을 먼저 쓴다(진화 엔진이 저장). */
 (function () {
-  const GENERIC = new Set(["라면", "면", "맛", "컵라면", "봉지", "컵", "큰", "소", "미니", "ramen", "noodle", "noodles", "instant", "cup", "soup"]);
+  const GENERIC = new Set(["라면", "면", "맛", "컵라면", "봉지", "컵", "큰", "소", "미니", "국수", "쌀국수", "사발", "사발면", "큰사발면", "소컵", "용기", "누들", "볶음", "탕", "ramen", "ramyun", "ramyeon", "noodle", "noodles", "instant", "cup", "soup", "flavor", "flavour", "mi", "mie", "pho", "rice", "spicy", "hot", "chicken", "beef", "pork", "shrimp", "seafood", "vegetable", "original"]);
+  const hangulCount = (s) => (String(s || "").match(/[가-힣]/g) || []).length;
   const norm = (s) => String(s ?? "").normalize("NFKC").toLowerCase().replace(/[^0-9a-z가-힣]/g, "");
   // 숫자+단위는 비교에서 뺀다(용량은 따로 쓴다).
   const stripUnits = (s) => String(s ?? "").replace(/\d+(?:[.,]\d+)?\s*(?:g|ml|kcal|mg|%|그램|개)/gi, " ");
@@ -35,11 +36,28 @@
     for (let i = 1; i <= a.length; i += 1) for (let j = 1; j <= b.length; j += 1) dp[i][j] = Math.min(dp[i - 1][j] + 1, dp[i][j - 1] + 1, dp[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
     return dp[a.length][b.length];
   };
-  const allowed = (len) => (len >= 6 ? 2 : len >= 3 ? 1 : 0);
+  const allowed = (len) => (len >= 6 ? 2 : len >= 4 ? 1 : 0);
+  // 3글자 이름은 한 글자가 다르게 읽힌 경우(치환)만 인정한다. 삭제·삽입까지 허용하면 "라면" 한 조각이 "신라면"으로 둔갑한다.
+  function subst3(text, tok) {
+    for (let s = 0; s + 3 <= text.length; s += 1) {
+      let d = 0;
+      for (let k = 0; k < 3; k += 1) if (text[s + k] !== tok[k]) d += 1;
+      if (d > 1) continue;
+      // 맞은 두 글자가 "라면"·"국수"처럼 흔한 말이면(예: "쌀라면"↔"신라면") 우연의 일치로 본다.
+      const same = [0, 1, 2].filter((k) => text[s + k] === tok[k]).map((k) => tok[k]).join("");
+      if (d === 0 || !GENERIC.has(same)) return true;
+    }
+    return false;
+  }
 
   // 단어 하나가 글자에 얼마나 들어 있나: 1(정확) / 0.75(1자 차이) / 0.6(2자 차이) / 0
   function quality(text, tok) {
     if (text.includes(tok)) return { q: 1, d: 0 };
+    if (tok.length === 3 && /^[가-힣]+$/.test(tok)) {
+      if (subst3(text, tok)) return { q: 0.7, d: 1 };
+      // 끝 글자가 잘렸거나 못 읽힌 경우("매운맛"→"매운"): 앞 두 글자만 맞으면 약하게 인정
+      return !GENERIC.has(tok.slice(0, 2)) && text.includes(tok.slice(0, 2)) ? { q: 0.45, d: 1 } : { q: 0, d: 9 };
+    }
     const a = allowed(tok.length);
     if (!a) return { q: 0, d: 9 };
     const d = approx(text, tok);
@@ -67,12 +85,13 @@
     const toks = raw.split(/[\s·_\-/]+/).map(norm).filter(Boolean)
       .filter((tk, i) => !(i === 0 && brandN && tk === brandN))
       .filter((tk) => !/^\d+$/.test(tk));
-    const out = toks.map((tok) => ({ tok, generic: GENERIC.has(tok), w: GENERIC.has(tok) ? 0.4 : Math.min(tok.length, 5) }));
+    const out = toks.filter((tok) => tok.length >= 2 && !(/^[a-z]+$/.test(tok) && tok.length < 3)).map((tok) => ({ tok, generic: GENERIC.has(tok), w: GENERIC.has(tok) ? 0.3 : Math.min(tok.length, 5) }));
     cache.set(key, out);
     return out;
   }
 
-  function scoreItem(item, text, brandsInText, wantWeights) {
+  const coreOnly = (hit, item) => { const b = norm(item.brand); return hit.some((h) => h !== b && !(b && h.length >= 2 && b.includes(h))); };
+  function scoreItem(item, text, brandsInText, wantWeights, kr) {
     let best = null;
     const variants = [item.name];
     if (item.name_ko && item.name_ko !== item.name) variants.push(item.name_ko);
@@ -102,10 +121,15 @@
       const ex = Math.min(1, (chars + (bh ? brandN.length : 0)) / Math.max(3, Math.min(text.length, 14)));
       let score = 0.62 * (M / W) + 0.2 * ex + 0.12 * bh;
       // 글자가 짧고 깨끗한데 전부 설명되면(예: "너구리") 제품명에 맛 같은 단어가 더 있어도 후보로 올린다.
-      if (ex >= 0.95 && coreHit) score = Math.max(score, 0.6 + 0.2 * (M / W));
+      if (ex >= 0.95 && coreHit && coreOnly(hit, item) && M / W >= 0.7) score = Math.max(score, 0.6 + 0.2 * (M / W));
       if (item.weight && wantWeights.has(Math.round(item.weight))) score += 0.06;
-      if (!coreHit) score *= 0.35;   // 흔한 말(라면·컵…)만 맞으면 의미 없음
+      // 핵심 단어(브랜드 제외)가 하나도 안 맞으면 흔한 말(라면·국수·사발…)만 겹친 것이므로 후보가 될 수 없다.
+      if (!coreHit) score = Math.min(score * 0.3, 0.25);
+      // 브랜드만 맞고 제품명 핵심 단어는 안 맞으면 높은 점수를 주지 않는다.
+      else if (!coreOnly(hit, item)) score = Math.min(score, 0.45);
       if (conflict) score *= 0.6;
+      // 한글이 많이 읽혔거나 국가 설정이 KR이면 한국 제품 우대, 해외 제품은 감점
+      if (kr) score *= item.country === "한국" ? 1.05 : 0.7;
       if (!best || score > best.score) best = { score: Math.min(1, score), hit };
     }
     return best;
@@ -116,6 +140,8 @@
     const o = opts || {};
     const text = norm(stripUnits(rawText)).slice(0, 1500);
     if (text.length < 3 || !items || !items.length) return [];
+    // 한글 비중이 높거나 호출 쪽이 KR 이라고 알려 주면 한국 제품 쪽으로 보정
+    const kr = o.kr === true || (o.kr !== false && hangulCount(text) >= 3);
     const wantWeights = new Set();
     String(rawText || "").replace(/(\d{2,3})\s*(?:g|그램)/gi, (m, n) => { wantWeights.add(Number(n)); return m; });
     const brandSet = new Set();
@@ -123,7 +149,7 @@
     const brandsInText = new Set([...brandSet].filter((b) => text.includes(b)));
     const byName = new Map();
     for (const item of items) {
-      const r = scoreItem(item, text, new Set([...brandsInText].filter((b) => b !== norm(item.brand))), wantWeights);
+      const r = scoreItem(item, text, new Set([...brandsInText].filter((b) => b !== norm(item.brand))), wantWeights, kr);
       if (r && r.score >= (o.min == null ? 0.3 : o.min)) byName.set(item.name, { item, name: item.name, score: r.score, hit: r.hit, learned: false });
     }
     // 학습된 별칭: 예전에 사용자가 "이 글자 = 이 제품"이라고 알려 준 것

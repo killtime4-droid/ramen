@@ -339,3 +339,22 @@ Object.assign(window.RAMEN_EN = window.RAMEN_EN || {}, {
   "글자 오인식을 배웠습니다. 다음엔 바로 찾아요.": "Learned that misreading. Next time it will match right away.",
   "2순위 로컬 DB 이름 검색": "Local DB name search",
 });
+/* match2 */
+Object.assign(window.RAMEN_EN = window.RAMEN_EN || {}, {
+  "읽힌 텍스트": "Text read",
+  "바코드 번호": "Barcode",
+  "제품명을 DB에서 확신할 수 없습니다. 읽힌 글자를 확인하고 직접 검색해 주세요.": "Could not match the product name with confidence. Check the text read and search manually.",
+  "바코드 미감지": "No barcode detected",
+  "바코드 찾는 중": "Looking for barcode",
+  "바코드 영역 탐색": "Barcode region scan",
+  "전체 영역": "Whole",
+  "아래 영역": "Bottom",
+  "중앙 영역": "Center",
+  "아래 1/3 영역": "Bottom third",
+  "위 영역": "Top",
+  "90° 전체 영역": "90° whole",
+  "90° 아래 영역": "90° bottom",
+  "90° 중앙 영역": "90° center",
+  "90° 아래 1/3 영역": "90° bottom third",
+  "90° 위 영역": "90° top",
+});

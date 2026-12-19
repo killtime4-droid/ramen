@@ -260,5 +260,49 @@
     return s.sharp < 0.2 ? "막대 폭 판독 실패 · 초점이 흐림" : "막대 폭 판독 실패 · 곡면이나 기울어짐";
   }
 
-  window.RamenBarcode = { readFrom, readGray, checksumOk };
+  /* 바코드 심층 검색(OCR 보다 먼저): 전체 → 아래쪽 → 가운데 → 아래 1/3 → 위쪽 영역, 안 되면 90° 돌린 본으로 같은 순서.
+     영역마다 readFrom 이 원본 → 대비 보정 → CLAHE → 이진화를 차례로 시도한다. 읽히면 {code, used} 를 돌려준다. */
+  const REGIONS = [
+    { label: "전체 영역", box: null },
+    { label: "아래 영역", box: { x: 0, y: 0.5, w: 1, h: 0.5 } },
+    { label: "중앙 영역", box: { x: 0.05, y: 0.25, w: 0.9, h: 0.5 } },
+    { label: "아래 1/3 영역", box: { x: 0, y: 0.62, w: 1, h: 0.38 } },
+    { label: "위 영역", box: { x: 0, y: 0, w: 1, h: 0.5 } },
+  ];
+  function rotated(source) {
+    const w = source.videoWidth || source.naturalWidth || source.width;
+    const h = source.videoHeight || source.naturalHeight || source.height;
+    if (!w || !h) return null;
+    const scale = Math.min(1, 1600 / Math.max(w, h));
+    const cw = Math.round(w * scale);
+    const ch = Math.round(h * scale);
+    const c = document.createElement("canvas");
+    c.width = ch;
+    c.height = cw;
+    const g = c.getContext("2d");
+    g.translate(ch, 0);
+    g.rotate(Math.PI / 2);
+    g.drawImage(source, 0, 0, cw, ch);
+    return c;
+  }
+  function readDeep(source, diag) {
+    const tried = [];
+    for (let round = 0; round < 2; round += 1) {
+      const src = round === 0 ? source : rotated(source);
+      if (!src) break;
+      for (const r of REGIONS) {
+        if (round === 0 && !r.box) continue;   // 전체 영역은 호출 쪽에서 이미 읽었다
+        const t0 = performance.now();
+        let code = null;
+        try { code = readFrom(src, 1600, r.box, null, true); } catch (_) { code = null; }
+        const label = `${round ? "90° " : ""}${r.label}`;
+        tried.push({ label, ok: !!code, ms: performance.now() - t0 });
+        if (code) { if (diag) diag.deep = tried; return { code, used: label, tried }; }
+      }
+    }
+    if (diag) diag.deep = tried;
+    return { code: null, used: "", tried };
+  }
+
+  window.RamenBarcode = { readFrom, readGray, checksumOk, readDeep };
 })();
