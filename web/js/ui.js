@@ -78,7 +78,7 @@
         <div class="qs-grid">
           <button type="button" data-act="scan" ${ok ? "" : "disabled"}>${ic("scan")}<span>${esc(T("바코드 스캔"))}</span></button>
           <button type="button" data-act="shoot">${ic("camera")}<span>${esc(T("카메라 촬영"))}</span></button>
-          <button type="button" data-act="album">${ic("image")}<span>${esc(T("앨범에서 고르기"))}</span></button>
+          <button type="button" data-act="album">${ic("image")}<span>${esc(T("앨범/파일 선택"))}</span></button>
         </div>
         ${ok ? "" : `<p class="qs-note">${esc(T("HTTPS에서만 카메라 사용 가능"))}</p>`}
       </div>`);

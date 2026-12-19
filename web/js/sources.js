@@ -119,8 +119,8 @@
   async function getWorker(onProgress) {
     progressCb = onProgress || null;
     if (worker) return worker;
-    const T = await loadTesseract();
-    worker = await T.createWorker(["kor", "eng"], 1, {
+    const Tess = await loadTesseract();   // (T 는 번역 함수라서 이름을 겹치지 않게 한다)
+    worker = await Tess.createWorker(["kor", "eng"], 1, {
       logger: (m) => {
         if (!progressCb || !m) return;
         if (m.status === "recognizing text") progressCb(`${progressTag}${T("글자 읽는 중 {p}%", { p: Math.round((m.progress || 0) * 100) })}`);

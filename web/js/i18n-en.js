@@ -308,3 +308,17 @@ Object.assign(window.RAMEN_EN = window.RAMEN_EN || {}, {
   "내가 먹은 횟수 기준": "Based on how often you ate it",
   "정보가 확실한 제품만 · 60g 이상": "Verified data only · 60g and up",
 });
+/* 사진 흐름 (photo1) */
+Object.assign(window.RAMEN_EN = window.RAMEN_EN || {}, {
+  "이미지 분석 중...": "Analyzing image...",
+  "사진 줄이는 중": "Resizing photo",
+  "사진에서 정보를 찾지 못했습니다": "Couldn't find product info in the photo",
+  "다시 촬영": "Retake",
+  "DB에서 찾기": "Find in DB",
+  "앨범/파일 선택": "Choose album / file",
+  "기기 설정에 따라 카메라·갤러리 선택창이 열립니다": "Your device may offer camera or gallery options.",
+  "사진을 줄이지 못했습니다. 다시 찍어 주세요.": "Couldn't resize the photo. Please try again.",
+  "사진을 분석하지 못했습니다.": "Couldn't analyze the photo.",
+  "바코드와 영양성분을 찾지 못했습니다. 표가 크고 반듯하게 보이도록 다시 찍어 주세요.": "No barcode or nutrition facts found. Retake with the table large and straight.",
+});
+window.RAMEN_EN["글자 인식이 너무 오래 걸립니다. 네트워크를 확인하거나 직접 입력해 주세요."] = "Text recognition is taking too long. Check your network or enter manually.";

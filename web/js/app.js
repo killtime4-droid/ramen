@@ -15,7 +15,7 @@ const STORE = {
   aiUse: "ramen-ai-use",       // { day, count } 이 휴대폰의 하루 AI 호출 수
 };
 // 앱 버전: version.json 과 다르면 묵은 캐시를 버리고 새로 받는다. 배포할 때 version.json·sw.js 와 같이 올린다.
-const APP_VERSION = "2026.12.20-ui1";
+const APP_VERSION = "2026.12.20-photo1";
 const CFG = window.RAMEN_CONFIG || {};
 // 기기 지역: 첫 실행에서만 감지해 저장하고, 국가별 1일 나트륨 기준을 엔진에 연결한다(사용자가 바꾼 값이 항상 우선).
 const Region = window.RamenRegion || null;
@@ -1071,6 +1071,7 @@ function setPipe(update, reset) {
   if (reset) state.pipe = { local: "", off: "", ocr: "", ai: "", note: "" };
   Object.assign(state.pipe, update);
   if ($("pipe")) $("pipe").innerHTML = pipeHtml();
+  if ($("pb-step")) $("pb-step").textContent = t(state.pipe.note || "");
 }
 
 function cameraSupported() {
@@ -1089,6 +1090,7 @@ function setCamMsg(text) {
 
 async function startCamera() {
   if (cam.stream) return;
+  state.fail = null;
   state.photoFor = null;
   try {
     cam.stream = await navigator.mediaDevices.getUserMedia({
@@ -1383,23 +1385,64 @@ function registerItem(item) {
 }
 
 // 사진: 바코드가 보이면 바코드 순서를 먼저, 그래도 숫자가 없으면 기기 안 OCR로 성분표를 읽는다.
-async function analyzePhoto(blob) {
-  if (!blob) return;
+/* 사진 한 장의 전체 흐름: ① 즉시 미리보기 + "이미지 분석 중..." ② 최대 1280px·품질 0.85 로 줄이기 ③ 바코드/OCR/AI 분석
+   ④ 확인 화면 또는 이미 있는 제품. 어느 단계가 실패하거나 아무것도 못 찾아도 미리보기와 [다시 촬영 / 직접 입력 / DB에서 찾기] 화면으로 끝난다. */
+const PHOTO_MAX = 1280;
+function setPhotoUrl(url) {
+  if (state.photoUrl && state.photoUrl !== url) { try { URL.revokeObjectURL(state.photoUrl); } catch (_) { /* 무시 */ } }
+  state.photoUrl = url || "";
+}
+// 큰 원본(수 MB)도 멈추지 않게: 긴 변 1280px, JPEG 0.85 로 줄여서 이후 단계에 넘긴다.
+async function prepareImage(file) {
+  const raw = await loadImage(file);
+  const longest = Math.max(raw.naturalWidth, raw.naturalHeight);
+  if (!longest) throw new Error(t("사진을 열지 못했습니다. JPG나 PNG로 찍어 주세요."));
+  if (longest <= PHOTO_MAX && (file.size || 0) <= 1.5 * 1024 * 1024) return { img: raw, blob: file };
+  const scale = Math.min(1, PHOTO_MAX / longest);
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.max(1, Math.round(raw.naturalWidth * scale));
+  canvas.height = Math.max(1, Math.round(raw.naturalHeight * scale));
+  canvas.getContext("2d").drawImage(raw, 0, 0, canvas.width, canvas.height);
+  const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.85));
+  if (!blob) throw new Error(t("사진을 줄이지 못했습니다. 다시 찍어 주세요."));
+  return { img: await loadImage(blob), blob };
+}
+function photoFail(message, extra) {
+  if (state.view !== "camera") return;
+  state.review = null;
+  state.linking = null;
+  state.busy = false;
+  state.fail = Object.assign({ message: message || "", barcode: "", draft: null }, extra || {});
+  setPipe({ note: "" });
+  render();
+}
+async function analyzePhoto(file) {
+  if (!file) return;
   const pendingBarcode = state.photoFor;
   state.photoFor = null;
   state.linking = null;
   state.review = null;
+  state.fail = null;
   state.view = "camera";
   state.cameraMsg = "";
+  try { setPhotoUrl(URL.createObjectURL(file)); } catch (_) { setPhotoUrl(""); }   // 고르자마자 미리보기부터
+  state.busy = true;
   if (!pendingBarcode) setPipe({ local: "run", note: "사진 판독" }, true);
   render();
-  let img;
   try {
-    img = await loadImage(blob);
+    await new Promise((resolve) => setTimeout(resolve, 30));   // 로딩 화면이 먼저 그려지게
+    setPipe({ note: "사진 줄이는 중" });
+    const { img, blob } = await prepareImage(file);
+    if (blob !== file) setPhotoUrl(URL.createObjectURL(blob));
+    await analyzeImage(img, pendingBarcode);
   } catch (error) {
-    setCamMsg(error.message);
-    return;
+    photoFail((error && error.message) || t("사진을 분석하지 못했습니다."), pendingBarcode ? { barcode: pendingBarcode.barcode, draft: pendingBarcode.draft } : null);
+  } finally {
+    state.busy = false;
   }
+}
+
+async function analyzeImage(img, pendingBarcode) {
   const photoInfo = {};
   const code = (pendingBarcode && pendingBarcode.barcode) || window.RamenBarcode.readFrom(img, 1400, null, photoInfo) || "";
   if (!pendingBarcode) {
@@ -1445,10 +1488,14 @@ async function analyzePhoto(blob) {
   try {
     const learned = loadJSON(STORE.learn, null);
     // 숫자를 5개 이상 읽으면 충분, 아니면 CLAHE → 이진화 보정본으로 최대 3회 다시 읽는다.
-    const ocr = await window.RamenSources.recognize(img, (msg) => setPipe({ note: msg }), {
-      score: (text) => window.RamenSources.parseNutrition(text, learned).found,
-      enough: 5,
-    });
+    // 글자 인식 도구를 못 받거나 너무 오래 걸리면(느린 망) 90초 뒤 안내 화면으로 넘어간다.
+    const ocr = await Promise.race([
+      window.RamenSources.recognize(img, (msg) => setPipe({ note: msg }), {
+        score: (text) => window.RamenSources.parseNutrition(text, learned).found,
+        enough: 5,
+      }),
+      new Promise((_, reject) => setTimeout(() => reject(new Error(t("글자 인식이 너무 오래 걸립니다. 네트워크를 확인하거나 직접 입력해 주세요."))), 90000)),
+    ]);
     ocrText = ocr.text;
     ocrPasses = ocr.passes;
     diagLog(`${t("OCR 전처리")}: ${ocr.passes.map((x) => `${t(x.label)} ${x.score}`).join(" → ")} · ${Math.round(ocr.passes.reduce((s, x) => s + x.ms, 0))}ms · ${t("{v} 채택", { v: t(ocr.used) })}`);
@@ -1489,6 +1536,11 @@ async function analyzePhoto(blob) {
     }
   }
   if (state.view !== "camera") return;
+  // 열량·나트륨을 하나도 못 읽고 AI 도 못 썼다면 빈 폼 대신 안내 화면(미리보기 + 다시 촬영 / 직접 입력 / DB에서 찾기)
+  if (!present(draft.kcal) && !present(draft.na) && !aiUsed) {
+    photoFail(aiError || ocrError || t("바코드와 영양성분을 찾지 못했습니다. 표가 크고 반듯하게 보이도록 다시 찍어 주세요."), { barcode: code, draft: Object.keys(draft).length ? draft : null });
+    return;
+  }
   openReview(draft, {
     source: aiUsed ? "ai" : "ocr", barcode: code, img, ocrText, ocrParsed: parsed,
     basis: parsed ? parsed.basis : "",
@@ -1514,6 +1566,8 @@ const SOURCE_LABEL = {
 
 function openReview(draft, meta) {
   stopCamera();
+  state.fail = null;
+  state.busy = false;
   state.linking = null;
   state.review = Object.assign({ draft: Object.assign({}, draft), orig: Object.assign({}, draft) }, meta);   // orig: 이상치 학습에서 '처음 값'과 비교
   state.cameraMsg = "";
@@ -1720,9 +1774,8 @@ function renderLinking() {
     </button>`).join("") || `<div class="empty">${t("맞는 라면이 없습니다. 영양성분표를 찍어 새로 등록하세요.")}</div>`;
   $("link-list").querySelectorAll(".link-pick").forEach((button) => {
     button.onclick = () => {
-      linkBarcode(link.barcode, button.dataset.name);
+      if (link.barcode) { linkBarcode(link.barcode, button.dataset.name); toast(t("바코드 연결")); }
       state.linking = null;
-      toast(t("바코드 연결"));
       openProduct(button.dataset.name, { source: "barcode", barcode: link.barcode });
     };
   });
@@ -1735,10 +1788,29 @@ function renderCamera() {
   let body;
   if (review) {
     body = reviewBody();
+  } else if (state.busy && state.photoUrl) {
+    body = `
+      <div class="photo-busy" role="status" aria-live="polite">
+        <img src="${esc(state.photoUrl)}" alt="">
+        <div class="pb-msg"><i class="spin" aria-hidden="true"></i><b>${t("이미지 분석 중...")}</b><span id="pb-step">${esc(t(state.pipe.note || ""))}</span></div>
+      </div>`;
+  } else if (state.fail) {
+    const f = state.fail;
+    body = `
+      <div class="photo-fail">
+        ${state.photoUrl ? `<img src="${esc(state.photoUrl)}" alt="">` : ""}
+        <b>${t("사진에서 정보를 찾지 못했습니다")}</b>
+        <p>${esc(f.message)}</p>
+        <div class="actions">
+          <button class="primary" id="pf-retake">${A.icon("camera")}${t("다시 촬영")}</button>
+          <button class="ghost" id="pf-manual">${t("직접 입력")}</button>
+        </div>
+        <button class="ghost block" id="pf-find" style="margin-top:8px">${A.icon("list")}${t("DB에서 찾기")}</button>
+      </div>`;
   } else if (link) {
     body = `
       <div class="card">
-        <div class="brand"><b>${esc(link.barcode)}</b><span class="badge warn">${t("미등록")}</span></div>
+        <div class="brand"><b>${esc(link.barcode || "-")}</b><span class="badge warn">${t("미등록")}</span></div>
         ${link.note ? `<div class="meta"><span class="pill">${esc(link.note)}</span></div>` : ""}
       </div>
       <button class="primary block" id="link-photo">${A.icon("camera")}${t("영양성분표 OCR")}</button>
@@ -1766,8 +1838,9 @@ function renderCamera() {
       `}
       <div class="actions shoot-row" style="margin-top:8px">
         <button class="primary" id="shoot">${A.icon("camera")}${t("카메라 촬영")}</button>
-        <button class="ghost" id="pick-file">${A.icon("image")}${t("앨범에서 고르기")}</button>
+        <button class="ghost" id="pick-file">${A.icon("image")}${t("앨범/파일 선택")}</button>
       </div>
+      <p class="sub shoot-hint">${t("기기 설정에 따라 카메라·갤러리 선택창이 열립니다")}</p>
       <p class="sub" style="margin:6px 2px 0">${t("바코드·성분표·포장 사진을 찍으면 자동으로 찾아 줍니다.")}</p>
       ${(() => {
         const learned = window.RamenSources.learnedCount(loadJSON(STORE.learn, null));
@@ -1781,7 +1854,7 @@ function renderCamera() {
       })()}`;
   }
   $("main").innerHTML = `
-    <input id="file" type="file" accept="image/*" hidden>
+    <input id="file" type="file" accept="image/jpeg,image/png,image/webp,image/heic,image/heif" hidden>
     <input id="file-cam" type="file" accept="image/*" capture="environment" hidden>
     <div class="pipe" id="pipe">${pipeHtml()}</div>
     ${state.cameraMsg ? `<div class="warnbox" id="cam-msg" style="margin:0 0 8px">${esc(state.cameraMsg)}</div>` : `<div id="cam-msg" hidden></div>`}
@@ -1796,10 +1869,10 @@ function renderCamera() {
   // 앨범(#file)·카메라 촬영(#file-cam) 둘 다 같은 분석 흐름. 같은 사진을 다시 골라도 동작하도록 값을 비운다.
   for (const id of ["file", "file-cam"]) {
     $(id).onchange = () => {
-      const file = $(id).files[0];
-      $(id).value = "";
-      if (file) analyzePhoto(file);
-      else state.photoFor = null;
+      const file = $(id).files && $(id).files[0];
+      try { $(id).value = ""; } catch (_) { /* 같은 사진 다시 고르기용 초기화 */ }
+      if (!file) { state.photoFor = null; return; }
+      analyzePhoto(file).catch((error) => photoFail((error && error.message) || t("사진을 분석하지 못했습니다.")));
     };
   }
   if ($("shoot")) $("shoot").onclick = () => { stopCamera(); $("file-cam").click(); };
@@ -1810,6 +1883,9 @@ function renderCamera() {
   }
   if ($("cam-on")) $("cam-on").onclick = startCamera;
   if ($("pick-file")) $("pick-file").onclick = () => $("file").click();
+  if ($("pf-retake")) $("pf-retake").onclick = () => { const f = state.fail; state.photoFor = f && f.barcode ? { barcode: f.barcode, draft: f.draft } : null; $("file-cam").click(); };
+  if ($("pf-manual")) $("pf-manual").onclick = () => { const f = state.fail; state.fail = null; openReview((f && f.draft) || {}, { source: "manual", barcode: (f && f.barcode) || "", basis: t("포장 1개 전체 기준으로 입력") }); };
+  if ($("pf-find")) $("pf-find").onclick = () => { const f = state.fail; state.fail = null; state.linking = { barcode: (f && f.barcode) || "", query: "", note: "", draft: (f && f.draft) || null }; renderCamera(); };
   if (review) bindReview();
   if (link) {
     $("link-q").addEventListener("input", (event) => { link.query = event.target.value; renderLinking(); });
@@ -2143,6 +2219,7 @@ async function importSync(file) {
 /* ---------- 시작 ---------- */
 function render() {
   if (state.view !== "camera" && cam.stream) stopCamera();
+  if (state.view !== "camera") { state.fail = null; state.busy = false; }
   closeDrawer();
   if (window.RamenUI) window.RamenUI.closeAll();
   renderTop();

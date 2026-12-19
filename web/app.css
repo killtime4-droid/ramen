@@ -882,3 +882,16 @@ main { padding: 6px 16px 40px; }
 @media (max-width: 360px) { #tabbar { grid-template-columns: 1fr 1fr 76px 1fr 1fr; } .podium { gap: 6px; } .pd-name { font-size: 12px; } }
 #tabbar .fab { background: var(--accent); color: var(--accent-ink); min-height: 0; padding: 0; border-radius: 50%; display: grid; place-items: center; }
 #tabbar .fab svg.i { stroke: var(--accent-ink); }
+
+/* ===== 사진 분석 중 / 실패 안내 (photo1) ===== */
+.photo-busy, .photo-fail { display: flex; flex-direction: column; gap: 10px; padding: 4px 0 8px; }
+.photo-busy img, .photo-fail img { display: block; width: 100%; max-height: 260px; object-fit: contain; background: var(--raised); border: 1px solid var(--line); border-radius: 12px; }
+.pb-msg { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; min-height: var(--hit, 44px); }
+.pb-msg b { font-size: 14px; }
+.pb-msg span { flex-basis: 100%; padding-left: 26px; color: var(--muted); font-size: 12px; }
+.spin { flex: none; width: 16px; height: 16px; border: 2px solid var(--accent-soft); border-top-color: var(--accent); border-radius: 50%; animation: pbspin .8s linear infinite; }
+@keyframes pbspin { to { transform: rotate(360deg); } }
+.photo-fail b { font-size: 15px; }
+.photo-fail p { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
+.shoot-hint { margin: 6px 2px 0; color: var(--faint); font-size: 11.5px; }
+@media (prefers-reduced-motion: reduce) { .spin { animation-duration: 2.4s; } }
