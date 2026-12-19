@@ -15,7 +15,7 @@ const STORE = {
   aiUse: "ramen-ai-use",       // { day, count } 이 휴대폰의 하루 AI 호출 수
 };
 // 앱 버전: version.json 과 다르면 묵은 캐시를 버리고 새로 받는다. 배포할 때 version.json·sw.js 와 같이 올린다.
-const APP_VERSION = "2026.12.19-gen13";
+const APP_VERSION = "2026.12.20-ui1";
 const CFG = window.RAMEN_CONFIG || {};
 // 기기 지역: 첫 실행에서만 감지해 저장하고, 국가별 1일 나트륨 기준을 엔진에 연결한다(사용자가 바꾼 값이 항상 우선).
 const Region = window.RamenRegion || null;
@@ -43,6 +43,8 @@ const state = {
   country: "전체",
   form: "전체",
   hideAllergy: false,
+  lowNa: false,          // 찾기 > 저나트륨 탭
+  prev: "list",          // 상세에서 돌아갈 화면
   view: "list",
   report: null,
   photoNote: null,
@@ -173,28 +175,15 @@ function hitsAllergy(item) {
 
 /* ---------- 탭 · 머리 ---------- */
 function renderNav() {
-  const tabs = [["list", "찾기", "list"], ["camera", "스캔", "scan"], ["diary", "식단", "diary"], ["settings", "기준", "user"]];
-  const current = state.view === "detail" ? "list" : state.view;
-  $("tabbar").innerHTML = tabs.map(([id, label, name]) => `
-    <button class="${current === id ? "on" : ""}" data-tab="${id}">${A.icon(name)}${t(label)}</button>`).join("");
-  $("tabbar").querySelectorAll("button").forEach((button) => {
-    button.onclick = () => { state.view = button.dataset.tab; render(); };
-  });
+  const current = state.view === "detail" ? (state.prev || "list") : state.view;
+  $("tabbar").innerHTML = window.RamenUI.navHtml(current);
+  window.RamenUI.bindNav($("tabbar"));
 }
 
 /* 라이트(기본) ↔ 다크. index.html 이 첫 그리기 전에 저장값을 적용한다. */
 const THEME_KEY = "ramen-theme";
-function themeButton() {
-  const dark = document.documentElement.dataset.theme === "dark";
-  const label = dark ? t("라이트 모드") : t("다크 모드");
-  const next = I.lang === "ko" ? "English" : "한국어";
-  return `<button class="theme-btn lang-btn" id="lang" aria-label="${next}" title="${next}">${I.lang === "ko" ? "KO" : "EN"}</button>`
-    + `<button class="theme-btn" id="theme" aria-label="${label}" title="${label}">${A.icon(dark ? "sun" : "moon")}</button>`;
-}
-function bindTopButtons() {
-  $("theme").onclick = toggleTheme;
-  $("lang").onclick = toggleLang;
-}
+function themeButton() { return window.RamenUI.menuButton(); }   // 언어·테마 버튼은 우측 ≡ 메뉴 안으로
+function bindTopButtons() { window.RamenUI.bindMenu(); }
 // 언어를 바꾸면 검증 사유 같은 파생 문구도 다시 만들고 지금 화면을 다시 그린다.
 function toggleLang() {
   I.setLang(I.lang === "ko" ? "en" : "ko");
@@ -210,7 +199,7 @@ function toggleTheme() {
   document.documentElement.dataset.theme = next;
   localStorage.setItem(THEME_KEY, next);
   const meta = document.querySelector('meta[name="theme-color"]');
-  if (meta) meta.content = next === "dark" ? "#14161a" : "#f6f7f9";
+  if (meta) meta.content = next === "dark" ? "#14161a" : "#ffffff";
   renderTop();
 }
 
@@ -218,20 +207,20 @@ function renderTop() {
   if (state.view === "detail" && state.report) {
     $("top").innerHTML = `
       <div class="brand">
-        <button class="back" id="back">${A.icon("back")}${t("목록")}</button>
+        <button class="back" id="back">${A.icon("back")}${t({ rank: "랭킹", diary: "식단", settings: "기준" }[state.prev] || "목록")}</button>
         <span class="top-right"><span class="badge">${esc(tv(state.report.country))} · ${esc(tv(state.report.form))}</span>${themeButton()}</span>
       </div>`;
-    $("back").onclick = () => { state.view = "list"; render(); };
+    $("back").onclick = () => { state.view = state.prev || "list"; render(); };
     bindTopButtons();
     return;
   }
   const p = state.profile;
   const ref = E.adjustedRef(p.sex, p.age, p.condition);
-  const titles = { list: t("라면"), camera: t("스캔"), diary: t("식단"), settings: t("내 기준") };
+  const titles = { list: t("라면"), rank: t("랭킹"), camera: t("스캔"), diary: t("식단"), settings: t("내 기준") };
   const badge = state.view === "camera"
     ? `<span class="badge ok">${t("API 0원")}</span>`
     : `<span class="badge">${esc(tv(p.sex))} · ${esc(tv(p.age.split(" ")[0]))}${p.condition !== "없음" ? ` · ${esc(tv(p.condition))}` : ""} · Na ${ref.na.toLocaleString((window.RamenRegion ? window.RamenRegion.numLocale() : "en-US"))}</span>`;
-  $("top").innerHTML = `<div class="brand"><h1>${titles[state.view] || titles.list}</h1><span class="top-right">${badge}${themeButton()}</span></div>`;
+  $("top").innerHTML = `<div class="brand"><h1>${state.view === "list" ? `<i class="logo">${window.RamenUI.ic("bowl")}</i>` : ""}${titles[state.view] || titles.list}</h1><span class="top-right">${badge}${themeButton()}</span></div>`;
   bindTopButtons();
 }
 
@@ -244,6 +233,7 @@ function filteredItems() {
   const list = state.items.filter((item) => {
     if (state.country !== "전체" && item.country !== state.country) return false;
     if (state.form !== "전체" && item.form !== state.form) return false;
+    if (state.lowNa && !(item.na != null && item.na <= (state.refNa || 2000) * 0.35)) return false;
     if (q && !`${item.name} ${item.brand} ${item.name_ko || ""} ${item.brand_ko || ""} ${item.barcode || ""}`.toLowerCase().includes(q)) return false;
     if (state.hideAllergy && (item.allergy || []).some((name) => mine.has(name))) return false;
     return true;
@@ -316,8 +306,11 @@ function productRow(item) {
 function renderList() {
   const p = state.profile;
   state.refNa = E.adjustedRef(p.sex, p.age, p.condition).na;
+  const home = (Region && Region.homeCountry()) || "한국";
+  const ltab = state.lowNa ? "low" : state.country === home ? "mine" : state.country === "전체" ? "all" : "";
   $("main").innerHTML = `
     <div class="lookup">
+      ${window.RamenUI.underTabs("l-tabs", [["all", "전체"], ["mine", "내 국가"], ["low", "저나트륨"]], ltab)}
       <input class="search" id="q" placeholder="${t("제품명 · 제조사 · 바코드")}" value="${esc(state.query)}" enterkeyhint="search">
       <div class="filterbar" id="filters">
         <select id="f-country" aria-label="${t("국가")}">${["전체", ...state.countries].map((c) => `<option value="${esc(c)}" ${state.country === c ? "selected" : ""}>${c === "전체" ? t("전체 국가") : esc(tv(c))}</option>`).join("")}</select>
@@ -328,7 +321,15 @@ function renderList() {
     </div>`;
   // 검색창은 다시 만들지 않는다. 다시 만들면 한글 조합이 끊긴다.
   $("q").addEventListener("input", (event) => { state.query = event.target.value; renderResults(); });
-  $("f-country").onchange = (event) => { state.country = event.target.value; if (Region) Region.setFilter(state.country); renderResults(); };
+  window.RamenUI.bindUnder("l-tabs", (v) => {
+    state.lowNa = v === "low";
+    if (v === "all") state.country = "전체";
+    else if (v === "mine") state.country = state.countries.includes(home) ? home : "전체";
+    if (Region && v !== "low") Region.setFilter(state.country);
+    if (v === "low") { state.sort = "na"; state.country = "전체"; }
+    renderList();
+  });
+  $("f-country").onchange = (event) => { state.country = event.target.value; if (Region) Region.setFilter(state.country); renderList(); };
   $("f-form").onchange = (event) => { state.form = event.target.value; renderResults(); };
   $("f-sort").onchange = (event) => { state.sort = event.target.value; renderResults(); };
   renderResults();
@@ -338,7 +339,7 @@ function renderList() {
 const PAGE = 60;
 function renderResults(more) {
   const items = filteredItems();
-  const key = `${state.query}|${state.country}|${state.form}|${state.hideAllergy}|${state.sort}`;
+  const key = `${state.query}|${state.country}|${state.form}|${state.hideAllergy}|${state.sort}|${state.lowNa}`;
   if (!more || state.listKey !== key) { state.listKey = key; state.listShown = PAGE; }
   else state.listShown += PAGE;
   const shown = items.slice(0, state.listShown);
@@ -405,6 +406,7 @@ function openProduct(name, note) {
   if (window.RamenGenesis) window.RamenGenesis.view(name);   // 자주 본 제품일수록 '확인 필요' 보강 우선순위가 올라간다
   state.photoNote = note || null;
   state.report = E.analyze(item, p.portion, p.sex, p.age, p.condition, (note && note.spiciness) || "");
+  if (state.view !== "detail") state.prev = state.view;   // 상세에서 돌아갈 화면(목록·랭킹·식단…)
   state.view = "detail";
   render();
   $("main").scrollTop = 0;
@@ -1833,6 +1835,23 @@ function regionBlock() {
       <button class="linkbtn" id="region-redetect">${t("기기 지역으로 다시 맞추기")}</button></p>`;
 }
 
+// 기기 지역으로 다시 맞추기(기준 탭 버튼과 ≡ 메뉴가 같이 쓴다)
+function redetectRegion() {
+  if (!Region) return;
+  const rec = Region.redetect();
+  I.applyAuto(rec.lang);
+  if (state.base) rebuildItems();
+  state.lowNa = false;
+  applyRegionCountry();
+  toast(t("기기 지역으로 다시 맞췄습니다."));
+  render();
+}
+async function exportContribNow() {
+  if (!window.RamenGenesis) return;
+  const res = await window.RamenGenesis.exportContrib();
+  if (res === "empty") toast(t("내보낼 기여 데이터가 없습니다."));
+  else if (res === "ok") { toast(t("기여 데이터 저장")); if (state.view === "settings") renderSettings(); }
+}
 function renderSettings() {
   const allergies = [...new Set(state.items.flatMap((item) => item.allergy || []))].sort((a, b) => a.localeCompare(b, "ko"));
   const selected = new Set(state.profile.allergies || []);
@@ -1856,6 +1875,7 @@ function renderSettings() {
   const accNotice = Wd("s-notice", t("주의 사항"), noticeBody, t("참고용 정보 · 의학적 진단 대체 불가"), false);
   const settingsBar = window.RamenAcc ? window.RamenAcc.bar([["s-evo", true], ["report", true], ["s-sync", true], ["s-notice", false]]) : "";
   $("main").innerHTML = `
+    ${window.RamenUI.summaryBox(learnCount)}
     <label class="field">${t("성별")}</label>
     <div class="chips" id="sex">
       ${["남성", "여성"].map((name) => `<button class="${state.profile.sex === name ? "on" : ""}" data-sex="${name}">${tv(name)}</button>`).join("")}
@@ -1904,15 +1924,7 @@ function renderSettings() {
     toast(t("기준 지역을 바꿨습니다."));
     renderSettings();
   };
-  if ($("region-redetect")) $("region-redetect").onclick = () => {
-    if (!Region) return;
-    const rec = Region.redetect();
-    I.applyAuto(rec.lang);
-    if (state.base) rebuildItems();
-    applyRegionCountry();
-    toast(t("기기 지역으로 다시 맞췄습니다."));
-    render();
-  };
+  if ($("region-redetect")) $("region-redetect").onclick = redetectRegion;
   $("sex").onclick = (event) => {
     const button = event.target.closest("button");
     if (!button) return;
@@ -2132,6 +2144,7 @@ async function importSync(file) {
 function render() {
   if (state.view !== "camera" && cam.stream) stopCamera();
   closeDrawer();
+  if (window.RamenUI) window.RamenUI.closeAll();
   renderTop();
   renderNav();
   if (!state.base) {
@@ -2142,9 +2155,35 @@ function render() {
   if (state.view === "list") renderList();
   else if (state.view === "detail") renderDetail();
   else if (state.view === "camera") renderCamera();
+  else if (state.view === "rank") window.RamenUI.renderRank();
   else if (state.view === "diary") renderDiary();
   else renderSettings();
 }
+
+/* ---------- 새 껍데기(ui.js) 연결 ---------- */
+window.RamenUI.bind({
+  t, tv, dn, findItem, meals, brand: dbrand,
+  go: (view) => { state.view = view; render(); },
+  open: (name) => openProduct(name),
+  items: () => state.items,
+  mealName: (m) => A.itemNameOf(m),
+  today: () => todayStr(),
+  lang: () => I.lang,
+  cameraOk: () => cameraSupported(),
+  pending: () => (window.RamenGenesis ? window.RamenGenesis.queueCounts().pending : 0),
+  toggleLang, toggleTheme,
+  notice: () => showNotice(true),
+  redetect: redetectRegion,
+  contrib: exportContribNow,
+  // 가운데 + 시트: 스캔 화면으로 가서 해당 버튼을 바로 누른다(사용자 터치 직후라 파일 선택창도 열린다).
+  quick: (act) => {
+    state.view = "camera";
+    render();
+    const id = act === "scan" ? "cam-on" : act === "shoot" ? "shoot" : "pick-file";
+    const btn = $(id);
+    if (btn && !btn.disabled) btn.click();
+  },
+});
 
 async function boot() {
   render();
@@ -2204,7 +2243,7 @@ boot().catch((error) => {
 /* ---------- 배포 갱신 ----------
    1) 서비스 워커는 HTTP 캐시를 거치지 않고(updateViaCache: none) 확인하고, 새 워커가 자리 잡으면 한 번 새로고침.
    2) version.json 을 캐시 없이 받아 APP_VERSION 과 다르면 앱 파일을 강제로 다시 받고 새로고침. */
-const APP_FILES = ["./", "index.html", "app.css", "js/config.js", "js/i18n-en.js", "js/region.js", "js/i18n.js", "js/ko-data.js", "js/ko.js", "js/thumbs.js", "js/engine.js", "js/enhance.js", "js/barcode.js", "js/sources.js", "js/agent.js", "js/evolution.js", "js/genesis.js", "js/charts.js", "js/acc.js", "js/app.js", "data/ramen.json"];
+const APP_FILES = ["./", "index.html", "app.css", "js/config.js", "js/i18n-en.js", "js/region.js", "js/i18n.js", "js/ko-data.js", "js/ko.js", "js/thumbs.js", "js/engine.js", "js/enhance.js", "js/barcode.js", "js/sources.js", "js/agent.js", "js/evolution.js", "js/genesis.js", "js/charts.js", "js/acc.js", "js/ui.js", "js/app.js", "data/ramen.json"];
 function registerWorker() {
   if (!("serviceWorker" in navigator)) return;
   const hadController = !!navigator.serviceWorker.controller;

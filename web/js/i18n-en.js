@@ -289,3 +289,22 @@ Object.assign(window.RAMEN_EN = window.RAMEN_EN || {}, {
   "기준 지역을 바꿨습니다.": "Region updated.",
   "기기 지역으로 다시 맞췄습니다.": "Reset to device region.",
 });
+/* 새 껍데기: 탭·랭킹·메뉴 (ui1) */
+Object.assign(window.RAMEN_EN = window.RAMEN_EN || {}, {
+  "랭킹": "Ranking",
+  "전체": "All",
+  "내 국가": "My country",
+  "저나트륨": "Low sodium",
+  "저열량": "Low calories",
+  "자주 먹은": "Most eaten",
+  "메뉴": "Menu",
+  "빠른 실행": "Quick actions",
+  "언어": "Language",
+  "화면": "Display",
+  "설정": "Settings",
+  "평균 나트륨": "Avg. sodium",
+  "최근 7일 · 하루 평균": "Last 7 days · daily avg.",
+  "먹은 기록이 쌓이면 표시됩니다": "Shows up as you log meals",
+  "내가 먹은 횟수 기준": "Based on how often you ate it",
+  "정보가 확실한 제품만 · 60g 이상": "Verified data only · 60g and up",
+});
