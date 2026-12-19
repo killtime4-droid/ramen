@@ -322,3 +322,20 @@ Object.assign(window.RAMEN_EN = window.RAMEN_EN || {}, {
   "바코드와 영양성분을 찾지 못했습니다. 표가 크고 반듯하게 보이도록 다시 찍어 주세요.": "No barcode or nutrition facts found. Retake with the table large and straight.",
 });
 window.RAMEN_EN["글자 인식이 너무 오래 걸립니다. 네트워크를 확인하거나 직접 입력해 주세요."] = "Text recognition is taking too long. Check your network or enter manually.";
+
+/* 앞면 사진 → 로컬 DB 후보 (match1) */
+Object.assign(window.RAMEN_EN = window.RAMEN_EN || {}, {
+  "이 제품이 맞나요?": "Is this the product?",
+  "일치 {n}%": "{n}% match",
+  "이 중에 없어요": "None of these",
+  "직접 검색하기": "Search manually",
+  "인식된 텍스트": "Recognized text",
+  "인식된 글자가 없습니다.": "No text was recognized.",
+  "비슷한 후보": "Similar products",
+  "학습한 글자": "learned text",
+  "DB에서 이름 찾는 중": "Matching names in DB",
+  "후보 찾음": "Candidates found",
+  "계속 찾는 중": "Searching further",
+  "글자 오인식을 배웠습니다. 다음엔 바로 찾아요.": "Learned that misreading. Next time it will match right away.",
+  "2순위 로컬 DB 이름 검색": "Local DB name search",
+});

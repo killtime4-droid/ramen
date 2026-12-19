@@ -11,7 +11,7 @@
 
   /* ---------- 저장소 ---------- */
   function blank() {
-    return { v: 1, rules: {}, autoFix: 0, anomaly: { flagged: 0, fixed: 0, confirmed: 0 }, ranges: {}, profile: null };
+    return { v: 1, rules: {}, autoFix: 0, anomaly: { flagged: 0, fixed: 0, confirmed: 0 }, ranges: {}, profile: null, aliases: [] };
   }
   function load() {
     try {
@@ -250,7 +250,7 @@
     const s = load();
     const mealsDone = (host.meals() || []).filter((m) => m.status === "완료").length;
     const rules = learnedCount || 0;
-    const pts = rules * 3 + s.autoFix * 2 + mealsDone + s.anomaly.fixed * 2 + s.anomaly.confirmed;
+    const pts = rules * 3 + s.autoFix * 2 + mealsDone + s.anomaly.fixed * 2 + s.anomaly.confirmed + (s.aliases || []).length * 2;
     let idx = 0;
     LEVELS.forEach(([min], i) => { if (pts >= min) idx = i; });
     const cur = LEVELS[idx][0];
@@ -271,11 +271,27 @@
   }
 
   // 백업·복원용
+  /* ---------- 앞면 사진 별칭 학습 ----------
+     사진 글자가 잘못 읽힌 조각(예: "육계장사빨면")과 사용자가 고른 실제 제품을 짝지어 둔다.
+     다음 촬영에서 같은 조각이 보이면 퍼지 검색이 이 제품을 맨 위 후보로 올린다. */
+  function aliases() { return (load().aliases || []).slice(); }
+  function learnAlias(from, to) {
+    if (!from || !to || String(from).length < 3) return false;
+    const s = load();
+    s.aliases = Array.isArray(s.aliases) ? s.aliases : [];
+    const cur = s.aliases.find((a) => a.k === from && a.to === to);
+    if (cur) { cur.n = (cur.n || 1) + 1; cur.last = Date.now(); }
+    else s.aliases.push({ k: String(from), to: String(to), n: 1, last: Date.now() });
+    s.aliases.sort((a, b) => (b.last || 0) - (a.last || 0));
+    s.aliases = s.aliases.slice(0, 300);
+    save(s);
+    return true;
+  }
   function exportData() { return load(); }
   function importData(data) { if (data && typeof data === "object") save(Object.assign(blank(), data)); }
 
   window.RamenEvolution = {
     bind, ranker, confidence, onHold, ruleInfo, afterSave, dropRule, resetRules,
-    ranges, anomalies, anomalyOutcome, computeProfile, refreshProfile, insights, stats, card, exportData, importData,
+    aliases, learnAlias, ranges, anomalies, anomalyOutcome, computeProfile, refreshProfile, insights, stats, card, exportData, importData,
   };
 })();

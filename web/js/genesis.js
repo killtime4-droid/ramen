@@ -337,6 +337,14 @@
       if (!out.rules[id]) touched += 1;
       out.rules[id] = m;
     }
+    // 앞면 사진 별칭(글자 조각 → 제품)은 합집합, 횟수·시각은 큰 쪽
+    out.aliases = Array.isArray(out.aliases) ? out.aliases : [];
+    for (const al of b.aliases || []) {
+      if (!al || !al.k || !al.to) continue;
+      const cur = out.aliases.find((x) => x.k === al.k && x.to === al.to);
+      if (cur) { cur.n = Math.max(cur.n || 1, al.n || 1); cur.last = Math.max(cur.last || 0, al.last || 0); }
+      else { out.aliases.push({ k: al.k, to: al.to, n: al.n || 1, last: al.last || 0 }); touched += 1; }
+    }
     out.autoFix = Math.max(out.autoFix || 0, Number(b.autoFix) || 0);
     out.anomaly = out.anomaly || { flagged: 0, fixed: 0, confirmed: 0 };
     for (const f of ["flagged", "fixed", "confirmed"]) out.anomaly[f] = Math.max(out.anomaly[f] || 0, Number((b.anomaly || {})[f]) || 0);

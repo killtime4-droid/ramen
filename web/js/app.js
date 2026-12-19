@@ -15,7 +15,7 @@ const STORE = {
   aiUse: "ramen-ai-use",       // { day, count } 이 휴대폰의 하루 AI 호출 수
 };
 // 앱 버전: version.json 과 다르면 묵은 캐시를 버리고 새로 받는다. 배포할 때 version.json·sw.js 와 같이 올린다.
-const APP_VERSION = "2026.12.20-photo1";
+const APP_VERSION = "2026.12.20-match1";
 const CFG = window.RAMEN_CONFIG || {};
 // 기기 지역: 첫 실행에서만 감지해 저장하고, 국가별 1일 나트륨 기준을 엔진에 연결한다(사용자가 바꾼 값이 항상 우선).
 const Region = window.RamenRegion || null;
@@ -1091,6 +1091,7 @@ function setCamMsg(text) {
 async function startCamera() {
   if (cam.stream) return;
   state.fail = null;
+  state.cands = null;
   state.photoFor = null;
   try {
     cam.stream = await navigator.mediaDevices.getUserMedia({
@@ -1423,6 +1424,7 @@ async function analyzePhoto(file) {
   state.linking = null;
   state.review = null;
   state.fail = null;
+  state.cands = null;
   state.view = "camera";
   state.cameraMsg = "";
   try { setPhotoUrl(URL.createObjectURL(file)); } catch (_) { setPhotoUrl(""); }   // 고르자마자 미리보기부터
@@ -1440,6 +1442,59 @@ async function analyzePhoto(file) {
   } finally {
     state.busy = false;
   }
+}
+
+/* ---------- 앞면 사진: 로컬 DB 후보 ---------- */
+const FUZZY_OK = 0.55;   // 이 일치도 이상이면 외부 조회 전에 후보 카드를 먼저 보여 준다
+function aliasList() { try { return window.RamenEvolution ? window.RamenEvolution.aliases() : []; } catch (_) { return []; } }
+function fuzzyConfident(text) {
+  try {
+    const top = window.RamenFuzzy && window.RamenFuzzy.search(state.items, text, { aliases: aliasList(), limit: 1 })[0];
+    return !!top && top.score >= FUZZY_OK;
+  } catch (_) { return false; }
+}
+// 사용자가 고른 제품과 글자를 비교해, 잘못 읽힌 조각이 있으면 진화 엔진에 별칭으로 가르친다.
+function learnFrom(text, name) {
+  try {
+    if (!text || !name || !window.RamenFuzzy || !window.RamenEvolution) return false;
+    const ev = window.RamenFuzzy.evidence(state.items, text, name);
+    if (ev && ev.inexact > 0 && window.RamenEvolution.learnAlias(ev.from, name)) { toast(t("글자 오인식을 배웠습니다. 다음엔 바로 찾아요.")); return true; }
+  } catch (_) { /* 학습 실패는 흐름을 막지 않는다 */ }
+  return false;
+}
+function pickCands(hits, min) {
+  const top = hits && hits[0] ? hits[0].score : 0;
+  return (hits || []).filter((h) => h.score >= (min || 0.4) && h.score >= top - 0.3).slice(0, 3);
+}
+function candCards(list) {
+  return list.map((h, i) => {
+    const it = h.item;
+    return `<button type="button" class="cand" data-i="${i}">
+      <span class="cd-nm"><b>${esc(dn(it).replace(/\s*\((?:[\d.]+g|100g당)\)\s*$/, ""))}</b>
+        <small>${esc(dbrand(it))}${it.weight ? ` · ${Math.round(it.weight)}g` : ""} · ${esc(tv(it.country))}${it.form === "컵라면" ? ` · ${t("컵")}` : ""}${h.learned ? ` · ${t("학습한 글자")}` : ""}</small></span>
+      <span class="cd-pct">${t("일치 {n}%", { n: Math.round(h.score * 100) })}</span>
+    </button>`;
+  }).join("");
+}
+function ocrTextBox(text) {
+  const shown = String(text || "").replace(/\s+/g, " ").trim().slice(0, 500);
+  return `<details class="ocr-raw"><summary>${t("인식된 텍스트")}</summary><pre>${esc(shown || t("인식된 글자가 없습니다."))}</pre></details>`;
+}
+function showCandidates(hits, ctx) {
+  state.busy = false;
+  state.review = null;
+  state.linking = null;
+  state.fail = null;
+  state.cands = { hits, list: pickCands(hits), ctx, text: ctx.ocrText };
+  render();
+  $("main").scrollTop = 0;
+}
+// 후보를 눌렀을 때: 글자 학습 → (바코드가 있었다면 연결) → 제품 열기(사진 등록 질문은 openKnownProduct 가 한다)
+function chooseCandidate(name, text, ctx) {
+  learnFrom(text, name);
+  if (ctx && ctx.code && !barcodeLinks()[ctx.code]) linkBarcode(ctx.code, name);
+  state.cands = null;
+  openKnownProduct(name, ctx && ctx.code ? { source: "barcode", barcode: ctx.code } : { source: "photo" }, ctx && ctx.img);
 }
 
 async function analyzeImage(img, pendingBarcode) {
@@ -1466,20 +1521,6 @@ async function analyzeImage(img, pendingBarcode) {
   }
   let base = (pendingBarcode && pendingBarcode.draft) || null;
   if (!pendingBarcode) setPipe({ local: "miss", off: code ? "run" : "", note: code || "바코드 없음" });
-  if (code && !pendingBarcode) {
-    try {
-      const off = await window.RamenSources.lookupOFF(code);
-      setPipe({ off: off.found && off.hasNumbers ? "ok" : "miss" });
-      if (!(off.found && off.hasNumbers) && window.RamenGenesis) window.RamenGenesis.miss("barcode", code, code);
-      if (off.found && off.hasNumbers) {
-        openReview(off.draft, { source: "off", barcode: code, basis: off.basis, img });
-        return;
-      }
-      if (off.found) base = off.draft;
-    } catch (error) {
-      setPipe({ off: "fail" }); // 인터넷이 없으면 OCR로 넘어간다
-    }
-  }
   setPipe({ ocr: "run", note: "글자 인식" });
   let parsed = null;
   let ocrText = "";
@@ -1491,7 +1532,8 @@ async function analyzeImage(img, pendingBarcode) {
     // 글자 인식 도구를 못 받거나 너무 오래 걸리면(느린 망) 90초 뒤 안내 화면으로 넘어간다.
     const ocr = await Promise.race([
       window.RamenSources.recognize(img, (msg) => setPipe({ note: msg }), {
-        score: (text) => window.RamenSources.parseNutrition(text, learned).found,
+        // 숫자를 충분히 읽었거나, 글자가 로컬 DB 제품과 또렷이 맞으면 더 돌리지 않는다.
+        score: (text) => Math.max(window.RamenSources.parseNutrition(text, learned).found, fuzzyConfident(text) ? 5 : 0),
         enough: 5,
       }),
       new Promise((_, reject) => setTimeout(() => reject(new Error(t("글자 인식이 너무 오래 걸립니다. 네트워크를 확인하거나 직접 입력해 주세요."))), 90000)),
@@ -1508,6 +1550,41 @@ async function analyzeImage(img, pendingBarcode) {
     ocrError = error.message || t("글자를 읽지 못했습니다.");
     setPipe({ ocr: "fail", note: "OCR 실패" });
     diagLog(`${t("3순위 OCR 실패")}: ${ocrError}`);
+  }
+  if (state.view !== "camera") return;
+  // ② 로컬 DB 퍼지 이름 검색: 외부(OFF·AI) 호출보다 먼저. 맞는 후보가 있으면 "이 제품이 맞나요?" 카드부터 보여 준다.
+  let hits = [];
+  if (window.RamenFuzzy && ocrText) {
+    setPipe({ local: "run", note: "DB에서 이름 찾는 중" });
+    try { hits = window.RamenFuzzy.search(state.items, ocrText, { aliases: aliasList(), limit: 6 }); } catch (_) { hits = []; }
+    diagLog(`${t("2순위 로컬 DB 이름 검색")}: ${hits.length ? hits.slice(0, 3).map((h) => `${dn(h.item)} ${Math.round(h.score * 100)}%`).join(", ") : t("없음")}`);
+  }
+  if (!pendingBarcode && hits.length && hits[0].score >= FUZZY_OK) {
+    setPipe({ local: "ok", note: "후보 찾음" });
+    showCandidates(hits, { img, code, pendingBarcode, base, parsed, ocrText, ocrError, ocrPasses });
+    return;
+  }
+  return analyzeRest({ img, code, pendingBarcode, base, parsed, ocrText, ocrError, ocrPasses, hits });
+}
+
+// 후보가 없거나 "이 중에 없어요"를 누른 뒤: ③ 오픈푸드DB(바코드가 있을 때) → ④ 숫자 읽기·AI 보조 → 확인 화면
+async function analyzeRest(ctx) {
+  const { img, code, pendingBarcode, parsed, ocrText, ocrError, ocrPasses, hits } = ctx;
+  let base = ctx.base;
+  setPipe({ local: "miss", off: code ? "run" : "" });
+  if (code && !pendingBarcode) {
+    try {
+      const off = await window.RamenSources.lookupOFF(code);
+      setPipe({ off: off.found && off.hasNumbers ? "ok" : "miss" });
+      if (!(off.found && off.hasNumbers) && window.RamenGenesis) window.RamenGenesis.miss("barcode", code, code);
+      if (off.found && off.hasNumbers) {
+        openReview(off.draft, { source: "off", barcode: code, basis: off.basis, img });
+        return;
+      }
+      if (off.found) base = off.draft;
+    } catch (error) {
+      setPipe({ off: "fail" }); // 인터넷이 없으면 OCR로 넘어간다
+    }
   }
   if (state.view !== "camera") return;
   let draft = Object.assign({}, base || {});
@@ -1538,7 +1615,7 @@ async function analyzeImage(img, pendingBarcode) {
   if (state.view !== "camera") return;
   // 열량·나트륨을 하나도 못 읽고 AI 도 못 썼다면 빈 폼 대신 안내 화면(미리보기 + 다시 촬영 / 직접 입력 / DB에서 찾기)
   if (!present(draft.kcal) && !present(draft.na) && !aiUsed) {
-    photoFail(aiError || ocrError || t("바코드와 영양성분을 찾지 못했습니다. 표가 크고 반듯하게 보이도록 다시 찍어 주세요."), { barcode: code, draft: Object.keys(draft).length ? draft : null });
+    photoFail(aiError || ocrError || t("바코드와 영양성분을 찾지 못했습니다. 표가 크고 반듯하게 보이도록 다시 찍어 주세요."), { barcode: code, draft: Object.keys(draft).length ? draft : null, text: ocrText, hits, img });
     return;
   }
   openReview(draft, {
@@ -1567,6 +1644,7 @@ const SOURCE_LABEL = {
 function openReview(draft, meta) {
   stopCamera();
   state.fail = null;
+  state.cands = null;
   state.busy = false;
   state.linking = null;
   state.review = Object.assign({ draft: Object.assign({}, draft), orig: Object.assign({}, draft) }, meta);   // orig: 이상치 학습에서 '처음 값'과 비교
@@ -1775,6 +1853,7 @@ function renderLinking() {
   $("link-list").querySelectorAll(".link-pick").forEach((button) => {
     button.onclick = () => {
       if (link.barcode) { linkBarcode(link.barcode, button.dataset.name); toast(t("바코드 연결")); }
+      if (link.ocrText) learnFrom(link.ocrText, button.dataset.name);   // 직접 고른 제품으로 글자 오인식을 배운다
       state.linking = null;
       openProduct(button.dataset.name, { source: "barcode", barcode: link.barcode });
     };
@@ -1794,18 +1873,32 @@ function renderCamera() {
         <img src="${esc(state.photoUrl)}" alt="">
         <div class="pb-msg"><i class="spin" aria-hidden="true"></i><b>${t("이미지 분석 중...")}</b><span id="pb-step">${esc(t(state.pipe.note || ""))}</span></div>
       </div>`;
+  } else if (state.cands) {
+    const c = state.cands;
+    body = `
+      <div class="photo-fail photo-cands">
+        ${state.photoUrl ? `<img src="${esc(state.photoUrl)}" alt="">` : ""}
+        <b>${t("이 제품이 맞나요?")}</b>
+        <div class="cand-list">${candCards(c.list)}</div>
+        <button class="ghost block" id="cd-none">${t("이 중에 없어요")}</button>
+        <button class="ghost block" id="cd-find">${A.icon("list")}${t("직접 검색하기")}</button>
+        ${ocrTextBox(c.text)}
+      </div>`;
   } else if (state.fail) {
     const f = state.fail;
+    const near = pickCands(f.hits, 0.3);
     body = `
       <div class="photo-fail">
         ${state.photoUrl ? `<img src="${esc(state.photoUrl)}" alt="">` : ""}
         <b>${t("사진에서 정보를 찾지 못했습니다")}</b>
         <p>${esc(f.message)}</p>
+        ${near.length ? `<div class="sub" style="margin:0">${t("비슷한 후보")}</div><div class="cand-list" id="fail-cands">${candCards(near)}</div>` : ""}
         <div class="actions">
           <button class="primary" id="pf-retake">${A.icon("camera")}${t("다시 촬영")}</button>
           <button class="ghost" id="pf-manual">${t("직접 입력")}</button>
         </div>
-        <button class="ghost block" id="pf-find" style="margin-top:8px">${A.icon("list")}${t("DB에서 찾기")}</button>
+        <button class="ghost block" id="pf-find" style="margin-top:8px">${A.icon("list")}${t("직접 검색하기")}</button>
+        ${ocrTextBox(f.text)}
       </div>`;
   } else if (link) {
     body = `
@@ -1885,7 +1978,23 @@ function renderCamera() {
   if ($("pick-file")) $("pick-file").onclick = () => $("file").click();
   if ($("pf-retake")) $("pf-retake").onclick = () => { const f = state.fail; state.photoFor = f && f.barcode ? { barcode: f.barcode, draft: f.draft } : null; $("file-cam").click(); };
   if ($("pf-manual")) $("pf-manual").onclick = () => { const f = state.fail; state.fail = null; openReview((f && f.draft) || {}, { source: "manual", barcode: (f && f.barcode) || "", basis: t("포장 1개 전체 기준으로 입력") }); };
-  if ($("pf-find")) $("pf-find").onclick = () => { const f = state.fail; state.fail = null; state.linking = { barcode: (f && f.barcode) || "", query: "", note: "", draft: (f && f.draft) || null }; renderCamera(); };
+  if ($("pf-find")) $("pf-find").onclick = () => { const f = state.fail; state.fail = null; state.linking = { barcode: (f && f.barcode) || "", query: "", note: "", draft: (f && f.draft) || null, ocrText: (f && f.text) || "", img: f && f.img }; renderCamera(); };
+  if ($("fail-cands")) $("fail-cands").querySelectorAll(".cand").forEach((b) => {
+    b.onclick = () => { const f = state.fail; const near = pickCands(f.hits, 0.3); const h = near[Number(b.dataset.i)]; state.fail = null; if (h) chooseCandidate(h.name, f.text, { img: f.img, code: f.barcode }); };
+  });
+  if (state.cands) {
+    const c = state.cands;
+    document.querySelectorAll(".cand-list .cand").forEach((b) => {
+      b.onclick = () => { const h = c.list[Number(b.dataset.i)]; if (h) chooseCandidate(h.name, c.text, c.ctx); };
+    });
+    if ($("cd-none")) $("cd-none").onclick = async () => {
+      state.cands = null; state.busy = true; setPipe({ note: "계속 찾는 중" }); renderCamera();
+      try { await analyzeRest(Object.assign({}, c.ctx, { hits: c.hits })); }
+      catch (error) { photoFail((error && error.message) || t("사진을 분석하지 못했습니다."), { text: c.text, hits: c.hits, img: c.ctx.img, barcode: c.ctx.code }); }
+      finally { state.busy = false; }
+    };
+    if ($("cd-find")) $("cd-find").onclick = () => { state.cands = null; state.linking = { barcode: c.ctx.code || "", query: "", note: "", draft: c.ctx.base || null, ocrText: c.text, img: c.ctx.img }; renderCamera(); };
+  }
   if (review) bindReview();
   if (link) {
     $("link-q").addEventListener("input", (event) => { link.query = event.target.value; renderLinking(); });
@@ -2219,7 +2328,7 @@ async function importSync(file) {
 /* ---------- 시작 ---------- */
 function render() {
   if (state.view !== "camera" && cam.stream) stopCamera();
-  if (state.view !== "camera") { state.fail = null; state.busy = false; }
+  if (state.view !== "camera") { state.fail = null; state.busy = false; state.cands = null; }
   closeDrawer();
   if (window.RamenUI) window.RamenUI.closeAll();
   renderTop();
@@ -2320,7 +2429,7 @@ boot().catch((error) => {
 /* ---------- 배포 갱신 ----------
    1) 서비스 워커는 HTTP 캐시를 거치지 않고(updateViaCache: none) 확인하고, 새 워커가 자리 잡으면 한 번 새로고침.
    2) version.json 을 캐시 없이 받아 APP_VERSION 과 다르면 앱 파일을 강제로 다시 받고 새로고침. */
-const APP_FILES = ["./", "index.html", "app.css", "js/config.js", "js/i18n-en.js", "js/region.js", "js/i18n.js", "js/ko-data.js", "js/ko.js", "js/thumbs.js", "js/engine.js", "js/enhance.js", "js/barcode.js", "js/sources.js", "js/agent.js", "js/evolution.js", "js/genesis.js", "js/charts.js", "js/acc.js", "js/ui.js", "js/app.js", "data/ramen.json"];
+const APP_FILES = ["./", "index.html", "app.css", "js/config.js", "js/i18n-en.js", "js/region.js", "js/i18n.js", "js/ko-data.js", "js/ko.js", "js/thumbs.js", "js/engine.js", "js/enhance.js", "js/barcode.js", "js/sources.js", "js/agent.js", "js/evolution.js", "js/genesis.js", "js/charts.js", "js/acc.js", "js/ui.js", "js/fuzzy.js", "js/app.js", "data/ramen.json"];
 function registerWorker() {
   if (!("serviceWorker" in navigator)) return;
   const hadController = !!navigator.serviceWorker.controller;

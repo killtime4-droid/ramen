@@ -1,0 +1,167 @@
+/* 로컬 DB 유연(퍼지) 이름 매칭: 앞면 사진처럼 바코드가 없을 때 OCR 글자로 DB 제품을 찾는다.
+   - 공백·특수문자·숫자+단위(g/ml/kcal…)를 지우고 비교한다.
+   - 제품명을 단어(토큰)로 나눠, 글자 속에서 정확히 또는 오타 1~2자 이내로 찾는다(부분 문자열 근사 일치).
+   - 브랜드·내용량·덜 구체적인 후보를 반영해 0~1 일치도를 준다.
+   - 사용자가 후보를 골라 준 오인식 → 제품 매핑(별칭)이 있으면 그것을 먼저 쓴다(진화 엔진이 저장). */
+(function () {
+  const GENERIC = new Set(["라면", "면", "맛", "컵라면", "봉지", "컵", "큰", "소", "미니", "ramen", "noodle", "noodles", "instant", "cup", "soup"]);
+  const norm = (s) => String(s ?? "").normalize("NFKC").toLowerCase().replace(/[^0-9a-z가-힣]/g, "");
+  // 숫자+단위는 비교에서 뺀다(용량은 따로 쓴다).
+  const stripUnits = (s) => String(s ?? "").replace(/\d+(?:[.,]\d+)?\s*(?:g|ml|kcal|mg|%|그램|개)/gi, " ");
+
+  // 부분 문자열 근사 일치(Sellers): text 안 어디에서든 pat 과 가장 가까운 조각의 편집 거리.
+  function approx(text, pat) {
+    const m = pat.length;
+    if (!m) return 0;
+    let prev = new Array(m + 1);
+    for (let i = 0; i <= m; i += 1) prev[i] = i;
+    let best = m;
+    for (let j = 1; j <= text.length; j += 1) {
+      const cur = new Array(m + 1);
+      cur[0] = 0;
+      const ch = text.charCodeAt(j - 1);
+      for (let i = 1; i <= m; i += 1) {
+        const cost = pat.charCodeAt(i - 1) === ch ? 0 : 1;
+        cur[i] = Math.min(prev[i - 1] + cost, prev[i] + 1, cur[i - 1] + 1);
+      }
+      if (cur[m] < best) best = cur[m];
+      prev = cur;
+    }
+    return best;
+  }
+  const lev = (a, b) => {
+    const dp = Array.from({ length: a.length + 1 }, (_, i) => [i]);
+    for (let j = 1; j <= b.length; j += 1) dp[0][j] = j;
+    for (let i = 1; i <= a.length; i += 1) for (let j = 1; j <= b.length; j += 1) dp[i][j] = Math.min(dp[i - 1][j] + 1, dp[i][j - 1] + 1, dp[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    return dp[a.length][b.length];
+  };
+  const allowed = (len) => (len >= 6 ? 2 : len >= 3 ? 1 : 0);
+
+  // 단어 하나가 글자에 얼마나 들어 있나: 1(정확) / 0.75(1자 차이) / 0.6(2자 차이) / 0
+  function quality(text, tok) {
+    if (text.includes(tok)) return { q: 1, d: 0 };
+    const a = allowed(tok.length);
+    if (!a) return { q: 0, d: 9 };
+    const d = approx(text, tok);
+    if (d <= a) return { q: d === 1 ? 0.75 : 0.6, d };
+    return { q: 0, d };
+  }
+  // 글자 속에서 단어와 가장 비슷한 조각의 위치(학습용)
+  function bestWindow(text, tok) {
+    let best = null;
+    for (let L = Math.max(1, tok.length - 1); L <= tok.length + 1; L += 1) {
+      for (let s = 0; s + L <= text.length; s += 1) {
+        const d = lev(text.slice(s, s + L), tok);
+        if (!best || d < best.d) best = { s, e: s + L, d };
+      }
+    }
+    return best;
+  }
+
+  const cache = new Map();
+  function parts(item, variant) {
+    const key = `${item.name}|${variant}`;
+    if (cache.has(key)) return cache.get(key);
+    const raw = String(variant || "").replace(/\([^)]*\)/g, " ");
+    const brandN = norm(item.brand);
+    const toks = raw.split(/[\s·_\-/]+/).map(norm).filter(Boolean)
+      .filter((tk, i) => !(i === 0 && brandN && tk === brandN))
+      .filter((tk) => !/^\d+$/.test(tk));
+    const out = toks.map((tok) => ({ tok, generic: GENERIC.has(tok), w: GENERIC.has(tok) ? 0.4 : Math.min(tok.length, 5) }));
+    cache.set(key, out);
+    return out;
+  }
+
+  function scoreItem(item, text, brandsInText, wantWeights) {
+    let best = null;
+    const variants = [item.name];
+    if (item.name_ko && item.name_ko !== item.name) variants.push(item.name_ko);
+    for (const v of variants) {
+      const ts = parts(item, v);
+      if (!ts.length) continue;
+      let W = 0, M = 0, chars = 0, coreHit = 0;
+      const hit = [];
+      for (const t of ts) {
+        W += t.w;
+        const { q, d } = quality(text, t.tok);
+        M += t.w * q;
+        if (q > 0) {
+          chars += Math.max(0, t.tok.length - d) * (t.generic ? 0.4 : 1);
+          if (!t.generic) { coreHit += 1; hit.push(t.tok); }
+        }
+      }
+      if (!W) continue;
+      const brandN = norm(item.brand);
+      let bh = 0;
+      if (brandN.length >= 2) {
+        if (text.includes(brandN)) bh = 1;
+        else if (brandN.length >= 3 && approx(text, brandN) <= 1) bh = 0.5;
+      }
+      let conflict = false;
+      if (!bh && brandsInText.size) conflict = true;   // 글자에 다른 브랜드가 또렷이 있으면 감점
+      const ex = Math.min(1, (chars + (bh ? brandN.length : 0)) / Math.max(3, Math.min(text.length, 14)));
+      let score = 0.62 * (M / W) + 0.2 * ex + 0.12 * bh;
+      // 글자가 짧고 깨끗한데 전부 설명되면(예: "너구리") 제품명에 맛 같은 단어가 더 있어도 후보로 올린다.
+      if (ex >= 0.95 && coreHit) score = Math.max(score, 0.6 + 0.2 * (M / W));
+      if (item.weight && wantWeights.has(Math.round(item.weight))) score += 0.06;
+      if (!coreHit) score *= 0.35;   // 흔한 말(라면·컵…)만 맞으면 의미 없음
+      if (conflict) score *= 0.6;
+      if (!best || score > best.score) best = { score: Math.min(1, score), hit };
+    }
+    return best;
+  }
+
+  /* search(items, rawText, { aliases, limit, min }) → [{ item, name, score, hit, learned }] 일치도 높은 순 */
+  function search(items, rawText, opts) {
+    const o = opts || {};
+    const text = norm(stripUnits(rawText)).slice(0, 1500);
+    if (text.length < 3 || !items || !items.length) return [];
+    const wantWeights = new Set();
+    String(rawText || "").replace(/(\d{2,3})\s*(?:g|그램)/gi, (m, n) => { wantWeights.add(Number(n)); return m; });
+    const brandSet = new Set();
+    for (const it of items) { const b = norm(it.brand); if (b.length >= 2) brandSet.add(b); }
+    const brandsInText = new Set([...brandSet].filter((b) => text.includes(b)));
+    const byName = new Map();
+    for (const item of items) {
+      const r = scoreItem(item, text, new Set([...brandsInText].filter((b) => b !== norm(item.brand))), wantWeights);
+      if (r && r.score >= (o.min == null ? 0.3 : o.min)) byName.set(item.name, { item, name: item.name, score: r.score, hit: r.hit, learned: false });
+    }
+    // 학습된 별칭: 예전에 사용자가 "이 글자 = 이 제품"이라고 알려 준 것
+    for (const al of o.aliases || []) {
+      const key = norm(al.k);
+      if (key.length < 3) continue;
+      const exact = text.includes(key);
+      if (!exact && !(key.length >= 5 && approx(text, key) <= 1)) continue;
+      const item = items.find((it) => it.name === al.to);
+      if (!item) continue;
+      const cur = byName.get(item.name);
+      const sc = exact ? 0.97 : 0.9;
+      if (!cur || cur.score < sc) byName.set(item.name, { item, name: item.name, score: sc, hit: cur ? cur.hit : [], learned: true });
+    }
+    return [...byName.values()].sort((a, b) => b.score - a.score || a.name.length - b.name.length).slice(0, o.limit || 6);
+  }
+
+  // 후보를 골라 줬을 때 배울 "잘못 읽힌 글자 조각": 제품 단어들이 글자 속에서 놓인 구간 전체
+  function evidence(items, rawText, name) {
+    const item = (items || []).find((it) => it.name === name);
+    const text = norm(stripUnits(rawText)).slice(0, 1500);
+    if (!item || text.length < 3) return null;
+    const ts = parts(item, item.name).filter((t) => !t.generic && t.tok.length >= 2);
+    let s0 = Infinity, e0 = -1, inexact = 0, found = 0;
+    for (const t of ts) {
+      const { q } = quality(text, t.tok);
+      if (!q) continue;
+      const w = bestWindow(text, t.tok);
+      if (!w) continue;
+      found += 1;
+      if (q < 1) inexact += 1;
+      s0 = Math.min(s0, w.s); e0 = Math.max(e0, w.e);
+    }
+    if (!found || e0 < 0) return null;
+    const from = text.slice(s0, e0);
+    if (from.length < 3 || from.length > 30) return null;
+    return { from, inexact, found };
+  }
+
+  window.RamenFuzzy = { search, evidence, norm, approx };
+})();
