@@ -18,7 +18,7 @@
     (function () {
       var theme = localStorage.getItem("ramen-theme") === "dark" ? "dark" : "light";
       document.documentElement.dataset.theme = theme;
-      document.querySelector('meta[name="theme-color"]').content = theme === "dark" ? "#14161a" : "#ffffff";
+      document.querySelector('meta[name="theme-color"]').content = theme === "dark" ? "#14181c" : "#ffffff";
     })();
   </script>
   <link rel="stylesheet" href="app.css">
@@ -27,6 +27,7 @@
   <div class="stage">
     <div class="phone">
       <header id="top"></header>
+      <div class="offbar" id="offbar" role="status" hidden></div>
       <main id="main"></main>
       <nav id="tabbar"></nav>
     </div>

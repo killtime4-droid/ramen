@@ -1,6 +1,7 @@
 {
   "name": "라면 건강 분석",
   "short_name": "라면",
+  "description": "라면 영양성분·나트륨 기록과 비교",
   "id": "./",
   "start_url": "./",
   "scope": "./",
@@ -11,6 +12,8 @@
   "lang": "ko",
   "icons": [
     { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
-    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" }
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-192-maskable.png", "sizes": "192x192", "type": "image/png", "purpose": "maskable" },
+    { "src": "icons/icon-512-maskable.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
   ]
 }

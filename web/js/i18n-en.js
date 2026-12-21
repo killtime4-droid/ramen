@@ -466,3 +466,4 @@ Object.assign(window.RAMEN_EN = window.RAMEN_EN || {}, {
  "지금 백업": "Back up now",
  "손상된 저장 데이터를 발견해 안전한 기본값으로 시작했습니다.": "Damaged saved data was found, so the app started with safe defaults."
 });
+Object.assign(window.RAMEN_EN = window.RAMEN_EN || {}, { "오프라인 · 저장된 데이터로 동작 중": "Offline · using saved data" });

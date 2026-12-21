@@ -7,6 +7,7 @@
 !/web/
 !/worker/
 !/mobile/
+!/docs/
 
 # 어디에 있든 올리면 안 되는 것
 .env

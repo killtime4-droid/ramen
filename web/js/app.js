@@ -17,7 +17,7 @@ const STORE = {
   aiUse: "ramen-ai-use",       // { day, count } 이 휴대폰의 하루 AI 호출 수
 };
 // 앱 버전: version.json 과 다르면 묵은 캐시를 버리고 새로 받는다. 배포할 때 version.json·sw.js 와 같이 올린다.
-const APP_VERSION = "2026.12.26-gen7";
+const APP_VERSION = "2026.12.28-gen9";
 const CFG = window.RAMEN_CONFIG || {};
 // 기기 지역: 첫 실행에서만 감지해 저장하고, 국가별 1일 나트륨 기준을 엔진에 연결한다(사용자가 바꾼 값이 항상 우선).
 const Region = window.RamenRegion || null;
@@ -221,11 +221,22 @@ function toggleTheme() {
   document.documentElement.dataset.theme = next;
   localStorage.setItem(THEME_KEY, next);
   const meta = document.querySelector('meta[name="theme-color"]');
-  if (meta) meta.content = next === "dark" ? "#14161a" : "#ffffff";
+  if (meta) meta.content = next === "dark" ? "#14181c" : "#ffffff";
   renderTop();
 }
 
+// 끊겼을 때만 상단에 조용히 한 줄. 내장 DB 와 내 기록은 그대로 쓴다.
+function paintOffline() {
+  const bar = $("offbar");
+  if (!bar) return;
+  bar.hidden = navigator.onLine !== false;
+  bar.textContent = bar.hidden ? "" : t("오프라인 · 저장된 데이터로 동작 중");
+}
+window.addEventListener("online", paintOffline);
+window.addEventListener("offline", paintOffline);
+
 function renderTop() {
+  paintOffline();
   if (state.view === "detail" && state.report) {
     $("top").innerHTML = `
       <div class="brand">
