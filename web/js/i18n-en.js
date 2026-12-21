@@ -467,3 +467,8 @@ Object.assign(window.RAMEN_EN = window.RAMEN_EN || {}, {
  "손상된 저장 데이터를 발견해 안전한 기본값으로 시작했습니다.": "Damaged saved data was found, so the app started with safe defaults."
 });
 Object.assign(window.RAMEN_EN = window.RAMEN_EN || {}, { "오프라인 · 저장된 데이터로 동작 중": "Offline · using saved data" });
+Object.assign(window.RAMEN_EN = window.RAMEN_EN || {}, {
+  "백업에서 불러올 수 있는 항목이 없습니다. 지금 기록은 그대로입니다.": "Nothing in this backup could be restored. Your records are unchanged.",
+  "일부만 복원했습니다 · 건너뛴 값 {n}개, 없는 항목은 그대로 두었습니다.": "Partially restored · {n} values skipped, missing sections were left as they are.",
+  "건너뜀": "skipped", "검색어·필터 지우고 다시 찾기": "Clear search and filters", "성분 직접 등록": "Register nutrition manually", "식단에 직접 추가": "Add to diary manually",
+});

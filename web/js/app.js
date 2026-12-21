@@ -17,7 +17,7 @@ const STORE = {
   aiUse: "ramen-ai-use",       // { day, count } 이 휴대폰의 하루 AI 호출 수
 };
 // 앱 버전: version.json 과 다르면 묵은 캐시를 버리고 새로 받는다. 배포할 때 version.json·sw.js 와 같이 올린다.
-const APP_VERSION = "2026.12.28-gen9";
+const APP_VERSION = "2026.12.29-gen10";
 const CFG = window.RAMEN_CONFIG || {};
 // 기기 지역: 첫 실행에서만 감지해 저장하고, 국가별 1일 나트륨 기준을 엔진에 연결한다(사용자가 바꾼 값이 항상 우선).
 const Region = window.RamenRegion || null;
@@ -401,12 +401,30 @@ function renderResults(more) {
     </div>
     ${window.RamenCharts ? window.RamenCharts.dist(withNa.map((item) => item.na), state.refNa) : ""}
     <div class="colhead"><span>${t("제품")}</span><span>${t("열량")}</span><span>${t("나트륨")}</span><span>${t("1일")}</span></div>
-    <div class="rows">${shown.map(productRow).join("") || `<div class="empty">${t("조건에 맞는 제품 없음")}</div>`}</div>
+    <div class="rows">${shown.map(productRow).join("") || `<div class="empty">${t("조건에 맞는 제품 없음")}
+      <div class="empty-acts">
+        <button type="button" class="primary" id="empty-again">${t("검색어·필터 지우고 다시 찾기")}</button>
+        <button type="button" class="ghost" id="empty-register">${t("성분 직접 등록")}</button>
+        <button type="button" class="ghost" id="empty-diary">${t("식단에 직접 추가")}</button>
+      </div></div>`}</div>
     ${items.length > shown.length ? `<button class="ghost block" id="more" style="margin-top:10px">${t("더 보기 · {n}", { n: (items.length - shown.length).toLocaleString((window.RamenRegion ? window.RamenRegion.numLocale() : "en-US")) })}</button>` : ""}`;
   $("results").querySelectorAll(".rowi").forEach((button) => {
     button.onclick = () => openProduct(button.dataset.name);
   });
   if ($("more")) $("more").onclick = () => renderResults(true);
+  if ($("empty-again")) {
+    const typed = state.query.trim(), code = /^\d{8,14}$/.test(typed) ? typed : "";
+    $("empty-again").onclick = () => {
+      Object.assign(state, { query: "", country: "전체", form: "전체", lowNa: false, hideAllergy: false, sort: "na" });
+      renderList();
+      $("q").focus();
+    };
+    $("empty-register").onclick = () => openReview(code || !typed ? {} : { name: typed }, { source: "manual", barcode: code, basis: t("포장 1개 전체 기준으로 입력") });
+    $("empty-diary").onclick = () => {
+      state.view = "diary"; state.diary = "add"; render();
+      if (typed && !code) $("meal-title").value = typed;
+    };
+  }
   if ($("hide-allergy")) $("hide-allergy").onclick = () => { state.hideAllergy = !state.hideAllergy; renderResults(); };
 }
 /* ---------- 상세 분석 ---------- */
@@ -2493,17 +2511,21 @@ function renderSettings() {
     if (!file) return;
     try {
       const data = JSON.parse(await file.text());
-      if (data.app !== "ramen-health") throw new Error();
+      if (!data || data.app !== "ramen-health") throw new Error();
+      const { data: safe, skipped } = C.cleanBackup(data);
+      if (!Object.keys(safe).length) { toast(t("백업에서 불러올 수 있는 항목이 없습니다. 지금 기록은 그대로입니다.")); return; }
       if (!confirm(t("지금 기록을 백업 내용으로 바꿀까요?"))) return;
-      if (data.profile) { state.profile = data.profile; saveProfile(); }
-      saveMeals(data.meals || []);
-      saveJSON(STORE.custom, data.custom || []);
-      saveJSON(STORE.barcodes, data.barcodes || {});
-      if (data.ocrLearn) saveJSON(STORE.learn, data.ocrLearn);
-      if (data.evo && window.RamenEvolution) window.RamenEvolution.importData(data.evo);
-      await N.reviews.merge(data.reviews);
+      // 파일에 있는 항목만 바꾼다. 빠진 항목은 지금 기록을 지우지 않는다.
+      if (safe.profile) { state.profile = Object.assign({}, state.profile, safe.profile); saveProfile(); }
+      if (safe.meals) saveMeals(safe.meals);
+      if (safe.custom) saveJSON(STORE.custom, safe.custom);
+      if (safe.barcodes) saveJSON(STORE.barcodes, safe.barcodes);
+      if (safe.ocrLearn) saveJSON(STORE.learn, window.RamenSources.mergeLearned(null, safe.ocrLearn));
+      if (safe.evo && window.RamenEvolution) window.RamenEvolution.importData(safe.evo);
+      if (safe.reviews) await N.reviews.merge(safe.reviews);
       rebuildItems();
-      toast(t("백업을 불러왔습니다."));
+      const partial = skipped || ["meals", "custom", "barcodes", "profile"].some((k) => !safe[k]);
+      toast(partial ? t("일부만 복원했습니다 · 건너뛴 값 {n}개, 없는 항목은 그대로 두었습니다.", { n: skipped }) : t("백업을 불러왔습니다."));
       renderSettings();
     } catch (error) {
       toast(t("라면 앱 백업 파일이 아닙니다."));
@@ -2642,11 +2664,13 @@ async function importSync(file) {
   try {
     const data = JSON.parse(await file.text());
     // 동기화 파일과 전체 백업 파일 둘 다 받는다(백업이면 식단·프로필은 건드리지 않는다).
-    if (data.app !== "ramen-sync" && data.app !== "ramen-health") throw new Error();
-    const r = mergeSync(data);
-    const g = window.RamenGenesis ? await window.RamenGenesis.mergeExtra(data) : { meals: 0, photos: 0 };
+    if (!data || (data.app !== "ramen-sync" && data.app !== "ramen-health")) throw new Error();
+    const { data: safe, skipped } = C.cleanBackup(data);
+    const merged = Object.assign({}, data, { meals: safe.meals, custom: safe.custom, reviews: safe.reviews, barcodes: safe.barcodes, ocrLearn: safe.ocrLearn, evo: safe.evo });
+    const r = mergeSync(merged);
+    const g = window.RamenGenesis ? await window.RamenGenesis.mergeExtra(merged) : { meals: 0, photos: 0 };
     const conflicts = r.conflicts + (g.photoConflicts || 0);
-    toast(`${t("식단")} +${g.meals}${g.mealsUpdated ? ` (${t("갱신")} ${g.mealsUpdated})` : ""} · ${t("내 DB")} +${r.items}${r.updated ? ` (${t("갱신")} ${r.updated})` : ""} · ${t("사진")} +${g.photos} · ${t("바코드")} +${r.barcodes} · ${t("학습")} +${r.rules}${conflicts ? ` · ${t("충돌")} ${conflicts}` : ""}`);
+    toast(`${t("식단")} +${g.meals}${g.mealsUpdated ? ` (${t("갱신")} ${g.mealsUpdated})` : ""} · ${t("내 DB")} +${r.items}${r.updated ? ` (${t("갱신")} ${r.updated})` : ""} · ${t("사진")} +${g.photos} · ${t("바코드")} +${r.barcodes} · ${t("학습")} +${r.rules}${conflicts ? ` · ${t("충돌")} ${conflicts}` : ""}${skipped ? ` · ${t("건너뜀")} ${skipped}` : ""}`);
     rebuildItems();
     if (state.view === "diary") renderDiary(); else renderSettings();
   } catch (error) {

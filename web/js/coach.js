@@ -41,6 +41,49 @@
   // 저장소(IndexedDB)가 응답하지 않아도 시작이 멈추지 않게 한다.
   const within = (promise, ms, fallback) => Promise.race([promise, new Promise((resolve) => setTimeout(() => resolve(fallback), ms))]);
 
+  /* ---------- 가져오기(복원) 파일 정리 ----------
+     파일에 있는 항목만 돌려준다(빠진 항목은 지금 기록을 그대로 둔다). 형식이 틀린 값은 버리고 개수를 센다. */
+  const isObj = (v) => !!v && typeof v === "object" && !Array.isArray(v);
+  const numOr = (v, d) => (v !== "" && v != null && Number.isFinite(Number(v)) ? Number(v) : d);
+  const strOr = (v, d) => (typeof v === "string" ? v : d);
+  function cleanBackup(data) {
+    const out = {};
+    let skipped = 0;
+    if (!isObj(data)) return { data: out, skipped };
+    const list = (key, ok, fix) => {
+      if (data[key] == null) return;
+      if (!Array.isArray(data[key])) { skipped += 1; return; }
+      const good = data[key].filter((v) => isObj(v) && ok(v));
+      skipped += data[key].length - good.length;
+      if (good.length || !data[key].length) out[key] = good.map(fix);
+    };
+    const obj = (key, fix) => {
+      if (data[key] == null) return;
+      if (!isObj(data[key])) { skipped += 1; return; }
+      out[key] = fix ? fix(data[key]) : data[key];
+    };
+    list("meals", (m) => (typeof m.id === "number" || typeof m.id === "string") && /^\d{4}-\d{2}-\d{2}$/.test(m.date), (m) => Object.assign({}, m, {
+      title: strOr(m.title, ""), item: strOr(m.item, undefined), category: strOr(m.category, "점심"), time: strOr(m.time, "12:00"),
+      status: strOr(m.status, "완료"), kcal: numOr(m.kcal, 0), na: numOr(m.na, 0), allergy: Array.isArray(m.allergy) ? m.allergy.filter((a) => typeof a === "string") : [],
+    }));
+    list("custom", (i) => typeof i.name === "string" && i.name.trim() !== "", (i) => {
+      const next = Object.assign({}, i, { brand: strOr(i.brand, "-"), country: strOr(i.country, "한국"), form: strOr(i.form, "봉지라면"), ingredients: strOr(i.ingredients, ""), allergy: Array.isArray(i.allergy) ? i.allergy.filter((a) => typeof a === "string") : [] });
+      for (const k of ["weight", "kcal", "na", "carbo", "sugar", "fat", "sat_fat", "trans", "chol", "pro", "fiber"]) next[k] = numOr(i[k], null);
+      return next;
+    });
+    list("reviews", (r) => typeof r.name === "string", (r) => r);
+    obj("barcodes", (v) => Object.fromEntries(Object.entries(v).filter(([code, name]) => { const ok = /^\d{8,14}$/.test(code) && typeof name === "string"; if (!ok) skipped += 1; return ok; })));
+    obj("profile", (v) => {
+      const p = {};
+      for (const k of ["sex", "age", "condition", "meal"]) if (typeof v[k] === "string") p[k] = v[k];
+      if (Array.isArray(v.allergies)) p.allergies = v.allergies.filter((a) => typeof a === "string");
+      return p;
+    });
+    obj("ocrLearn");
+    obj("evo");
+    return { data: out, skipped };
+  }
+
   /* ---------- 식단 코칭 리포트 ---------- */
   let days = 7;
   function dayKey(offset) {
@@ -221,5 +264,5 @@
     if (later) later.onclick = () => { save(Object.assign(load(), { snooze: Date.now() + 7 * DAY })); document.getElementById("backup-note").remove(); };
   }
 
-  window.RamenCoach = { bind, sanitize, within, analyze, report, bindReport, has, toggle, clear, showBar, closeSheet, markBackup, backupDue, backupNote, bindBackupNote };
+  window.RamenCoach = { bind, sanitize, cleanBackup, within, analyze, report, bindReport, has, toggle, clear, showBar, closeSheet, markBackup, backupDue, backupNote, bindBackupNote };
 })();
