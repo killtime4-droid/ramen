@@ -119,7 +119,10 @@
     base.dbHash = hashOf(base.items);
     const ov = await idbGet();
     if (!ov) return base;
-    if (Array.isArray(ov.items) && ov.dbVersion && cmpVer(ov.dbVersion, base.dbVersion) > 0) {
+    // 저장본이 비었거나 깨졌으면 버리고 번들 ramen.json 을 그대로 쓴다.
+    const sound = Array.isArray(ov.items) && ov.items.length >= base.items.length / 2 && ov.items.every((i) => i && typeof i.name === "string");
+    if (ov.items != null && !sound) { await idbPut(null); return base; }
+    if (sound && ov.dbVersion && cmpVer(ov.dbVersion, base.dbVersion) > 0) {
       base.items = ov.items;
       base.barcodes = Object.assign({}, base.barcodes, ov.barcodes || {});
       base.renames = Object.assign({}, base.renames, ov.renames || {});

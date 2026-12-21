@@ -2,6 +2,7 @@
 const $ = (id) => document.getElementById(id);
 const E = window.RamenEngine;
 const N = window.RamenInsight;   // 종합 점수 · 성분 검출 · 대체 추천 · 내 별점
+const C = window.RamenCoach;     // 식단 리포트 · 비교 · 백업 리마인드 · 데이터 점검
 const A = window.RamenAgent;
 const I = window.I18N;
 const t = I.t;
@@ -16,7 +17,7 @@ const STORE = {
   aiUse: "ramen-ai-use",       // { day, count } 이 휴대폰의 하루 AI 호출 수
 };
 // 앱 버전: version.json 과 다르면 묵은 캐시를 버리고 새로 받는다. 배포할 때 version.json·sw.js 와 같이 올린다.
-const APP_VERSION = "2026.12.25-gen6";
+const APP_VERSION = "2026.12.26-gen7";
 const CFG = window.RAMEN_CONFIG || {};
 // 기기 지역: 첫 실행에서만 감지해 저장하고, 국가별 1일 나트륨 기준을 엔진에 연결한다(사용자가 바꾼 값이 항상 우선).
 const Region = window.RamenRegion || null;
@@ -34,6 +35,9 @@ function applyRegionCountry() {
 // 예전 버전이 남긴 개인 API 키는 지운다. 이제 키는 서버(Worker)에만 있다.
 try { localStorage.removeItem("ramen-gemini-key"); localStorage.removeItem("ramen-gemini-on"); } catch (_) {}
 const MEAL_NAMES = ["아침", "점심", "저녁", "간식", "야식"];
+
+// 저장된 값이 깨졌으면 state 를 만들기 전에 따로 보관하고 기본값으로 시작한다.
+const brokenKeys = C.sanitize();
 
 const state = {
   base: null,            // data/ramen.json
@@ -899,8 +903,10 @@ function renderDetail() {
       <button class="primary" id="save-meal">${A.icon("check")}${t("먹음")}</button>
       <button class="ghost" id="share">${A.icon("share")}${t("공유")}</button>
     </div>
+    ${src.name ? `<button type="button" class="ghost block" id="cmp-add" style="margin-top:8px">${t(C.has(src.name) ? "비교에서 빼기" : "비교 담기")}</button>` : ""}
     <p class="sub" style="margin-top:14px">${t("참고용 정보 · 질환이 있으면 의료진 안내가 우선입니다.")}</p>`;
   bindScore(src, report, sim);
+  if ($("cmp-add")) $("cmp-add").onclick = () => { const on = C.toggle(src.name); $("cmp-add").textContent = t(on ? "비교에서 빼기" : "비교 담기"); };
   bindReview2(report.name);
   $("main").querySelectorAll(".alt[data-name]").forEach((b) => { b.onclick = () => openProduct(b.dataset.name); });
   if ($("fix-values")) $("fix-values").onclick = () => {
@@ -1033,6 +1039,7 @@ function renderDiary() {
     const brief = A.briefDiary(Object.assign(agentContext(), { done: day.done, waiting: day.waiting, items: state.items, avgNa }));
     const cls = (pct) => (pct > 100 ? "lv-위험" : pct > 80 ? "lv-주의" : "lv-양호");
     body = `
+      ${C.report()}
       <div class="stat-row">
         <div><div class="k">NA mg</div><div class="v ${cls(naPct)}">${Math.round(na).toLocaleString((window.RamenRegion ? window.RamenRegion.numLocale() : "en-US"))}</div></div>
         <div><div class="k">NA %</div><div class="v ${cls(naPct)}">${naPct}</div></div>
@@ -1088,6 +1095,7 @@ function renderDiary() {
       ${tabs.map(([id, label]) => `<button class="${state.diary === id ? "on" : ""}" data-diary="${id}">${t(label)}</button>`).join("")}
     </div>
     ${body}`;
+  C.bindReport();
   $("diary-tabs").onclick = (event) => {
     const button = event.target.closest("button");
     if (!button) return;
@@ -2366,6 +2374,7 @@ function renderSettings() {
   const accNotice = Wd("s-notice", t("주의 사항"), noticeBody, t("참고용 정보 · 의학적 진단 대체 불가"), false);
   const settingsBar = window.RamenAcc ? window.RamenAcc.bar([["s-evo", true], ["report", true], ["s-upd", true], ["s-sync", true], ["s-data", false], ["s-notice", false]]) : "";
   $("main").innerHTML = `
+    ${C.backupNote()}
     ${window.RamenUI.summaryBox(learnCount)}
     <label class="field">${t("성별")}</label>
     <div class="chips" id="sex">
@@ -2410,6 +2419,7 @@ function renderSettings() {
     </div>
     ${accNotice}`;
   $("notice-open").onclick = () => showNotice(true);
+  C.bindBackupNote(exportSync);
   if (window.RamenAutoUpdate) window.RamenAutoUpdate.bindPanel("st-upd", (r) => { if (!r) renderSettings(); });
   if ($("region")) $("region").onchange = (event) => {
     if (Region) Region.setCode(event.target.value);
@@ -2463,6 +2473,7 @@ function renderSettings() {
     a.href = url;
     a.download = `ramen-backup-${todayStr()}.json`;
     a.click();
+    C.markBackup();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
   $("restore").onclick = () => $("restore-file").click();
@@ -2570,6 +2581,7 @@ async function exportSync() {
     const file = new File([blob], name, { type: "application/json" });
     if (navigator.canShare && navigator.canShare({ files: [file] })) {
       await navigator.share({ files: [file], title: name });
+      C.markBackup();
       return;
     }
   } catch (error) {
@@ -2581,6 +2593,7 @@ async function exportSync() {
   a.download = name;
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
+  C.markBackup();
   toast(t("동기화 파일 저장"));
 }
 
@@ -2635,6 +2648,8 @@ function render() {
   if (state.view !== "camera" && cam.stream) stopCamera();
   if (state.view !== "camera") { state.fail = null; state.busy = false; state.cands = null; }
   closeDrawer();
+  C.closeSheet();
+  C.showBar(["list", "detail", "rank"].includes(state.view));
   if (window.RamenUI) window.RamenUI.closeAll();
   renderTop();
   renderNav();
@@ -2704,7 +2719,7 @@ async function boot() {
       lookupOFF: (code) => window.RamenSources.lookupOFF(code),
       apply: () => { rebuildItems(); if (state.view !== "camera" && !state.busy && !document.querySelector(".ov-bg, .sd-panel, .modal")) render(); },
     });
-    try { state.base = await window.RamenAutoUpdate.applyAtBoot(state.base); } catch (_) { /* 저장본이 깨져도 번들 DB 로 계속 */ }
+    try { state.base = await C.within(window.RamenAutoUpdate.applyAtBoot(state.base), 4000, state.base); } catch (_) { /* 저장본이 깨져도 번들 DB 로 계속 */ }
   }
   if (window.RamenEvolution) window.RamenEvolution.bind({ meals: () => meals(), lookup: (name) => findItem(name) });
   if (window.RamenGenesis) {
@@ -2719,7 +2734,8 @@ async function boot() {
     window.RamenCharts.bind({ meals: () => meals(), lookup: (name) => findItem(name), ref: () => E.adjustedRef(state.profile.sex, state.profile.age, state.profile.condition) });
   }
   rebuildItems();
-  try { await N.reviews.load(); await N.reviews.migrate((name) => { const it = findItem(name); return it ? it.name : ""; }); } catch (_) { /* 평가 없이 계속 */ }
+  C.bind({ meals: () => meals(), mealName: (m) => A.itemNameOf(m), findItem: (name) => findItem(name), items: () => state.items, ref: () => E.adjustedRef(state.profile.sex, state.profile.age, state.profile.condition), mine: () => new Set(state.profile.allergies || []), dn: (item) => dn(item), brand: (item) => dbrand(item), open: (name) => openProduct(name), today: () => todayStr(), reviewCount: () => N.reviews.list().length });
+  try { await C.within(N.reviews.load(), 4000); await N.reviews.migrate((name) => { const it = findItem(name); return it ? it.name : ""; }); } catch (_) { /* 평가 없이 계속 */ }
   applyRegionCountry();
   render();
   if (window.RamenAutoUpdate) window.RamenAutoUpdate.autoStart();
@@ -2729,6 +2745,7 @@ async function boot() {
     keys.forEach((k) => userThumbs.set(k, all[k]));
     if (keys.length && state.view === "list" && $("results")) renderResults();
   }).catch(() => {});
+  if (brokenKeys.length) toast(t("손상된 저장 데이터를 발견해 안전한 기본값으로 시작했습니다."));
   showNotice(false);
   registerWorker();
   checkVersion();
@@ -2748,7 +2765,7 @@ boot().catch((error) => {
 /* ---------- 배포 갱신 ----------
    1) 서비스 워커는 HTTP 캐시를 거치지 않고(updateViaCache: none) 확인하고, 새 워커가 자리 잡으면 한 번 새로고침.
    2) version.json 을 캐시 없이 받아 APP_VERSION 과 다르면 앱 파일을 강제로 다시 받고 새로고침. */
-const APP_FILES = ["./", "index.html", "app.css", "js/config.js", "js/i18n-en.js", "js/region.js", "js/i18n.js", "js/ko-data.js", "js/ko.js", "js/thumbs.js", "js/engine.js", "js/enhance.js", "js/barcode.js", "js/sources.js", "js/agent.js", "js/evolution.js", "js/genesis.js", "js/charts.js", "js/acc.js", "js/ui.js", "js/fuzzy.js", "js/autoupdate.js", "js/insight.js", "js/app.js", "data/ramen.json", "data/db-version.json"];
+const APP_FILES = ["./", "index.html", "app.css", "js/config.js", "js/i18n-en.js", "js/region.js", "js/i18n.js", "js/ko-data.js", "js/ko.js", "js/thumbs.js", "js/engine.js", "js/enhance.js", "js/barcode.js", "js/sources.js", "js/agent.js", "js/evolution.js", "js/genesis.js", "js/charts.js", "js/acc.js", "js/ui.js", "js/fuzzy.js", "js/autoupdate.js", "js/insight.js", "js/coach.js", "js/app.js", "data/ramen.json", "data/db-version.json"];
 function registerWorker() {
   if (!("serviceWorker" in navigator)) return;
   const hadController = !!navigator.serviceWorker.controller;

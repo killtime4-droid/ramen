@@ -1,0 +1,225 @@
+/* 식단 코칭 리포트 · 2개 비교 · 백업 리마인드 · 저장 데이터 점검 (window.RamenCoach)
+   전부 기기 안 기록만으로 계산한다(API 비용 0원). */
+(function () {
+  const T = (s, v) => (window.I18N ? window.I18N.t(s, v) : String(s).replace(/\{(\w+)\}/g, (m, k) => (v && v[k] != null ? v[k] : "")));
+  const TV = (x) => (window.I18N ? window.I18N.tv(x) : x);
+  const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const num = (n) => Math.round(Number(n) || 0).toLocaleString(window.RamenRegion ? window.RamenRegion.numLocale() : "en-US");
+  const DAY = 864e5;
+  let H = null;   // { meals, mealName, findItem, items, ref, mine, dn, brand, open, today, reviewCount }
+  const bind = (host) => { H = host; };
+  const N = () => window.RamenInsight;
+
+  /* ---------- 저장 데이터 점검 ----------
+     깨진 값이 있으면 앱이 멈추지 않게 따로 보관(-corrupt)하고 빈 기본값으로 시작한다. */
+  function sanitize() {
+    const rules = [
+      ["ramen-meals", Array.isArray, (v) => v.filter((m) => m && typeof m === "object")],
+      ["ramen-custom", Array.isArray, (v) => v.filter((i) => i && typeof i.name === "string")],
+      ["ramen-barcodes", (v) => v && typeof v === "object" && !Array.isArray(v), null],
+      ["ramen-profile", (v) => v && typeof v === "object" && !Array.isArray(v), null],
+    ];
+    const broken = [];
+    for (const [key, ok, clean] of rules) {
+      let raw = null;
+      try {
+        raw = localStorage.getItem(key);
+        if (raw == null) continue;
+        let v; try { v = JSON.parse(raw); } catch (_) { v = undefined; }
+        if (v === undefined || v === null || !ok(v)) {
+          broken.push(key);
+          localStorage.setItem(`${key}-corrupt`, raw);
+          localStorage.removeItem(key);
+        } else if (clean) {
+          const next = clean(v);
+          if (next.length !== v.length) { broken.push(key); localStorage.setItem(`${key}-corrupt`, raw); localStorage.setItem(key, JSON.stringify(next)); }
+        }
+      } catch (_) { /* 저장소를 못 쓰면 점검할 것도 없다 */ }
+    }
+    return broken;
+  }
+  // 저장소(IndexedDB)가 응답하지 않아도 시작이 멈추지 않게 한다.
+  const within = (promise, ms, fallback) => Promise.race([promise, new Promise((resolve) => setTimeout(() => resolve(fallback), ms))]);
+
+  /* ---------- 식단 코칭 리포트 ---------- */
+  let days = 7;
+  function dayKey(offset) {
+    const d = new Date(`${H.today()}T00:00:00`);
+    d.setDate(d.getDate() - offset);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  }
+  // from일 전 ~ to일 전(0 = 오늘)의 '먹음' 기록
+  function range(from, to) {
+    const lo = dayKey(from), hi = dayKey(to);
+    return H.meals().filter((m) => m.status === "완료" && m.date >= lo && m.date <= hi);
+  }
+  const itemOf = (m) => { const n = H.mealName(m); return (n && H.findItem(n)) || null; };
+  function avgScore(list) {
+    const s = list.map((m) => N().itemScore(itemOf(m))).filter(Boolean).map((r) => r.score);
+    return s.length ? Math.round(s.reduce((a, b) => a + b, 0) / s.length) : null;
+  }
+  function analyze(span) {
+    const list = range(span - 1, 0);
+    if (!list.length) return null;
+    const dates = new Set(list.map((m) => m.date));
+    const sum = (key) => list.reduce((s, m) => s + (Number(m[key]) || 0), 0);
+    const count = new Map();
+    let soupNa = 0;
+    for (const m of list) {
+      const it = itemOf(m);
+      if (!it) continue;
+      count.set(it.name, (count.get(it.name) || 0) + 1);
+      if (N().kind(it) === "국물") soupNa += Number(m.na) || 0;
+    }
+    const top = [...count.entries()].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([name, n]) => ({ item: H.findItem(name), n }));
+    return {
+      n: list.length, days: dates.size, na: sum("na") / dates.size, kcal: sum("kcal") / dates.size, top,
+      score: avgScore(list), prevScore: avgScore(range(span * 2 - 1, span)),
+      // 국물 나트륨 비중 0.4 중 절반을 남기면 0.2 만큼 줄어든다(국물 시뮬레이션과 같은 가정)
+      saved: soupNa * 0.2,
+    };
+  }
+  function reportBody() {
+    const a = analyze(days);
+    const seg = `<div class="seg-row coach-seg">${[7, 30].map((d) => `<button type="button" class="${days === d ? "on" : ""}" data-span="${d}" aria-pressed="${days === d}">${esc(T("최근 {n}일", { n: d }))}</button>`).join("")}</div>`;
+    if (!a) return `${seg}<div class="empty">${esc(T("식단을 기록하면 나트륨·칼로리 패턴이 자동 분석됩니다"))}</div>`;
+    const ref = H.ref();
+    const naPct = Math.round((a.na / ref.na) * 100), kcalPct = Math.round((a.kcal / ref.kcal) * 100);
+    const head = naPct > 100
+      ? T("라면으로만 하루 나트륨 기준을 {p}% 넘었어요.", { p: naPct - 100 })
+      : T("라면 나트륨은 하루 기준의 {p}%예요.", { p: naPct });
+    const line = (k, v, over) => `<div class="kv"><span>${esc(k)}</span><b class="${over ? "lv-위험" : ""}">${esc(v)}</b></div>`;
+    const trend = a.score == null ? "-" : a.prevScore == null ? T("{n}점", { n: a.score }) : T("{n}점 (직전 대비 {d})", { n: a.score, d: `${a.score - a.prevScore > 0 ? "+" : ""}${a.score - a.prevScore}` });
+    const tips = [];
+    if (a.saved >= 50) tips.push({ text: T("국물을 50% 남기면 이 기간 나트륨 약 {n}mg을 줄일 수 있어요.", { n: num(a.saved) }) });
+    const first = a.top[0] && a.top[0].item;
+    const alt = first ? N().alternatives(H.items(), first, H.mine(), 1)[0] : null;
+    if (alt) tips.push({ name: alt.item.name, text: T("{a} 대신 {b} 어때요? (종합 점수 +{n})", { a: H.dn(first), b: H.dn(alt.item), n: alt.dScore }) });
+    if (naPct > 60) tips.push({ text: T("라면 먹는 날은 다른 끼니를 싱겁게 맞춰 보세요.") });
+    if (!tips.length) tips.push({ text: T("지금 패턴은 안정적이에요. 계속 기록해 보세요.") });
+    return `${seg}
+      <p class="coach-head">${esc(head)}</p>
+      <div class="card">
+        ${line(T("하루 평균 나트륨"), `${num(a.na)}mg · ${naPct}%`, naPct > 100)}
+        ${line(T("하루 평균 열량"), `${num(a.kcal)}kcal · ${kcalPct}%`, kcalPct > 100)}
+        ${line(T("평균 종합 점수"), trend)}
+        ${line(T("기록"), T("{d}일 · {n}끼", { d: a.days, n: a.n }))}
+      </div>
+      <p class="sub">${esc(T("기록한 날의 라면만 계산합니다."))}</p>
+      <div class="card">${a.top.map((r, i) => `<button type="button" class="coach-top" data-open="${esc(r.item.name)}"><i>${i + 1}</i><span>${esc(H.dn(r.item))}</span><b>×${r.n}</b></button>`).join("") || `<div class="empty">${esc(T("기록 없음"))}</div>`}</div>
+      ${tips.map((tip) => (tip.name ? `<button type="button" class="tip coach-tip" data-open="${esc(tip.name)}">${esc(tip.text)}</button>` : `<div class="tip">${esc(tip.text)}</div>`)).join("")}`;
+  }
+  function reportSummary() {
+    const a = analyze(days);
+    return a ? `${T("하루 평균 나트륨")} ${num(a.na)}mg` : T("기록 없음");
+  }
+  const report = () => `<div id="coach">${window.RamenAcc ? window.RamenAcc.wrap("d-coach", T("식단 리포트"), `<div id="coach-body">${reportBody()}</div>`, reportSummary(), true) : reportBody()}</div>`;
+  function bindReport() {
+    const root = document.getElementById("coach");
+    if (!root) return;
+    root.addEventListener("click", (e) => {
+      const span = e.target.closest("[data-span]");
+      if (span) { days = Number(span.dataset.span); document.getElementById("coach-body").innerHTML = reportBody(); return; }
+      const open = e.target.closest("[data-open]");
+      if (open) H.open(open.dataset.open);
+    });
+  }
+
+  /* ---------- 2개 나란히 비교 ---------- */
+  let picked = [];
+  const has = (name) => picked.includes(name);
+  const short = (it) => H.dn(it).replace(/\s*\((?:[\d.]+g|100g당)\)\s*$/, "");
+  function toggle(name) {
+    if (has(name)) picked = picked.filter((n) => n !== name);
+    else picked = [...picked, name].slice(-2);   // 3번째를 담으면 먼저 담은 것이 빠진다
+    paintBar();
+    if (picked.length === 2 && has(name)) openSheet();
+    return has(name);
+  }
+  function clear() { picked = []; closeSheet(); paintBar(); }
+  let barVisible = true;
+  function showBar(visible) { barVisible = visible; paintBar(); }
+  function paintBar() {
+    let bar = document.getElementById("cmp-bar");
+    picked = picked.filter((n) => H && H.findItem(n));
+    if (!picked.length || !barVisible) { if (bar) bar.remove(); document.body.classList.remove("has-cmp"); return; }
+    if (!bar) { bar = document.createElement("div"); bar.id = "cmp-bar"; document.body.appendChild(bar); }
+    document.body.classList.add("has-cmp");
+    bar.innerHTML = `<span class="cmp-names">${picked.map((n) => esc(short(H.findItem(n)))).join(" · ")}</span>
+      <button type="button" class="primary" id="cmp-go" ${picked.length < 2 ? "disabled" : ""}>${esc(T("비교 {n}/2", { n: picked.length }))}</button>
+      <button type="button" class="ghost" id="cmp-x" aria-label="${esc(T("비교 비우기"))}">✕</button>`;
+    bar.querySelector("#cmp-go").onclick = openSheet;
+    bar.querySelector("#cmp-x").onclick = () => { clear(); document.querySelectorAll("#cmp-add").forEach((b) => { b.textContent = T("비교 담기"); }); };
+  }
+  function closeSheet() { const n = document.getElementById("cmp-sheet"); if (n) n.remove(); document.removeEventListener("keydown", onKey); }
+  function onKey(e) { if (e.key === "Escape") closeSheet(); }
+  function openSheet() {
+    const items = picked.map((n) => H.findItem(n)).filter(Boolean);
+    if (items.length < 2) return;
+    closeSheet();
+    const [a, b] = items;
+    const sa = N().itemScore(a), sb = N().itemScore(b);
+    const mine = H.mine();
+    const row = (label, va, vb, win) => `<tr><th>${esc(T(label))}</th><td class="${win === 0 ? "win" : ""}">${va}</td><td class="${win === 1 ? "win" : ""}">${vb}</td></tr>`;
+    const val = (it, key, unit) => (it[key] == null ? "-" : `${(Math.round(it[key] * 10) / 10).toLocaleString(window.RamenRegion ? window.RamenRegion.numLocale() : "en-US")}${unit}`);
+    // better: -1 = 낮은 쪽이 우위, 1 = 높은 쪽이 우위
+    const winner = (x, y, better) => (x == null || y == null || x === y ? -1 : (x - y) * better > 0 ? 0 : 1);
+    const tags = (it) => {
+      const list = N().tags(it);
+      if (!list.length) return it.ingredients || it.ingredients_ko ? esc(T("검출된 주의 성분 없음")) : esc(T("원재료 정보 미등록 · 포장지 확인"));
+      const note = it.ingredients || it.ingredients_ko ? "" : `<small>${esc(T("원재료 미등록"))}</small>`;
+      return list.map((name) => `<span class="tag${mine.has(name) ? " hit" : ""}">${esc(TV(name))}</span>`).join("") + note;
+    };
+    const wrap = document.createElement("div");
+    wrap.className = "modal-back cmp-back";
+    wrap.id = "cmp-sheet";
+    wrap.innerHTML = `
+      <div class="modal cmp" role="dialog" aria-modal="true" aria-label="${esc(T("라면 비교"))}">
+        <div class="cmp-hd"><b>${esc(T("라면 비교"))}</b><button type="button" class="ghost sm" id="cmp-close">${esc(T("닫기"))}</button></div>
+        <table>
+          <thead><tr><th></th>${items.map((it) => `<td><button type="button" class="linkbtn cmp-open" data-name="${esc(it.name)}">${esc(short(it))}</button><small>${esc(H.brand(it))}</small></td>`).join("")}</tr></thead>
+          <tbody>
+            ${row("종합 점수", N().badge(sa) || "-", N().badge(sb) || "-", winner(sa && sa.score, sb && sb.score, 1))}
+            ${row("나트륨", val(a, "na", "mg"), val(b, "na", "mg"), winner(a.na, b.na, -1))}
+            ${row("열량", val(a, "kcal", "kcal"), val(b, "kcal", "kcal"), -1)}
+            ${row("탄수화물", val(a, "carbo", "g"), val(b, "carbo", "g"), -1)}
+            ${row("포화지방", val(a, "sat_fat", "g"), val(b, "sat_fat", "g"), -1)}
+            ${row("당류", val(a, "sugar", "g"), val(b, "sugar", "g"), -1)}
+            ${row("1개 중량", val(a, "weight", "g"), val(b, "weight", "g"), -1)}
+            ${row("알레르기·첨가물", tags(a), tags(b), -1)}
+          </tbody>
+        </table>
+        <p class="sub">${esc(T("1개 총량 기준 · 파란색은 나트륨이 더 적거나 점수가 더 높은 쪽"))}</p>
+        <button type="button" class="ghost block" id="cmp-reset">${esc(T("비교 비우기"))}</button>
+      </div>`;
+    document.body.appendChild(wrap);
+    document.addEventListener("keydown", onKey);
+    wrap.onclick = (e) => { if (e.target === wrap) closeSheet(); };
+    wrap.querySelector("#cmp-close").onclick = closeSheet;
+    wrap.querySelector("#cmp-reset").onclick = () => { clear(); document.querySelectorAll("#cmp-add").forEach((n) => { n.textContent = T("비교 담기"); }); };
+    wrap.querySelectorAll(".cmp-open").forEach((n) => { n.onclick = () => { closeSheet(); H.open(n.dataset.name); }; });
+  }
+
+  /* ---------- 백업 리마인드 ---------- */
+  const KEY = "ramen-backup";   // { first, last, lastCount, snooze }
+  const load = () => { try { return JSON.parse(localStorage.getItem(KEY)) || {}; } catch (_) { return {}; } };
+  const save = (v) => { try { localStorage.setItem(KEY, JSON.stringify(v)); } catch (_) { /* 공간 부족 */ } };
+  const records = () => H.meals().length + H.reviewCount();
+  function markBackup() { save(Object.assign(load(), { last: Date.now(), lastCount: records(), snooze: 0 })); const n = document.getElementById("backup-note"); if (n) n.remove(); }
+  // 30일 넘게 백업이 없었거나, 마지막 백업 뒤 기록이 10건 이상 늘었을 때. 닫으면 7일 쉰다.
+  function backupDue(now) {
+    const s = load(), n = records(), at = now || Date.now();
+    if (!n) return false;
+    if (!s.first) { s.first = at; save(s); }
+    if (s.snooze && at < s.snooze) return false;
+    return at - (s.last || s.first) >= 30 * DAY || n - (s.lastCount || 0) >= 10;
+  }
+  const backupNote = () => (backupDue() ? `<div class="backup-note" id="backup-note"><span><b>${esc(T("백업 권장"))}</b> ${esc(T("브라우저 데이터를 지우면 기록이 사라집니다."))}</span><button type="button" class="linkbtn" id="backup-now">${esc(T("지금 백업"))}</button><button type="button" class="linkbtn" id="backup-later" aria-label="${esc(T("닫기"))}">✕</button></div>` : "");
+  function bindBackupNote(exportNow) {
+    const now = document.getElementById("backup-now"), later = document.getElementById("backup-later");
+    if (now) now.onclick = exportNow;
+    if (later) later.onclick = () => { save(Object.assign(load(), { snooze: Date.now() + 7 * DAY })); document.getElementById("backup-note").remove(); };
+  }
+
+  window.RamenCoach = { bind, sanitize, within, analyze, report, bindReport, has, toggle, clear, showBar, closeSheet, markBackup, backupDue, backupNote, bindBackupNote };
+})();
