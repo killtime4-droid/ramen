@@ -4,7 +4,6 @@
 (function () {
   const T = (s, v) => (window.I18N ? window.I18N.t(s, v) : String(s).replace(/\{(\w+)\}/g, (m, k) => (v && v[k] != null ? v[k] : "")));
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-  const TV = (x) => (window.I18N ? window.I18N.tv(x) : x);
 
   /* ---------- 1. 종합 점수 ---------- */
   // [키, 최대 감점, 감점이 시작되는 값, 최대 감점이 되는 값] — 라면 1개(또는 섭취량) 기준
@@ -31,7 +30,10 @@
     const na = at("na");
     return score({ na: na == null ? null : na * (naKeep == null ? 1 : naKeep), sat_fat: at("sat_fat"), sugar: at("sugar"), kcal: at("kcal") });
   }
-  const badge = (r) => (r ? `<span class="sc ${r.cls}" title="${esc(T("종합 점수"))}">${r.score}<em>${esc(TV(r.grade))}</em></span>` : "");
+  // 점수 등급의 영어 표기는 한 벌로 고정한다(다른 화면의 '주의' 번역 사전과 섞이지 않게).
+  const GRADE_EN = { 우수: "Good", 보통: "Fair", 주의: "Caution", 피함: "Avoid" };
+  const gradeLabel = (grade) => (window.I18N && window.I18N.lang === "en" ? GRADE_EN[grade] || grade : grade);
+  const badge = (r) => (r ? `<span class="sc ${r.cls}" title="${esc(T("종합 점수"))}">${r.score}<em>${esc(gradeLabel(r.grade))}</em></span>` : "");
 
   /* ---------- 2. 원재료·알레르기·첨가물 자동 검출 ---------- */
   const RULES = [
@@ -159,7 +161,7 @@
   }
 
   window.RamenInsight = {
-    score, itemScore, badge, tags, ADDITIVES, kind, alternatives,
+    score, itemScore, badge, gradeLabel, tags, ADDITIVES, kind, alternatives,
     reviews: { load, get, list, save, remove, removeAll, wipe, exportData, merge, migrate },
   };
 })();

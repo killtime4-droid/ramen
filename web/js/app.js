@@ -16,7 +16,7 @@ const STORE = {
   aiUse: "ramen-ai-use",       // { day, count } 이 휴대폰의 하루 AI 호출 수
 };
 // 앱 버전: version.json 과 다르면 묵은 캐시를 버리고 새로 받는다. 배포할 때 version.json·sw.js 와 같이 올린다.
-const APP_VERSION = "2026.12.24-gen5";
+const APP_VERSION = "2026.12.25-gen6";
 const CFG = window.RAMEN_CONFIG || {};
 // 기기 지역: 첫 실행에서만 감지해 저장하고, 국가별 1일 나트륨 기준을 엔진에 연결한다(사용자가 바꾼 값이 항상 우선).
 const Region = window.RamenRegion || null;
@@ -702,7 +702,8 @@ function scoreInner(src, report, sim) {
   const r = N.itemScore(src, report.portion, n.ratio);
   if (!r) return `<p class="sub">${t("종합 점수: 나트륨 정보가 없어 계산할 수 없습니다.")}</p>`;
   return `
-    <div class="sc-hd"><span class="sc-k">${t("종합 점수")}</span><b class="sc-v">${r.score}<small>/100</small></b><span class="sc ${r.cls}">${esc(tv(r.grade))}</span></div>
+    <div class="sc-hd"><span class="sc-k">${t("종합 점수")}</span><b class="sc-v">${r.score}<small>/100</small></b><span class="sc ${r.cls}">${esc(N.gradeLabel(r.grade))}</span></div>
+    <p class="sc-basis" title="${esc(t("용량이 작은 제품일수록 점수가 높게 나올 수 있습니다."))}">${t("1개 총량 기준")} · ${t("용량이 작은 제품일수록 점수가 높게 나올 수 있습니다.")}</p>
     <div class="sc-gauge"><i style="width:${r.score}%"></i></div>
     <p class="sub">${t("x{p} · 나트륨 {n}mg 기준", { p: report.portion.toFixed(1), n: Math.round(n.mg) })}${r.missing ? ` · ${t("일부 값 없음")}` : ""}${src._audit && src._audit.check ? ` · ${t("확인 필요")}` : ""}</p>`;
 }
@@ -826,12 +827,13 @@ function renderDetail() {
         ${group.warnings.map((text) => `<div class="warnbox">${esc(t(text))}</div>`).join("")}
       </section>`).join("");
   const found = report.allergy || [];
+  const noIng = !(src.ingredients || src.ingredients_ko || report.ingredients);
   const ingBody = `
     <div class="card">
-      <div class="tagline">${found.map((name) => `<span class="tag${ctx.mine.has(name) ? " hit" : ""}">${esc(tv(name))}</span>`).join("") || `<span class="sub">${t("검출된 주의 성분 없음")}</span>`}</div>
-      <p class="sub">${t(src.ingredients || src.ingredients_ko ? "원재료 글자와 표기 알레르기에서 자동 검출 · 포장 표시를 꼭 확인하세요" : "원재료 정보가 없어 자동 검출이 제한됩니다")}</p>
+      <div class="tagline">${found.map((name) => `<span class="tag${ctx.mine.has(name) ? " hit" : ""}">${esc(tv(name))}</span>`).join("") || (noIng ? "" : `<span class="sub">${t("검출된 주의 성분 없음")}</span>`)}</div>
+      <p class="sub ing-note">${noIng ? t("원재료 정보 미등록 · 포장지 확인") : t("원재료 글자와 표기 알레르기에서 자동 검출 · 포장 표시를 꼭 확인하세요")}</p>
       <div class="kv"><span>${t("알레르기")}</span><b>${esc((report.allergy || []).map(tv).join(", ") || "-")}</b></div>
-      <div class="kv"><span>${t("원재료")}</span><b style="text-align:right;font-weight:500;max-width:70%">${esc(dingredients(src.name ? src : report))}</b></div>
+      ${noIng ? "" : `<div class="kv"><span>${t("원재료")}</span><b style="text-align:right;font-weight:500;max-width:70%">${esc(dingredients(src.name ? src : report))}</b></div>`}
       ${report.note ? `<div class="kv"><span>${t("출처")}</span><b style="text-align:right;font-weight:500;max-width:70%">${esc(noteText(report.note, src))}</b></div>` : ""}
     </div>`;
   const tipsBody = report.tips.map((tip) => `<div class="tip ${tip.level === "warn" ? "warn" : ""}">${esc(tip.text)}</div>`).join("");
@@ -846,7 +848,7 @@ function renderDetail() {
   const accSim = sim ? W("x-sim", t("국물 시뮬레이션"), A.renderSim(sim, true), `${t("권장")} · ${sim.pick.label} · ${nf(sim.pick.mg)}mg`, true) : "";
   const accNutri = W("x-nutri", t("영양 성분"), nutriBody, nutriSum, true);
   const accDisease = W("x-disease", t("만성질환"), diseaseBody, diseaseSum, false);
-  const accIng = W("x-ing", t("원재료 · 알레르기"), ingBody, (report.allergy || []).length ? (report.allergy || []).map(tv).join(", ") : t("알레르기 없음"), false);
+  const accIng = W("x-ing", t("원재료 · 알레르기"), ingBody, (report.allergy || []).length ? `${(report.allergy || []).map(tv).join(", ")}${noIng ? ` · ${t("원재료 미등록")}` : ""}` : noIng ? t("원재료 정보 미등록 · 포장지 확인") : t("알레르기 없음"), false);
   const accTips = W("x-tips", t("조리"), tipsBody, t("{n}건", { n: report.tips.length }), false);
   $("main").innerHTML = `
     <article class="card">

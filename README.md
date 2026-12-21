@@ -6,7 +6,8 @@
 - 찾기 · 상세 · 스캔(바코드/촬영/앨범) · 식단 · 기준 탭, 라이트(기본)/다크, KO/EN
 - 오늘 요약, 국물 시뮬레이션, 순수 SVG 그래프(도넛·게이지·추이), 섹션 접기/펴기
 - 첫 실행 시 기기 지역(언어·시간대)으로 언어·기본 국가·나트륨 기준 자동 설정(직접 바꾸면 항상 우선)
-- OCR 자가 학습·진화 엔진, 통합 동기화(병합), 기여 데이터 JSON 내보내기, 시작 시 주의 사항 안내
+- OCR 자가 학습·진화 엔진, 통합 동기화(병합), 시작 시 주의 사항 안내
+- 종합 점수(0~100, 1개 총량 기준), 원재료·첨가물 경고, 같은 계열 대체 추천, 내 별점·메모, 항목별 초기화
 
 ## 무료 폴백 구조
 `이 기기 DB(data/ramen.json) → Open Food Facts → 기기 안 OCR(Tesseract.js) + 자가 학습 → (선택) 서버리스 AI 보조`
@@ -28,7 +29,7 @@ python -m http.server 8765 --directory web
 `web/version.json`, `web/js/app.js` 의 `APP_VERSION`, `web/sw.js` 의 `CACHE` 를 같은 새 값으로 올립니다. HTML·JS·CSS 는 서비스 워커가 네트워크 우선(오프라인이면 저장본)으로 받고, 앱이 `version.json` 으로 새 버전을 알아채면 묵은 캐시를 버리고 새로 받습니다.
 
 ## 폴더
-- `web/` 앱 본체(배포 대상) · `worker/` 서버리스 AI 프록시 · `mobile/` 데이터 수집·병합 Python 도구(`merge_contrib.py` 로 기여 JSON 병합)
+- `web/` 앱 본체(배포 대상) · `worker/` 서버리스 AI 프록시 · `mobile/` 데이터 수집·병합 Python 도구
 
 ## 데이터 출처 · 라이선스
 - **Open Food Facts** — 데이터베이스 [ODbL](https://opendatacommons.org/licenses/odbl/1-0/), 개별 내용 [DbCL](https://opendatacommons.org/licenses/dbcl/1-0/), 제품 이미지 [CC BY-SA](https://creativecommons.org/licenses/by-sa/3.0/). 파생 DB 를 공개할 때는 같은 조건(ODbL 동일조건변경허락)과 출처 표시를 지켜 주세요.

@@ -55,10 +55,4 @@
 
 ## 라면 목록 고치기
 
-PC 의 `ramen.db` 를 고친 뒤 아래 명령으로 `data/ramen.json` 을 다시 만들고, 그 파일만 저장소에 다시 올리면 됩니다.
-
-```
-venv\Scripts\python.exe mobile\build_web.py
-```
-
-PC 에서 연결해 둔 바코드도 이때 함께 들어갑니다. 식단 기록은 내보내지 않습니다.
+`data/ramen.json` 을 고친 뒤 `node mobile/verify_nutrition.js` 를 돌리고 커밋·push 합니다.

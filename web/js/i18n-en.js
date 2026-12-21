@@ -433,3 +433,7 @@ Object.assign(window.RAMEN_EN = window.RAMEN_EN || {}, {
   "원재료 정보가 없어 자동 검출이 제한됩니다": "No ingredient data, so detection is limited",
   "팜유": "Palm oil", "향미증진제": "Flavor enhancer", "산화방지제": "Antioxidant",
 });
+Object.assign(window.RAMEN_EN = window.RAMEN_EN || {}, {
+  "1개 총량 기준": "Per whole pack", "용량이 작은 제품일수록 점수가 높게 나올 수 있습니다.": "Smaller packs tend to score higher.",
+  "원재료 정보 미등록 · 포장지 확인": "Ingredients not registered · check the package", "원재료 미등록": "ingredients not registered",
+});
