@@ -144,7 +144,7 @@
 
   /* ---------- 랭킹 ---------- */
   const RK = { tab: "na" };
-  const RK_TABS = [["na", "저나트륨"], ["kcal", "저열량"], ["freq", "자주 먹은"]];
+  const RK_TABS = [["na", "저나트륨"], ["kcal", "저열량"], ["freq", "자주 먹은"], ["mine", "내 별점"]];
   function rankData(tab) {
     if (tab === "freq") {
       const cnt = new Map();
@@ -155,18 +155,27 @@
       });
       return [...cnt.entries()].sort((a, b) => b[1] - a[1]).slice(0, 20).map(([name, c]) => ({ item: H.findItem(name), val: c, unit: "×" }));
     }
+    if (tab === "mine") {
+      const R = window.RamenInsight.reviews;
+      return R.list().filter((r) => r.stars || r.again)
+        .sort((a, b) => b.stars - a.stars || Number(b.again) - Number(a.again) || b.upd - a.upd)
+        .map((r) => ({ item: H.findItem(r.name), val: r.stars, unit: "★", again: r.again }))
+        .filter((r) => r.item).slice(0, 30);
+    }
     const key = tab === "kcal" ? "kcal" : "na";
     const list = H.items().filter((it) => it[key] != null && it[key] > 0 && !(it._audit && it._audit.check) && (!it.weight || it.weight >= 60));
     list.sort((a, b) => a[key] - b[key] || H.dn(a).localeCompare(H.dn(b), "ko"));
     return list.slice(0, 20).map((item) => ({ item, val: item[key], unit: key === "kcal" ? "kcal" : "mg" }));
   }
-  const valHtml = (r) => (r.unit === "×" ? `<b>×${num(r.val)}</b>` : `<b>${num(r.val)}</b><small>${r.unit}</small>`);
+  const sc = (item) => window.RamenInsight.badge(window.RamenInsight.itemScore(item));
+  const valHtml = (r) => (r.unit === "★" ? `<b>★${r.val || "-"}</b>${r.again ? "<small>↻</small>" : ""}` : r.unit === "×" ? `<b>×${num(r.val)}</b>` : `<b>${num(r.val)}</b><small>${r.unit}</small>`);
   function podiumCard(r, rank) {
     const nm = H.dn(r.item).replace(/\s*\((?:[\d.]+g|100g당)\)\s*$/, "");
     return `<button type="button" class="pd p${rank}" data-name="${esc(r.item.name)}">
       <span class="pd-badge">${rank === 1 ? ic("crown") : ""}<i>${rank}</i></span>
       <span class="pd-name">${esc(nm)}</span>
       <span class="pd-val">${valHtml(r)}</span>
+      ${sc(r.item)}
       <span class="pd-step"></span>
     </button>`;
   }
@@ -174,17 +183,17 @@
     const rows = rankData(RK.tab);
     let body;
     if (!rows.length) {
-      body = `<div class="empty">${esc(T(RK.tab === "freq" ? "먹은 기록이 쌓이면 표시됩니다" : "조건에 맞는 제품 없음"))}</div>`;
+      body = `<div class="empty">${esc(T(RK.tab === "freq" ? "먹은 기록이 쌓이면 표시됩니다" : RK.tab === "mine" ? "상세 화면에서 별점을 남기면 모입니다" : "조건에 맞는 제품 없음"))}</div>`;
     } else {
       const top = rows.slice(0, 3);
       const order = [top[1] && [top[1], 2], top[0] && [top[0], 1], top[2] && [top[2], 3]].filter(Boolean);
       body = `<div class="podium">${order.map(([r, k]) => podiumCard(r, k)).join("")}</div>
         <div class="rk-list">${rows.slice(3).map((r, i) => {
           const nm = H.dn(r.item).replace(/\s*\((?:[\d.]+g|100g당)\)\s*$/, "");
-          return `<button type="button" class="rk-row" data-name="${esc(r.item.name)}"><span class="rk-n">${i + 4}</span><span class="rk-nm"><b>${esc(nm)}</b><small>${esc(H.brand(r.item))} · ${esc(H.tv(r.item.country))}</small></span><span class="rk-v">${valHtml(r)}</span></button>`;
+          return `<button type="button" class="rk-row" data-name="${esc(r.item.name)}"><span class="rk-n">${i + 4}</span><span class="rk-nm"><b>${esc(nm)}</b><small>${esc(H.brand(r.item))} · ${esc(H.tv(r.item.country))}</small></span>${sc(r.item)}<span class="rk-v">${valHtml(r)}</span></button>`;
         }).join("")}</div>`;
     }
-    return `<div class="rank">${underTabs("rk-tabs", RK_TABS, RK.tab)}<p class="rk-cap">${esc(T(RK.tab === "freq" ? "내가 먹은 횟수 기준" : "정보가 확실한 제품만 · 60g 이상"))}</p>${body}</div>`;
+    return `<div class="rank">${underTabs("rk-tabs", RK_TABS, RK.tab)}<p class="rk-cap">${esc(T(RK.tab === "freq" ? "내가 먹은 횟수 기준" : RK.tab === "mine" ? "내 별점·재구매 기준" : "정보가 확실한 제품만 · 60g 이상"))}</p>${body}</div>`;
   }
   function renderRank() {
     document.getElementById("main").innerHTML = rankHtml();

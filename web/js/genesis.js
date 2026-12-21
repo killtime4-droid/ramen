@@ -332,6 +332,7 @@
       photos, noask: ld(K.noask, []),
       evo: window.RamenEvolution ? window.RamenEvolution.exportData() : null,
       contrib: queue(), misses: ld(K.misses, {}),
+      reviews: window.RamenInsight ? window.RamenInsight.reviews.exportData() : [],
     };
   }
   async function mergeExtra(data) {
@@ -352,6 +353,7 @@
     if (data.evo) r.evo = mergeEvo(data.evo);
     if (data.misses) mergeMisses(data.misses);
     if (data.contrib) r.contrib = mergeContrib(data.contrib);
+    if (data.reviews && window.RamenInsight) await window.RamenInsight.reviews.merge(data.reviews);
     return r;
   }
   function summary(extra) {

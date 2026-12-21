@@ -414,3 +414,22 @@ Object.assign(window.RAMEN_EN = window.RAMEN_EN || {}, {
   "제품명 · 제조사 검색": "Search product / brand", "실시간 바코드 스캔": "Live barcode scan", "영양표만 가까이 찍기": "Photo of nutrition table only",
   "나트륨 {n}은 비정상 값이라 비워 두었습니다.": "Sodium {n} looks abnormal, so it was left blank.",
 });
+Object.assign(window.RAMEN_EN = window.RAMEN_EN || {}, {
+  "종합 점수": "Overall score", "우수": "Great", "보통": "Fair", "피함": "Avoid",
+  "점수 높은순": "Top score", "내 별점순": "My rating", "재구매만": "Would rebuy",
+  "종합 점수: 나트륨 정보가 없어 계산할 수 없습니다.": "Score unavailable: no sodium data.",
+  "x{p} · 나트륨 {n}mg 기준": "x{p} · based on {n}mg sodium", "일부 값 없음": "some values missing",
+  "같은 계열 대체 라면": "Better options, same type", "같은 계열에서 더 나은 제품을 찾지 못했습니다.": "No better product of the same type found.",
+  "{n}mg 나트륨": "{n}mg sodium", "{n}점": "{n} pts",
+  "내 평가": "My review", "재구매": "Rebuy", "기록 없음": "None yet", "별점": "Star rating", "한 줄 맛 메모": "One-line taste note",
+  "다시 사 먹을래요": "I would buy it again", "평가 저장": "Save review",
+  "별점·메모·재구매 중 하나는 입력하세요.": "Add a rating, note or rebuy check.", "평가를 저장했습니다.": "Review saved.",
+  "이 제품의 내 평가를 지울까요?": "Delete your review of this product?", "평가를 지웠습니다.": "Review deleted.",
+  "내 별점": "My ratings", "상세 화면에서 별점을 남기면 모입니다": "Rate a product on its detail page to see it here", "내 별점·재구매 기준": "By my rating and rebuy",
+  "내 별점·메모 지우기": "Clear my ratings & notes", "내 별점·메모 {n}건을 지웁니다.": "{n} ratings/notes will be deleted.", "내 별점·메모를 지웠습니다.": "Ratings and notes cleared.",
+  "식단·내 DB·사진·바코드 연결·OCR 학습·별점·메모·자동 업데이트 캐시·앱 설정을 모두 지우고 처음 상태로 되돌립니다.": "Meals, my DB, photos, barcode links, OCR learning, ratings and notes, auto-update cache and app settings will be erased and restored to the initial state.",
+  "검출된 주의 성분 없음": "No watch ingredients detected",
+  "원재료 글자와 표기 알레르기에서 자동 검출 · 포장 표시를 꼭 확인하세요": "Auto-detected from ingredients and labelled allergens · always check the package",
+  "원재료 정보가 없어 자동 검출이 제한됩니다": "No ingredient data, so detection is limited",
+  "팜유": "Palm oil", "향미증진제": "Flavor enhancer", "산화방지제": "Antioxidant",
+});

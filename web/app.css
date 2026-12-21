@@ -956,3 +956,32 @@ main { padding-bottom: calc(96px + env(safe-area-inset-bottom)); scroll-padding-
 /* 우측 메뉴: 글자 굵기는 일반(400), 섹션 라벨·제목만 500 */
 .sd-panel.sd-panel, .sd-panel.sd-panel * { font-weight: 400; }
 .sd-panel.sd-panel .sd-sec, .sd-panel.sd-panel .sd-hd b { font-weight: 500; }
+
+/* 종합 점수: 틸·무채색 명암과 1px 선만 사용 */
+.sc { display: inline-flex; align-items: baseline; gap: 3px; flex: none; padding: 0 5px; border: 1px solid var(--line); border-radius: 4px; font-size: 10.5px; line-height: 16px; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--ink); white-space: nowrap; }
+.sc em { font-style: normal; font-weight: 400; font-size: 10px; }
+.sc.g1 { background: var(--accent); border-color: var(--accent); color: var(--surface); }
+.sc.g2 { border-color: var(--accent); color: var(--accent); }
+.sc.g3 { color: var(--muted); }
+.sc.g4 { background: var(--ink); border-color: var(--ink); color: var(--surface); }
+.scorebox { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line); }
+.sc-hd { display: flex; align-items: baseline; gap: 8px; }
+.sc-k { flex: 1; font-size: 12px; color: var(--muted); }
+.sc-v { font-size: 22px; } .sc-v small { font-size: 11px; color: var(--muted); font-weight: 400; }
+.sc-gauge { height: 4px; margin: 6px 0; background: var(--line); border-radius: 2px; overflow: hidden; }
+.sc-gauge i { display: block; height: 100%; background: var(--accent); }
+.seg-row { display: flex; gap: 6px; margin-top: 8px; }
+.seg-row button { flex: 1; min-width: 0; min-height: 36px; border: 1px solid var(--line); border-radius: 8px; background: transparent; color: var(--muted); font-size: 12px; }
+.seg-row button.on { border-color: var(--accent); color: var(--accent); }
+.tagline { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 4px; }
+.tag { padding: 2px 8px; border: 1px solid var(--line); border-radius: 4px; font-size: 12px; }
+.tag.hit { border-color: var(--red-line); color: var(--red); }
+.alt { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 56px; padding: 8px 2px; border: 0; border-bottom: 1px solid var(--line); background: transparent; color: var(--ink); text-align: left; }
+.alt-nm { flex: 1; min-width: 0; display: flex; flex-direction: column; } .alt-nm b { font-size: 13.5px; overflow-wrap: anywhere; } .alt-nm small { color: var(--muted); font-size: 11.5px; }
+.alt-d { flex: none; display: flex; flex-direction: column; align-items: flex-end; font-size: 11.5px; color: var(--accent); }
+.stars { display: flex; gap: 4px; margin-bottom: 8px; }
+.stars button { width: 44px; height: 40px; border: 0; background: transparent; color: var(--line); font-size: 26px; line-height: 1; }
+.stars button.on { color: var(--accent); }
+.review .search { margin-bottom: 4px; }
+.mystar { color: var(--accent); font-size: 11px; white-space: nowrap; }
+.pd .sc { margin-top: 2px; }
