@@ -17,7 +17,9 @@ const STORE = {
   aiUse: "ramen-ai-use",       // { day, count } 이 휴대폰의 하루 AI 호출 수
 };
 // 앱 버전: version.json 과 다르면 묵은 캐시를 버리고 새로 받는다. 배포할 때 version.json·sw.js 와 같이 올린다.
-const APP_VERSION = "2026.12.30-gen11";
+const APP_VERSION = "2026.12.31-gen12";
+// sw.js 의 CACHE 번호와 같게 올린다. 드로어 하단에 v4.0 처럼 보인다.
+const CACHE_NO = 40;
 const CFG = window.RAMEN_CONFIG || {};
 // 기기 지역: 첫 실행에서만 감지해 저장하고, 국가별 1일 나트륨 기준을 엔진에 연결한다(사용자가 바꾼 값이 항상 우선).
 const Region = window.RamenRegion || null;
@@ -2709,6 +2711,7 @@ function render() {
 /* ---------- 새 껍데기(ui.js) 연결 ---------- */
 window.RamenUI.bind({
   t, tv, dn, findItem, meals, brand: dbrand,
+  versionLine: () => `v${(CACHE_NO / 10).toFixed(1)} · DB ${(state.base ? state.base.items.length : 0).toLocaleString("en-US")}`,
   updPanel: () => (window.RamenAutoUpdate ? window.RamenAutoUpdate.panel("sd-upd") : ""),
   updBind: (onChange) => (window.RamenAutoUpdate ? window.RamenAutoUpdate.bindPanel("sd-upd", onChange) : null),
   go: (view) => { state.view = view; render(); },

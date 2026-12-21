@@ -103,7 +103,8 @@
       <div class="sd-sec">${esc(T("DB 자동 업데이트"))}</div>
       ${H.updPanel ? H.updPanel() : ""}
       <div class="sd-sec">${esc(T("데이터 관리"))}</div>
-      ${H.dataPanel ? H.dataPanel() : ""}`;
+      ${H.dataPanel ? H.dataPanel() : ""}
+      <p class="sd-ver">${esc(H.versionLine())}</p>`;
   }
   function paintSide() {
     const body = document.querySelector(".sd-body");

@@ -1019,3 +1019,4 @@ body.has-cmp main { padding-bottom: calc(156px + env(safe-area-inset-bottom)); }
 .offbar[hidden] { display: none; }
 .empty-acts { display: grid; gap: 8px; max-width: 280px; margin: 14px auto 0; }
 .empty-acts button { width: 100%; margin: 0; }
+.sd-ver { margin: 16px 18px 0; padding-top: 10px; border-top: 1px solid var(--line); font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
