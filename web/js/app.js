@@ -17,7 +17,7 @@ const STORE = {
   aiUse: "ramen-ai-use",       // { day, count } 이 휴대폰의 하루 AI 호출 수
 };
 // 앱 버전: version.json 과 다르면 묵은 캐시를 버리고 새로 받는다. 배포할 때 version.json·sw.js 와 같이 올린다.
-const APP_VERSION = "2026.12.29-gen10";
+const APP_VERSION = "2026.12.30-gen11";
 const CFG = window.RAMEN_CONFIG || {};
 // 기기 지역: 첫 실행에서만 감지해 저장하고, 국가별 1일 나트륨 기준을 엔진에 연결한다(사용자가 바꾼 값이 항상 우선).
 const Region = window.RamenRegion || null;
@@ -604,6 +604,12 @@ async function openKnownProduct(name, note, source) {
    처음 열 때(그리고 '오늘 하루 보지 않기'를 고르지 않았다면 열 때마다) 한 번 보여 준다.
    저장하는 것은 날짜 문자열 하나뿐이고, 동기화·백업 파일에는 넣지 않는다(기기마다 따로 동의). */
 const NOTICE_KEY = "ramen-notice-day";
+const NOTICE_SKIP = "ramen-notice-skip";
+// 자동 새로고침 전에 부른다. 팝업이 아직 떠 있으면(못 읽었으면) 새로고침 뒤에 다시 띄운다.
+function autoReload() {
+  try { if (!document.getElementById("notice-modal")) sessionStorage.setItem(NOTICE_SKIP, "1"); } catch (_) {}
+  location.reload();
+}
 const NOTICE_LINES = [
   "본 앱의 영양성분 및 나트륨·만성질환 분석 정보는 참고용이며, 의학적 진단·치료를 대신하지 않습니다.",
   "식약처·오픈푸드DB 및 OCR 인식 결과에는 오차가 있을 수 있으니, 섭취 전 실제 제품 포장의 영양정보와 알레르기 표시를 반드시 확인하세요.",
@@ -616,9 +622,8 @@ function noticeHiddenToday() {
 function showNotice(force) {
   if ($("notice-modal")) return;
   if (!force && noticeHiddenToday()) return;
-  // 새 버전 자동 새로고침(SW 교체·버전 확인)으로 같은 세션에서 페이지가 다시 열려도 자동 팝업은 한 번만 띄운다(깜빡임 방지).
-  // 다시 보려면 메뉴의 "주의 사항 다시 보기"(force)를 쓴다.
-  try { if (!force) { if (sessionStorage.getItem("ramen-notice-shown")) return; sessionStorage.setItem("ramen-notice-shown", "1"); } } catch (_) { /* 세션 저장 불가면 그대로 표시 */ }
+  // 앱이 스스로 새로고침한 직후(이미 닫은 팝업)만 한 번 건너뛴다. 사용자가 다시 열거나 새로고침하면 뜬다.
+  try { if (!force && sessionStorage.getItem(NOTICE_SKIP)) { sessionStorage.removeItem(NOTICE_SKIP); return; } } catch (_) { /* 세션 저장 불가면 그대로 표시 */ }
   const lines = NOTICE_LINES;
   const wrap = document.createElement("div");
   wrap.className = "modal-back";
@@ -2315,7 +2320,7 @@ async function dmResetAll() {
     const keys = [];
     for (let i = 0; i < localStorage.length; i += 1) { const k = localStorage.key(i); if (k && k.startsWith("ramen-")) keys.push(k); }
     keys.forEach((k) => localStorage.removeItem(k));
-    sessionStorage.removeItem("ramen-notice-shown");
+    sessionStorage.removeItem(NOTICE_SKIP);
   } catch (_) { /* 무시 */ }
   toast(t("모든 로컬 데이터를 초기화했습니다. 잠시 후 처음 상태로 다시 시작합니다."));
   setTimeout(() => location.reload(), 1200);
@@ -2811,7 +2816,7 @@ function registerWorker() {
   navigator.serviceWorker.addEventListener("controllerchange", () => {
     if (!hadController || reloaded) return;   // 첫 설치 때는 새로고침하지 않는다
     reloaded = true;
-    location.reload();
+    autoReload();
   });
 }
 async function checkVersion() {
@@ -2824,6 +2829,6 @@ async function checkVersion() {
     sessionStorage.setItem("ramen-updated", version);
     await Promise.all(APP_FILES.map((f) => fetch(f, { cache: "reload" }).catch(() => {})));
     if (window.caches) for (const key of await caches.keys()) await caches.delete(key);
-    location.reload();
+    autoReload();
   } catch (_) { /* 오프라인이면 다음에 */ }
 }
