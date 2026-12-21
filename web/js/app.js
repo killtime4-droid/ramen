@@ -17,9 +17,9 @@ const STORE = {
   aiUse: "ramen-ai-use",       // { day, count } 이 휴대폰의 하루 AI 호출 수
 };
 // 앱 버전: version.json 과 다르면 묵은 캐시를 버리고 새로 받는다. 배포할 때 version.json·sw.js 와 같이 올린다.
-const APP_VERSION = "2026.12.31-gen12";
+const APP_VERSION = "2027.01.01-gen13";
 // sw.js 의 CACHE 번호와 같게 올린다. 드로어 하단에 v4.0 처럼 보인다.
-const CACHE_NO = 40;
+const CACHE_NO = 41;
 const CFG = window.RAMEN_CONFIG || {};
 // 기기 지역: 첫 실행에서만 감지해 저장하고, 국가별 1일 나트륨 기준을 엔진에 연결한다(사용자가 바꾼 값이 항상 우선).
 const Region = window.RamenRegion || null;
@@ -269,6 +269,8 @@ function filteredItems() {
     if (state.country !== "전체" && item.country !== state.country) return false;
     if (state.form !== "전체" && item.form !== state.form) return false;
     if (state.lowNa && !(item.na != null && item.na <= (state.refNa || 2000) * 0.35)) return false;
+    if (state.rated4 && !((N.reviews.get(item.name) || {}).stars >= 4)) return false;
+    if (state.onlyAgain && !(N.reviews.get(item.name) || {}).again) return false;
     if (q && !`${item.name} ${item.brand} ${item.name_ko || ""} ${item.brand_ko || ""} ${item.barcode || ""}`.toLowerCase().includes(q)) return false;
     if (state.hideAllergy && N.tags(item).some((name) => mine.has(name))) return false;
     if (state.sort === "mine" && !N.reviews.get(item.name)) return false;
@@ -349,6 +351,9 @@ function productRow(item) {
     </button>`;
 }
 
+const QUICK = [["lowNa", "저나트륨"], ["rated4", "내 별점 4+"], ["onlyAgain", "재구매"], ["hideAllergy", "내 기피성분 제외"]];
+const quickChips = () => QUICK.map(([key, label]) => `<button type="button" data-q="${key}" class="${state[key] ? "on" : ""}" aria-pressed="${!!state[key]}">${t(label)}</button>`).join("");
+
 function renderList() {
   const p = state.profile;
   state.refNa = E.adjustedRef(p.sex, p.age, p.condition).na;
@@ -358,6 +363,7 @@ function renderList() {
     <div class="lookup">
       ${window.RamenUI.underTabs("l-tabs", [["all", "전체"], ["mine", "내 국가"], ["low", "저나트륨"]], ltab)}
       <input class="search" id="q" placeholder="${t("제품명 · 제조사 · 바코드")}" value="${esc(state.query)}" enterkeyhint="search">
+      <div class="qchips" id="qchips">${quickChips()}</div>
       <div class="filterbar" id="filters">
         <select id="f-country" aria-label="${t("국가")}">${["전체", ...state.countries].map((c) => `<option value="${esc(c)}" ${state.country === c ? "selected" : ""}>${c === "전체" ? t("전체 국가") : esc(tv(c))}</option>`).join("")}</select>
         <select id="f-form" aria-label="${t("종류")}">${[["전체", "봉지·컵"], ["봉지라면", "봉지"], ["컵라면", "컵"]].map(([v, l]) => `<option value="${v}" ${state.form === v ? "selected" : ""}>${t(l)}</option>`).join("")}</select>
@@ -367,6 +373,14 @@ function renderList() {
     </div>`;
   // 검색창은 다시 만들지 않는다. 다시 만들면 한글 조합이 끊긴다.
   $("q").addEventListener("input", (event) => { state.query = event.target.value; renderResults(); });
+  $("qchips").onclick = (event) => {
+    const chip = event.target.closest("[data-q]");
+    if (!chip) return;
+    const key = chip.dataset.q;
+    if (key === "hideAllergy" && !(state.profile.allergies || []).length) { toast(t("기준 탭에서 기피 성분을 먼저 선택하세요.")); return; }
+    state[key] = !state[key];
+    renderList();
+  };
   window.RamenUI.bindUnder("l-tabs", (v) => {
     state.lowNa = v === "low";
     if (v === "all") state.country = "전체";
@@ -385,7 +399,7 @@ function renderList() {
 const PAGE = 60;
 function renderResults(more) {
   const items = filteredItems();
-  const key = `${state.query}|${state.country}|${state.form}|${state.hideAllergy}|${state.sort}|${state.lowNa}`;
+  const key = `${state.query}|${state.country}|${state.form}|${state.hideAllergy}|${state.sort}|${state.lowNa}|${state.rated4}|${state.onlyAgain}`;
   if (!more || state.listKey !== key) { state.listKey = key; state.listShown = PAGE; }
   else state.listShown += PAGE;
   const shown = items.slice(0, state.listShown);
@@ -417,7 +431,7 @@ function renderResults(more) {
   if ($("empty-again")) {
     const typed = state.query.trim(), code = /^\d{8,14}$/.test(typed) ? typed : "";
     $("empty-again").onclick = () => {
-      Object.assign(state, { query: "", country: "전체", form: "전체", lowNa: false, hideAllergy: false, sort: "na" });
+      Object.assign(state, { query: "", country: "전체", form: "전체", lowNa: false, rated4: false, onlyAgain: false, hideAllergy: false, sort: "na" });
       renderList();
       $("q").focus();
     };
@@ -427,7 +441,7 @@ function renderResults(more) {
       if (typed && !code) $("meal-title").value = typed;
     };
   }
-  if ($("hide-allergy")) $("hide-allergy").onclick = () => { state.hideAllergy = !state.hideAllergy; renderResults(); };
+  if ($("hide-allergy")) $("hide-allergy").onclick = () => { state.hideAllergy = !state.hideAllergy; $("qchips").innerHTML = quickChips(); renderResults(); };
 }
 /* ---------- 상세 분석 ---------- */
 function metric(label, value, unit, percent, level) {
@@ -1057,6 +1071,34 @@ function mealCard(meal) {
     </article>`;
 }
 
+// 최근에 기록한 서로 다른 라면 3개 (가장 최근 기록을 그대로 다시 쓴다: 분량·국물 선택 유지)
+function recentMeals() {
+  const seen = new Map();
+  meals().slice().sort((a, b) => `${b.date} ${b.time}`.localeCompare(`${a.date} ${a.time}`) || b.id - a.id).forEach((meal) => {
+    const name = A.itemNameOf(meal);
+    if (name && findItem(name) && !seen.has(name) && seen.size < 3) seen.set(name, meal);
+  });
+  return [...seen.entries()];
+}
+function recentChips() {
+  const list = recentMeals();
+  if (!list.length) return "";
+  return `<div class="recent"><span class="sub">${t("최근 먹은 라면 · 탭하면 오늘에 추가")}</span><div class="qchips" id="recent">${list.map(([name], i) => `<button type="button" data-recent="${i}">+ ${esc(dn(name).replace(/\s*\((?:[\d.]+g|100g당)\)\s*$/, ""))}</button>`).join("")}</div></div>`;
+}
+function addRecent(index) {
+  const found = recentMeals()[index];
+  if (!found) return;
+  const [name, last] = found;
+  const list = meals();
+  const entry = Object.assign({}, last, { id: Date.now(), date: todayStr(), time: nowTime(), status: "완료" });
+  delete entry.upd;
+  list.push(entry);
+  saveMeals(list);
+  if (window.RamenEvolution) window.RamenEvolution.refreshProfile();
+  renderDiary();
+  toast(t("오늘 식단에 추가: {n}", { n: dn(name) }));
+}
+
 function renderDiary() {
   const list = meals().sort((a, b) => `${a.date} ${a.time}`.localeCompare(`${b.date} ${b.time}`));
   const today = todayStr();
@@ -1075,6 +1117,7 @@ function renderDiary() {
     const brief = A.briefDiary(Object.assign(agentContext(), { done: day.done, waiting: day.waiting, items: state.items, avgNa }));
     const cls = (pct) => (pct > 100 ? "lv-위험" : pct > 80 ? "lv-주의" : "lv-양호");
     body = `
+      ${recentChips()}
       ${C.report()}
       <div class="stat-row">
         <div><div class="k">NA mg</div><div class="v ${cls(naPct)}">${Math.round(na).toLocaleString((window.RamenRegion ? window.RamenRegion.numLocale() : "en-US"))}</div></div>
@@ -1132,6 +1175,7 @@ function renderDiary() {
     </div>
     ${body}`;
   C.bindReport();
+  if ($("recent")) $("recent").onclick = (event) => { const chip = event.target.closest("[data-recent]"); if (chip) addRecent(Number(chip.dataset.recent)); };
   $("diary-tabs").onclick = (event) => {
     const button = event.target.closest("button");
     if (!button) return;
@@ -2809,11 +2853,19 @@ boot().catch((error) => {
    1) 서비스 워커는 HTTP 캐시를 거치지 않고(updateViaCache: none) 확인하고, 새 워커가 자리 잡으면 한 번 새로고침.
    2) version.json 을 캐시 없이 받아 APP_VERSION 과 다르면 앱 파일을 강제로 다시 받고 새로고침. */
 const APP_FILES = ["./", "index.html", "app.css", "js/config.js", "js/i18n-en.js", "js/region.js", "js/i18n.js", "js/ko-data.js", "js/ko.js", "js/thumbs.js", "js/engine.js", "js/enhance.js", "js/barcode.js", "js/sources.js", "js/agent.js", "js/evolution.js", "js/genesis.js", "js/charts.js", "js/acc.js", "js/ui.js", "js/fuzzy.js", "js/autoupdate.js", "js/insight.js", "js/coach.js", "js/app.js", "data/ramen.json", "data/db-version.json"];
+let waitingWorker = null;
 function registerWorker() {
   if (!("serviceWorker" in navigator)) return;
   const hadController = !!navigator.serviceWorker.controller;
   navigator.serviceWorker.register("sw.js", { updateViaCache: "none" }).then((reg) => {
-    document.addEventListener("visibilitychange", () => { if (!document.hidden) reg.update().catch(() => {}); });
+    // 새 워커는 설치만 하고 기다린다. 안내 토스트를 누르면 적용한다.
+    const offer = (worker) => { if (worker && navigator.serviceWorker.controller) { waitingWorker = worker; showUpdateToast(); } };
+    offer(reg.waiting);
+    reg.addEventListener("updatefound", () => {
+      const next = reg.installing;
+      if (next) next.addEventListener("statechange", () => { if (next.state === "installed") offer(next); });
+    });
+    document.addEventListener("visibilitychange", () => { if (!document.hidden) { reg.update().catch(() => {}); checkVersion(); } });
   }).catch(() => {});
   let reloaded = false;
   navigator.serviceWorker.addEventListener("controllerchange", () => {
@@ -2822,16 +2874,30 @@ function registerWorker() {
     autoReload();
   });
 }
+function showUpdateToast() {
+  if ($("upd-toast")) return;
+  const box = document.createElement("div");
+  box.id = "upd-toast";
+  box.setAttribute("role", "status");
+  box.innerHTML = `<button type="button" id="upd-go">${t("새 버전이 있습니다 · 새로고침")}</button><button type="button" id="upd-x" aria-label="${t("닫기")}">✕</button>`;
+  document.body.appendChild(box);
+  $("upd-x").onclick = () => box.remove();
+  $("upd-go").onclick = applyUpdate;
+}
+async function applyUpdate() {
+  const go = $("upd-go");
+  if (go) go.disabled = true;
+  await Promise.all(APP_FILES.map((f) => fetch(f, { cache: "reload" }).catch(() => {})));
+  if (waitingWorker && waitingWorker.state === "installed") {
+    waitingWorker.postMessage("SKIP_WAITING");   // 적용되면 controllerchange 에서 새로고침
+    setTimeout(autoReload, 3000);                // 신호가 오지 않아도 새 파일로 다시 연다
+  } else autoReload();
+}
 async function checkVersion() {
   try {
     const res = await fetch(`version.json?t=${Date.now()}`, { cache: "no-store" });
     if (!res.ok) return;
     const { version } = await res.json();
-    if (!version || version === APP_VERSION) return;
-    if (sessionStorage.getItem("ramen-updated") === version) return;   // 같은 버전으로 두 번 돌지 않게
-    sessionStorage.setItem("ramen-updated", version);
-    await Promise.all(APP_FILES.map((f) => fetch(f, { cache: "reload" }).catch(() => {})));
-    if (window.caches) for (const key of await caches.keys()) await caches.delete(key);
-    autoReload();
+    if (version && version !== APP_VERSION) showUpdateToast();
   } catch (_) { /* 오프라인이면 다음에 */ }
 }

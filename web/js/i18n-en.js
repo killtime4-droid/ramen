@@ -472,3 +472,8 @@ Object.assign(window.RAMEN_EN = window.RAMEN_EN || {}, {
   "일부만 복원했습니다 · 건너뛴 값 {n}개, 없는 항목은 그대로 두었습니다.": "Partially restored · {n} values skipped, missing sections were left as they are.",
   "건너뜀": "skipped", "검색어·필터 지우고 다시 찾기": "Clear search and filters", "성분 직접 등록": "Register nutrition manually", "식단에 직접 추가": "Add to diary manually",
 });
+Object.assign(window.RAMEN_EN = window.RAMEN_EN || {}, {
+  "새 버전이 있습니다 · 새로고침": "New version available · Refresh", "내 별점 4+": "My rating 4+", "내 기피성분 제외": "Hide my avoided",
+  "기준 탭에서 기피 성분을 먼저 선택하세요.": "Pick ingredients to avoid in the Profile tab first.",
+  "최근 먹은 라면 · 탭하면 오늘에 추가": "Recently eaten · tap to add to today", "오늘 식단에 추가: {n}": "Added to today: {n}",
+});

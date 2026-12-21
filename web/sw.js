@@ -1,5 +1,5 @@
 /* 한 번 열면 인터넷 없이도 목록·분석·바코드가 되도록 앱 파일을 저장해 둔다. */
-const CACHE = "ramen-web-v40";
+const CACHE = "ramen-web-v41";
 const FILES = [
   "./", "index.html", "app.css", "manifest.webmanifest",
   "js/config.js", "js/i18n-en.js", "js/region.js", "js/i18n.js", "js/ko-data.js", "js/ko.js","js/thumbs.js", "js/engine.js", "js/enhance.js", "js/barcode.js", "js/sources.js", "js/agent.js", "js/evolution.js", "js/genesis.js", "js/charts.js", "js/acc.js", "js/ui.js", "js/fuzzy.js", "js/autoupdate.js", "js/insight.js", "js/coach.js", "js/app.js", "data/ramen.json", "data/db-version.json",
@@ -8,8 +8,10 @@ const FILES = [
 
 self.addEventListener("install", (event) => {
   event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(FILES.map((file) => new Request(file, { cache: "reload" })))));
-  self.skipWaiting();
 });
+
+// 새 버전은 바로 덮지 않고 기다린다. 앱의 안내 토스트를 누르면 적용한다.
+self.addEventListener("message", (event) => { if (event.data === "SKIP_WAITING") self.skipWaiting(); });
 
 self.addEventListener("activate", (event) => {
   event.waitUntil(
