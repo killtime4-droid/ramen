@@ -8,6 +8,7 @@ const I = window.I18N;
 const t = I.t;
 const tv = I.tv;
 const STORE = {
+  recent: "ramen-recent",   // 최근 본 식품 이름(최대 12개)
   profile: "ramen-profile",
   meals: "ramen-meals",
   custom: "ramen-custom",
@@ -17,9 +18,9 @@ const STORE = {
   aiUse: "ramen-ai-use",       // { day, count } 이 휴대폰의 하루 AI 호출 수
 };
 // 앱 버전: version.json 과 다르면 묵은 캐시를 버리고 새로 받는다. 배포할 때 version.json·sw.js 와 같이 올린다.
-const APP_VERSION = "2027.01.10-gen22";
+const APP_VERSION = "2027.01.11-gen23";
 // sw.js 의 CACHE 번호와 같게 올린다. 드로어 하단에 v4.0 처럼 보인다.
-const CACHE_NO = 50;
+const CACHE_NO = 51;
 const CFG = window.RAMEN_CONFIG || {};
 // 기기 지역: 첫 실행에서만 감지해 저장하고, 국가별 1일 나트륨 기준을 엔진에 연결한다(사용자가 바꾼 값이 항상 우선).
 const Region = window.RamenRegion || null;
@@ -242,7 +243,8 @@ function paintOffline() {
   const bar = $("offbar");
   if (!bar) return;
   bar.hidden = navigator.onLine !== false;
-  bar.textContent = bar.hidden ? "" : t("오프라인 · 저장된 데이터로 동작 중");
+  bar.textContent = bar.hidden ? "" : t("오프라인 모드 · 기기 저장 DB 사용 중");
+  if (state.view === "list" && $("results")) renderResults();   // 결과 위 안내 줄도 함께 바꾼다
 }
 window.addEventListener("online", paintOffline);
 window.addEventListener("offline", paintOffline);
@@ -327,6 +329,7 @@ const offQuery = () => { const q = state.query.trim(); return q.length >= 2 ? q 
 function offBar() {
   if (!window.RamenCategories) return "";
   const busy = !!state.offBusy, q = offQuery();
+  if (navigator.onLine === false) return `<div class="off-bar"><span class="sub">${t("오프라인 모드 · 기기 저장 DB 사용 중")}</span></div>`;   // 오프라인: 안내만, 외부 호출 없음
   const qmeta = q ? (state.offMeta || {})[`q|${offCountry()}|${q.toLowerCase()}`] : null;
   return `<div class="off-bar"><span class="sub">${busy ? t("불러오는 중…") : t("오픈푸드DB · {c} · {n}개 보관", { c: tv(offCountry()), n: (state.fetched || []).length.toLocaleString("en-US") })}</span>
     <span>${q ? `<button type="button" class="linkbtn" id="off-find" ${busy ? "disabled" : ""}>${t(qmeta ? "‘{q}’ 더 찾기" : "‘{q}’ 오픈푸드DB에서 찾기", { q: q.length > 8 ? `${q.slice(0, 8)}…` : q })}</button> ` : ""}<button type="button" class="linkbtn" id="off-more" ${busy ? "disabled" : ""}>${t("더 불러오기")}</button> <button type="button" class="linkbtn" id="off-refresh" ${busy ? "disabled" : ""}>${t("새로고침")}</button></span></div>`;
@@ -342,6 +345,7 @@ async function loadFromOFF(opts) {
   opts = opts || {};
   const C2 = window.RamenCategories;
   if (state.offBusy) return;   // 같은 요청 중복 방지
+  if (navigator.onLine === false) return;   // 오프라인: 외부 호출 없이 저장된 DB 로만 동작(안내는 상단·결과 위에 표시)
   if (!opts.auto && Date.now() - lastOff < 5000) { toast(t("잠시 뒤에 다시 눌러 주세요.")); return; }   // 무료 호출 제한(분당 10회) 보호
   const country = offCountry(), group = nextGroup(), key = `${group}|${country}`;
   state.offMeta = state.offMeta || {};
@@ -370,7 +374,7 @@ async function loadFromOFF(opts) {
 async function searchOFFQuery(opts) {
   opts = opts || {};
   const C2 = window.RamenCategories, q = offQuery();
-  if (!q || state.offBusy) return;
+  if (!q || state.offBusy || navigator.onLine === false) return;
   if (!opts.auto && Date.now() - lastOff < 5000) { toast(t("잠시 뒤에 다시 눌러 주세요.")); return; }
   const country = offCountry(), key = `q|${country}|${q.toLowerCase()}`;
   state.offMeta = state.offMeta || {};
@@ -558,6 +562,7 @@ function renderList() {
       <input class="search" id="q" placeholder="${t("제품명 · 제조사 · 바코드")}" value="${esc(state.query)}" enterkeyhint="search">
       <div class="qchips catchips" id="catchips" role="group" aria-label="${t("분류")}">${catChips()}</div>
       <div class="qchips" id="qchips">${quickChips()}</div>
+      ${state.query ? "" : quickFoodsHtml()}
       <div class="filterbar" id="filters">
         <select id="f-country" aria-label="${t("국가")}">${["전체", ...state.countries].map((c) => `<option value="${esc(c)}" ${state.country === c ? "selected" : ""}>${c === "전체" ? t("전체 국가") : esc(tv(c))}</option>`).join("")}</select>
         ${ramenView() ? "" : (listRule().forms && listRule().forms.length ? `<select id="f-sub" aria-label="${t("형태")}">${[["전체", "전체 형태"]].concat(listRule().forms).map(([v, l]) => `<option value="${v}" ${state.sub === v ? "selected" : ""}>${t(l)}</option>`).join("")}</select>` : "")}
@@ -567,7 +572,8 @@ function renderList() {
       <div id="results"></div>
     </div>`;
   // 검색창은 다시 만들지 않는다. 다시 만들면 한글 조합이 끊긴다.
-  $("q").addEventListener("input", (event) => { state.query = event.target.value; renderResults(); clearTimeout(searchTimer); searchTimer = setTimeout(maybeSearchOFF, 900); });
+  bindQuick();
+  $("q").addEventListener("input", (event) => { state.query = event.target.value; if ($("qf")) $("qf").hidden = !!state.query; renderResults(); clearTimeout(searchTimer); searchTimer = setTimeout(maybeSearchOFF, 900); });
   $("catchips").onclick = (event) => {
     const chip = event.target.closest("[data-cat]");
     if (!chip) return;
@@ -684,12 +690,53 @@ function agentContext() {
   return { profile: p, ref, mine: new Set(p.allergies || []), evo };
 }
 
+/* ---------- 최근 본 · 자주 먹는 식품 (빠른 기록) ---------- */
+function trackView(name) {
+  const list = loadJSON(STORE.recent, []).filter((n) => n !== name);
+  list.unshift(name);
+  saveJSON(STORE.recent, list.slice(0, 12));
+}
+function quickFoods() {
+  const seen = new Set(), pick = (names, max) => { const out = []; for (const n of names) if (!seen.has(n) && findItem(n) && out.length < max) { seen.add(n); out.push(n); } return out; };
+  const counts = new Map();
+  for (const m of meals()) { const n = A.itemNameOf(m); if (n && m.status !== "취소") counts.set(n, (counts.get(n) || 0) + 1); }
+  const freq = pick([...counts.entries()].filter(([, c]) => c >= 2).sort((a, b) => b[1] - a[1]).map(([n]) => n), 6);
+  const recent = pick(loadJSON(STORE.recent, []), 6);
+  return { freq, recent };
+}
+function quickFoodsHtml() {
+  const q = quickFoods();
+  const chip = (n) => `<span class="qf-chip"><button type="button" class="qf-open" data-qf-open="${esc(n)}">${esc(dn(findItem(n) || n).replace(/\s*\((?:[\d.,]+\s*(?:g|ml|kg|l)\b)[^)]*\)\s*/i, ""))}</button><button type="button" class="qf-add" data-qf-add="${esc(n)}" aria-label="${esc(t("오늘 식단에 추가"))}">+</button></span>`;
+  const row = (label, list) => (list.length ? `<div class="qf-row"><span class="sub">${t(label)}</span><div class="qf-list">${list.map(chip).join("")}</div></div>` : "");
+  const html = row("최근 본", q.recent) + row("자주 먹는", q.freq);
+  return html ? `<div class="qf" id="qf">${html}</div>` : "";
+}
+function quickAdd(name) {
+  const item = findItem(name);
+  if (!item) return;
+  const p = state.profile;
+  const report = E.analyze(Object.assign({}, item, { allergy: N.tags(item) }), 1, p.sex, p.age, p.condition, "");
+  saveAnalyzedMeal(report, p.meal || "점심");
+  toast(t("오늘 식단에 추가: {n}", { n: dn(item) }));
+  if (state.view === "diary") renderDiary();
+}
+function bindQuick() {
+  const box = $("qf");
+  if (!box) return;
+  box.onclick = (event) => {
+    const o = event.target.closest("[data-qf-open]"), a = event.target.closest("[data-qf-add]");
+    if (o) openProduct(o.dataset.qfOpen);
+    else if (a) { quickAdd(a.dataset.qfAdd); a.classList.add("done"); a.textContent = "✓"; }
+  };
+}
+
 function openProduct(name, note, keepPortion) {
   const item = findItem(name);
   if (!item) {
     toast(t("목록에 없는 라면입니다."));
     return;
   }
+  trackView(item.name);
   const p = state.profile;
   // 상세를 새로 열 때마다 섭취량은 x1.0(1개 총량)으로 시작해 찾기 목록 수치와 맞춘다. 슬라이더로 바꾼 직후 재계산은 keepPortion.
   if (!keepPortion && p.portion !== 1) { p.portion = 1; saveProfile(); }
@@ -726,9 +773,25 @@ function noteText(note, item) {
 /* ---------- 제품 이미지 ---------- */
 // 저작권 안전 3단계: ① 내가 찍어 이 기기에 저장한 사진 → ② OFF 이미지(CC BY-SA, 출처 라벨) → ③ 맛·형태별 자체 일러스트.
 const notRamen = (src) => !!(window.RamenCategories && window.RamenCategories.of(src) !== "ramen");   // 라면 전용 문구(국물·비빔·맵기·봉지/컵)는 라면에서만
+// 사진이 없거나 불러오지 못했을 때 식품군별로 보여 주는 단색 선 아이콘(깨진 이미지·alt 글자 대신)
+const CAT_ICON = {
+  snack: '<path d="M18 12h28l-3 42H21z"/><path d="M18 18l4-4 4 4 4-4 4 4 4-4 4 4"/><circle cx="32" cy="36" r="5"/>',
+  bakery: '<path d="M10 40c0-13 10-22 22-22s22 9 22 22v8H10z"/><path d="M24 26l4 6M34 24l4 6M44 30l3 5"/>',
+  drink: '<path d="M20 10h24v44a4 4 0 0 1-4 4H24a4 4 0 0 1-4-4z"/><path d="M20 22h24M20 42h24"/>',
+  dairy: '<path d="M22 12h20l7 11v31H15V23z"/><path d="M15 23h34M26 34h12v10H26z"/>',
+  porridge: '<path d="M8 30h48c0 15-10 24-24 24S8 45 8 30z"/><path d="M22 20c-3-4 3-6 0-10M32 20c-3-4 3-6 0-10M42 20c-3-4 3-6 0-10"/>',
+  canned: '<ellipse cx="32" cy="16" rx="18" ry="6"/><path d="M14 16v32c0 3 8 6 18 6s18-3 18-6V16"/><path d="M14 32c0 3 8 6 18 6s18-3 18-6"/>',
+  sauce: '<path d="M27 8h10v10l7 9v27H20V27l7-9z"/><path d="M20 38h24"/>',
+  alcohol: '<path d="M18 10h28l-2 20c-1 7-6 11-12 11s-11-4-12-11z"/><path d="M32 41v14M22 55h20"/>',
+  other: '<circle cx="32" cy="32" r="20"/><circle cx="32" cy="32" r="11"/><path d="M32 12v-4M32 56v-4"/>',
+};
 function productFigure(src, report) {
   const form = src.form || report.form || "봉지라면";
-  const ill = window.RamenThumbs.illustration(Object.assign({ form, broth: report.cook === "국물", spiciness: report.spiciness, name: report.name }, src));
+  let ill = window.RamenThumbs.illustration(Object.assign({ form, broth: report.cook === "국물", spiciness: report.spiciness, name: report.name }, src));
+  if (notRamen(src)) {
+    const cat = window.RamenCategories.of(src);
+    ill = { svg: `<svg viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${CAT_ICON[cat] || CAT_ICON.other}</svg>`, label: "", style: { kind: "", hot: false, cup: false } };
+  }
   const s = ill.style;
   const urls = imageCandidates(src);
   const offPage = src.barcode ? `https://world.openfoodfacts.org/product/${encodeURIComponent(src.barcode)}` : "https://world.openfoodfacts.org/";
@@ -1478,6 +1541,7 @@ function renderDiary() {
       ${picked.map(mealCard).join("") || `<div class="empty">${t("기록 없음")}</div>`}`;
   } else {
     body = `
+      ${quickFoodsHtml()}
       <label class="field">${t("식사")}</label>
       <div class="chips meals" id="add-meal">
         ${MEAL_NAMES.map((name) => `<button class="choice ${state.profile.meal === name ? "on" : ""}" data-meal="${name}">${tv(name)}</button>`).join("")}
@@ -1498,6 +1562,7 @@ function renderDiary() {
     </div>
     ${body}`;
   C.bindReport();
+  bindQuick();
   if ($("recent")) $("recent").onclick = (event) => { const chip = event.target.closest("[data-recent]"); if (chip) addRecent(Number(chip.dataset.recent)); };
   $("diary-tabs").onclick = (event) => {
     const button = event.target.closest("button");
@@ -3110,12 +3175,42 @@ function mergeSync(data) {
   return result;
 }
 
-async function importSync(file) {
+// 내 데이터 백업(드로어): 직접 등록·OCR 보정 상품, 식단, 별점·메모, 기피성분·기준 설정. 사진·외부(OFF) 캐시는 빼서 파일을 작게 둔다.
+async function backupMine() {
+  const x = window.RamenGenesis ? await window.RamenGenesis.buildExtra() : { meals: meals() };
+  const data = {
+    app: "ramen-sync", v: 2, kind: "mine", saved: new Date().toISOString(),
+    profile: state.profile, custom: loadJSON(STORE.custom, []), barcodes: loadJSON(STORE.barcodes, {}), ocrLearn: loadJSON(STORE.learn, null),
+    meals: x.meals, tombs: x.tombs, reviews: x.reviews || (N.reviews.exportData ? N.reviews.exportData() : []), evo: x.evo,
+  };
+  const url = URL.createObjectURL(new Blob([JSON.stringify(data)], { type: "application/json" }));
+  const a = document.createElement("a");
+  a.href = url; a.download = `foodscan-backup-${todayStr()}.json`; a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  C.markBackup();
+  toast(t("백업 파일을 저장했습니다. 식단 {m} · 내 DB {a} · 별점·메모 {r}", { m: (data.meals || []).length, a: data.custom.length, r: (data.reviews || []).length }));
+}
+function restoreMine() {
+  const input = document.createElement("input");
+  input.type = "file"; input.accept = "application/json,.json";
+  input.onchange = () => { if (input.files[0]) importSync(input.files[0], { confirm: true, profile: true }); };
+  input.click();
+}
+async function importSync(file, opts) {
+  opts = opts || {};
   try {
     const data = JSON.parse(await file.text());
     // 동기화 파일과 전체 백업 파일 둘 다 받는다(백업이면 식단·프로필은 건드리지 않는다).
     if (!data || (data.app !== "ramen-sync" && data.app !== "ramen-health")) throw new Error();
     const { data: safe, skipped } = C.cleanBackup(data);
+    if (opts.confirm && !confirm(t("백업 파일을 지금 기록에 합칠까요?\n식단 {m} · 내 DB {a} · 별점·메모 {r}\n같은 항목은 중복 없이 합치고, 겹치면 더 최근 것만 갱신합니다. 지금 기록은 지우지 않습니다.", { m: (safe.meals || []).length, a: (safe.custom || []).length, r: (safe.reviews || []).length }))) return;
+    if (opts.profile && safe.profile) {
+      const mine = state.profile, bp = safe.profile;
+      mine.allergies = [...new Set([...(mine.allergies || []), ...(bp.allergies || [])])];   // 기피성분은 합집합
+      const diff = ["sex", "age", "condition", "meal"].some((k) => bp[k] && bp[k] !== mine[k]);
+      if (diff && confirm(t("기준 설정(성별·나이·건강 상태)도 백업 값으로 바꿀까요? 취소하면 지금 설정을 유지합니다."))) for (const k of ["sex", "age", "condition", "meal"]) if (bp[k]) mine[k] = bp[k];
+      saveProfile();
+    }
     const merged = Object.assign({}, data, { meals: safe.meals, custom: safe.custom, reviews: safe.reviews, barcodes: safe.barcodes, ocrLearn: safe.ocrLearn, evo: safe.evo });
     const r = mergeSync(merged);
     const g = window.RamenGenesis ? await window.RamenGenesis.mergeExtra(merged) : { meals: 0, photos: 0 };
@@ -3124,7 +3219,7 @@ async function importSync(file) {
     rebuildItems();
     if (state.view === "diary") renderDiary(); else renderSettings();
   } catch (error) {
-    toast(t("라면 앱 동기화 파일이 아닙니다."));
+    toast(t("식단스캔 백업·동기화 파일이 아닙니다."));
   }
 }
 
@@ -3168,6 +3263,8 @@ window.RamenUI.bind({
   cameraOk: () => cameraSupported(),
   dataPanel: () => dataPanel("sd-dm"),
   dataBind: () => dataBind("sd-dm"),
+  backup: () => backupMine().catch(() => toast(t("처리하지 못했습니다. 다시 시도해 주세요."))),
+  restore: restoreMine,
   toggleLang, toggleTheme,
   notice: () => showNotice(true),
   redetect: redetectRegion,

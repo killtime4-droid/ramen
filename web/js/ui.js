@@ -101,6 +101,8 @@
       ${row("sd-notice", "info", T("주의 사항 다시 보기"), "")}
       ${row("sd-region", "pin", T("기기 지역으로 다시 맞추기"), "")}
       ${row("sd-sync", "sync", T("통합 동기화"), "")}
+      ${H.backup ? row("sd-backup", "share", T("데이터 백업(내보내기)"), "") : ""}
+      ${H.restore ? row("sd-restore", "sync", T("데이터 복원(불러오기)"), "") : ""}
       <div class="sd-sec">${esc(T("DB 자동 업데이트"))}</div>
       ${H.updPanel ? H.updPanel() : ""}
       <div class="sd-sec">${esc(T("데이터 관리"))}</div>
@@ -120,6 +122,8 @@
     $("sd-notice").onclick = () => { closeAll(); H.notice(); };
     $("sd-region").onclick = () => { closeAll(); H.redetect(); };
     $("sd-sync").onclick = () => { closeAll(); H.go("settings"); };
+    if ($("sd-backup")) $("sd-backup").onclick = () => H.backup();
+    if ($("sd-restore")) $("sd-restore").onclick = () => { closeAll(); H.restore(); };
     if (H.dataBind) H.dataBind();
     $("sd-health").onclick = () => { closeAll(); H.health(); };
     if (H.updBind) H.updBind((r) => { if (!r) paintSide(); });

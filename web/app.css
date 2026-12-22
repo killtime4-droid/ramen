@@ -1090,3 +1090,15 @@ button.src.cat.mcat { display: inline-block; width: auto; min-height: 0; margin:
 .off-bar .sub { min-width: 0; overflow-wrap: anywhere; }
 .off-bar button.linkbtn { width: auto; min-height: 32px; margin: 0; padding: 0 6px; font-size: 12px; }
 .off-bar button:disabled { opacity: .5; }
+
+/* ---------- 최근 본 · 자주 먹는 식품 (조용한 한 줄) ---------- */
+.qf { margin: 6px 0 2px; }
+.qf-row { display: flex; align-items: center; gap: 8px; min-width: 0; margin: 4px 0; }
+.qf-row > .sub { flex: none; font-size: 11px; }
+.qf-list { display: flex; gap: 6px; overflow-x: auto; min-width: 0; scrollbar-width: none; }
+.qf-list::-webkit-scrollbar { display: none; }
+.qf-chip { display: inline-flex; flex: none; align-items: stretch; border: 1px solid var(--line); border-radius: 999px; overflow: hidden; max-width: 190px; }
+.qf-open { border: 0; background: transparent; color: var(--ink); font-size: 12px; padding: 0 8px 0 10px; height: 28px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.qf-add { border: 0; border-left: 1px solid var(--line); background: transparent; color: var(--muted); width: 28px; height: 28px; font-size: 15px; line-height: 1; padding: 0; }
+.qf-add.done { color: var(--ink); }
+[hidden].qf { display: none; }

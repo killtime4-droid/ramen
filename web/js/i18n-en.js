@@ -565,3 +565,13 @@ Object.assign(window.RAMEN_EN = window.RAMEN_EN || {}, {
   "오픈푸드DB · {c} · {n}개 보관": "Open Food Facts · {c} · {n} saved", "‘{q}’ 더 찾기": "More for ‘{q}’", "‘{q}’ 오픈푸드DB에서 찾기": "Find ‘{q}’ on Open Food Facts",
   "오픈푸드DB에서도 찾지 못했습니다. 사진·바코드로 직접 등록해 보세요.": "Not on Open Food Facts either. Try registering it with a photo or barcode.",
 });
+
+Object.assign(window.RAMEN_EN = window.RAMEN_EN || {}, {
+  "오프라인 모드 · 기기 저장 DB 사용 중": "Offline mode · using the DB saved on this device",
+  "데이터 백업(내보내기)": "Back up my data (export)", "데이터 복원(불러오기)": "Restore my data (import)",
+  "백업 파일을 저장했습니다. 식단 {m} · 내 DB {a} · 별점·메모 {r}": "Backup saved. Meals {m} · My DB {a} · Ratings & notes {r}",
+  "백업 파일을 지금 기록에 합칠까요?\n식단 {m} · 내 DB {a} · 별점·메모 {r}\n같은 항목은 중복 없이 합치고, 겹치면 더 최근 것만 갱신합니다. 지금 기록은 지우지 않습니다.": "Merge this backup into your current data?\nMeals {m} · My DB {a} · Ratings & notes {r}\nDuplicates are merged; if both exist, only the newer one is updated. Nothing you have now is deleted.",
+  "기준 설정(성별·나이·건강 상태)도 백업 값으로 바꿀까요? 취소하면 지금 설정을 유지합니다.": "Also replace your profile settings (sex, age, health condition) with the backup's? Cancel keeps your current settings.",
+  "식단스캔 백업·동기화 파일이 아닙니다.": "This is not a FoodScan backup or sync file.",
+  "최근 본": "Recently viewed", "자주 먹는": "Often eaten", "오늘 식단에 추가": "Add to today's meals",
+});
