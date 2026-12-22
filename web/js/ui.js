@@ -104,7 +104,7 @@
       ${H.updPanel ? H.updPanel() : ""}
       <div class="sd-sec">${esc(T("데이터 관리"))}</div>
       ${H.dataPanel ? H.dataPanel() : ""}
-      <p class="sd-ver">${esc(H.versionLine())}</p>`;
+      <button type="button" class="sd-ver" id="sd-health" aria-haspopup="dialog">${esc(H.versionLine())}</button>`;
   }
   function paintSide() {
     const body = document.querySelector(".sd-body");
@@ -120,6 +120,7 @@
     $("sd-region").onclick = () => { closeAll(); H.redetect(); };
     $("sd-sync").onclick = () => { closeAll(); H.go("settings"); };
     if (H.dataBind) H.dataBind();
+    $("sd-health").onclick = () => { closeAll(); H.health(); };
     if (H.updBind) H.updBind((r) => { if (!r) paintSide(); });
   }
   function openSide() {

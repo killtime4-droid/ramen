@@ -47,14 +47,17 @@
     const brand = String(p.brands || "").split(",")[0].trim();
     const serving = Number(p.serving_quantity) || 0;
     const quantity = Number(p.product_quantity) || 0;
-    // 라면은 보통 1봉지가 1회 제공량이다. 묶음 상품(600g 같은)은 무게를 비워 두고 사용자가 고치게 한다.
-    const weight = serving || (quantity > 0 && quantity <= 300 ? quantity : 0);
+    // 라면은 보통 1봉지가 1개 총량이다. 1회 제공량이 포장 총량보다 많이 작으면(예: 1/2봉지) 총량을 쓴다.
+    // 묶음 상품(600g 같은)은 1회 제공량을 쓰고, 둘 다 없으면 무게를 비워 사용자가 고치게 한다.
+    const single = quantity > 0 && quantity <= 300;
+    const weight = serving && (!single || serving >= quantity * 0.8) ? serving : (single ? quantity : serving);
     const pick = (key, toMg) => {
       const per = n[`${key}_serving`];
       const per100 = n[`${key}_100g`];
       let value = null;
-      if (per != null && serving) value = Number(per);
-      else if (per100 != null && weight) value = Number(per100) * weight / 100;
+      // 100g 값이 기준(OFF 의 _serving 은 이 값에서 계산되거나 입력이 어긋난 경우가 있다). 총량을 알면 총량으로 환산한다.
+      if (per100 != null && weight) value = Number(per100) * weight / 100;
+      else if (per != null && serving && weight) value = Number(per) * weight / serving;
       else if (per != null) value = Number(per);
       if (value == null || !Number.isFinite(value)) return null;
       return toMg ? Math.round(value * 1000) : round1(value);
@@ -75,8 +78,15 @@
       trans: pick("trans-fat"), chol: pick("cholesterol", true), pro: pick("proteins"), fiber: pick("fiber"),
     };
     const hasNumbers = nutrition.kcal != null || nutrition.na != null;
-    const basis = !hasNumbers ? T("영양성분이 등록되어 있지 않음")
-      : serving ? T("1회 제공량 {g}g 기준", { g: serving })
+    // 교차 검증: 라면 1개로는 말이 안 되는 값은 '확인 필요'로 알려 사용자가 포장과 대조하게 한다.
+    const warns = [];
+    if (nutrition.na != null && (nutrition.na < 100 || nutrition.na > 4500)) warns.push(T("나트륨 {n}mg", { n: nutrition.na }));
+    if (nutrition.kcal != null && (nutrition.kcal < 100 || nutrition.kcal > 1200)) warns.push(T("열량 {n}kcal", { n: nutrition.kcal }));
+    const per100Raw = n["energy-kcal_100g"], perRaw = n["energy-kcal_serving"];
+    if (weight && Math.abs(weight - 100) > 15 && per100Raw != null && perRaw != null && Math.abs(Number(per100Raw) - Number(perRaw)) < 1 && serving) warns.push(T("1회 제공량 값이 100g 값과 같음"));
+    if (!weight) warns.push(T("총 무게를 몰라 환산하지 못함"));
+    const warn = warns.length ? T("확인 필요 · {w} · 포장의 영양정보와 비교해 주세요", { w: warns.join(", ") }) : "";
+    const basis = !hasNumbers ? (!weight && (n["energy-kcal_100g"] != null || n["sodium_100g"] != null) ? T("총 무게를 몰라 환산하지 못함") : T("영양성분이 등록되어 있지 않음"))
       : weight ? T("100g당 값을 내용량 {g}g으로 환산", { g: weight })
       : T("기준 무게를 몰라 100g/1회 값 그대로");
     // 제품 사진(앞면): 작은 것 우선, 없으면 큰 것. https 만 쓴다.
@@ -84,6 +94,7 @@
     return {
       hasNumbers,
       basis,
+      warn,
       draft: {
         name, brand, image,
         form: /컵|사발|cup|bowl/i.test(`${name} ${p.quantity || ""}`) ? "컵라면" : "봉지라면",
@@ -116,18 +127,22 @@
   let progressCb = null;
   let progressTag = "";
 
-  async function getWorker(onProgress) {
+  const workers = {};   // 언어 조합별 워커 캐시 (기본 kor+eng, 일부 나라는 해당 언어를 지연 추가)
+  async function getWorker(onProgress, extra) {
     progressCb = onProgress || null;
-    if (worker) return worker;
+    const langs = ["kor", "eng"].concat(extra && !["kor", "eng"].includes(extra) ? [extra] : []);
+    const key = langs.join("+");
+    if (workers[key]) return workers[key];
     const Tess = await loadTesseract();   // (T 는 번역 함수라서 이름을 겹치지 않게 한다)
-    worker = await Tess.createWorker(["kor", "eng"], 1, {
+    const made = await Tess.createWorker(langs, 1, {
       logger: (m) => {
         if (!progressCb || !m) return;
         if (m.status === "recognizing text") progressCb(`${progressTag}${T("글자 읽는 중 {p}%", { p: Math.round((m.progress || 0) * 100) })}`);
         else if (/loading|download/i.test(m.status || "")) progressCb(T("인식 데이터 준비 {p}% (최초 1회)", { p: Math.round((m.progress || 0) * 100) }));
       },
     });
-    return worker;
+    workers[key] = made;
+    return made;
   }
 
   // 흑백·대비를 올리고 긴 변을 약 2000px로 맞춘다. 작은 표 글씨가 잘 읽힌다.
@@ -230,7 +245,7 @@
     const enough = opts.enough == null ? Infinity : opts.enough;
     const maxPasses = Math.max(1, opts.maxPasses || 4);                 // 재시도 상한(기본 전체)
     const deadline = opts.deadline ? performance.now() + opts.deadline : Infinity;   // 이 시각 이후엔 재시도를 시작하지 않는다
-    const w = await getWorker(onProgress);
+    const w = await getWorker(onProgress, opts.lang);
     const base = prepare(img);
     const angle = estimateSkew(base);
     const width = base.width;
@@ -275,6 +290,7 @@
       .replace(/[！-～]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0))
       .replace(/([가-힣])[ \t]+(?=[가-힣])/g, "$1")          // '나 트 륨' → '나트륨'
       .replace(/(\d)[ \t]*[,.][ \t]*(\d{3})(?!\d)/g, "$1,$2")  // '1. 790' → '1,790'
+      .replace(/(\d{1,2})[ \t]+(\d{3})(?=[ \t]*mg)/gi, "$1,$2")  // '1 790mg' → '1,790mg'
       .replace(/(\d)[Oo]/g, "$10").replace(/[Oo](\d)/g, "0$1")
       .replace(/(\d)\s*(?:rng|mq|m9|rnq|mgj)/gi, "$1mg")
       .replace(/\s*[|]\s*/g, " ");
@@ -301,15 +317,25 @@
 
   function toNumber(raw) {
     let s = String(raw).replace(/[.,]$/, "");
-    if (/^\d{1,2},\d{3}$/.test(s)) s = s.replace(",", "");
+    if (/^\d{1,3},\d{3}$/.test(s)) s = s.replace(",", "");
     const n = Number(s.replace(/,/g, "."));
     return Number.isFinite(n) ? n : null;
   }
 
   // 항목 이름 뒤 같은 줄에서 양과 %를 꺼낸다.
+  // 같은 항목 이름이 여러 번 나와도('나트륨 30% 저감' 같은 문구) 숫자가 읽히는 첫 줄을 쓴다.
   function readLine(text, key, re, ctx) {
-    const m = (re || KEYS[key]).exec(text);
-    if (!m) return null;
+    const src = re || KEYS[key];
+    const g = new RegExp(src.source, src.flags.replace("g", "") + "g");
+    let m;
+    while ((m = g.exec(text))) {
+      const v = readAt(text, key, m, ctx);
+      if (v != null) return v;
+      if (m[0] === "") g.lastIndex += 1;
+    }
+    return null;
+  }
+  function readAt(text, key, m, ctx) {
     const start = m.index + m[0].length;
     const end = text.indexOf("\n", start);
     const rest = text.slice(start, end < 0 ? undefined : end);
@@ -317,7 +343,8 @@
     if (!tokens.length) return null;
     const first = tokens[0];
     if (first[2] === "%") return null;
-    const raw = first[1];
+    // 나트륨·콜레스테롤: '1,7909'(mg 의 g 가 9 로 읽힘)처럼 천 단위 3자리 뒤에 붙은 1~2글자는 단위 찌꺼기다.
+    const raw = UNIT[key] === "mg" ? first[1].replace(/^(\d{1,3},\d{3})\d{1,2}$/, "$1") : first[1];
     if (ctx) ctx.raws[key] = raw;
     let pct = null;
     const pctToken = tokens.slice(1).find((tk) => tk[2] === "%") || (tokens.length > 1 ? tokens[tokens.length - 1] : null);
@@ -330,6 +357,7 @@
     for (let cut = 0; cut <= 2; cut += 1) {
       const s = cut ? raw.slice(0, -cut) : raw;
       if (!/\d$/.test(s.replace(/[.,]$/, ""))) continue;
+      if (UNIT[key] === "mg" && /,\d{1,2}$/.test(s)) continue;   // '1,79' 처럼 잘린 천 단위는 후보에서 뺀다
       const n = toNumber(s);
       if (n != null) candidates.push(n);
     }

@@ -91,7 +91,7 @@
   }
 
   const coreOnly = (hit, item) => { const b = norm(item.brand); return hit.some((h) => h !== b && !(b && h.length >= 2 && b.includes(h))); };
-  function scoreItem(item, text, brandsInText, wantWeights, kr) {
+  function scoreItem(item, text, brandsInText, wantWeights, want) {
     let best = null;
     const variants = [item.name];
     if (item.name_ko && item.name_ko !== item.name) variants.push(item.name_ko);
@@ -131,7 +131,9 @@
       else if (!coreOnly(hit, item)) score = Math.min(score, 0.45);
       if (conflict) score *= 0.6;
       // 한글이 많이 읽혔거나 국가 설정이 KR이면 한국 제품 우대, 해외 제품은 감점
-      if (kr) score *= item.country === "한국" ? 1.05 : 0.7;
+      if (want) score *= item.country === want ? (item.source === "off" ? 1 : 1.05) : 0.7;
+      // 국내 모드: 같은 이름이면 수출용 해외DB(OFF) 값보다 국내 검증 제품을 앞세운다
+      if (want && item.country === want) score += item.source === "off" || item.custom ? -0.04 : (item.verified ? 0.04 : 0.02);
       if (!best || score > best.score) best = { score: Math.min(1, score), hit };
     }
     return best;
@@ -144,6 +146,7 @@
     if (text.length < 3 || !items || !items.length) return [];
     // 한글 비중이 높거나 호출 쪽이 KR 이라고 알려 주면 한국 제품 쪽으로 보정
     const kr = o.kr === true || (o.kr !== false && hangulCount(text) >= 3);
+    const want = o.country || (kr ? "한국" : null);   // 판별된 포장지 국가(DB의 국가명). 같은 나라 제품을 앞세우고 다른 나라는 감점한다.
     const wantWeights = new Set();
     String(rawText || "").replace(/(\d{2,3})\s*(?:g|그램)/gi, (m, n) => { wantWeights.add(Number(n)); return m; });
     const brandSet = new Set();
@@ -151,7 +154,7 @@
     const brandsInText = new Set([...brandSet].filter((b) => text.includes(b)));
     const byName = new Map();
     for (const item of items) {
-      const r = scoreItem(item, text, new Set([...brandsInText].filter((b) => b !== norm(item.brand))), wantWeights, kr);
+      const r = scoreItem(item, text, new Set([...brandsInText].filter((b) => b !== norm(item.brand))), wantWeights, want);
       if (r && r.score >= (o.min == null ? 0.3 : o.min)) byName.set(item.name, { item, name: item.name, score: r.score, hit: r.hit, learned: false });
     }
     // 학습된 별칭: 예전에 사용자가 "이 글자 = 이 제품"이라고 알려 준 것
@@ -163,7 +166,7 @@
       const item = items.find((it) => it.name === al.to);
       if (!item) continue;
       const cur = byName.get(item.name);
-      const sc = exact ? 0.97 : 0.9;
+      const sc = exact ? (key.length >= 4 ? 0.97 : 0.75) : 0.9;   // 짧은 별칭은 우연히 겹치기 쉬워 확정하지 않는다
       if (!cur || cur.score < sc) byName.set(item.name, { item, name: item.name, score: sc, hit: cur ? cur.hit : [], learned: true });
     }
     return [...byName.values()].sort((a, b) => b.score - a.score || a.name.length - b.name.length).slice(0, o.limit || 6);
@@ -198,5 +201,57 @@
     return { from, inexact, found };
   }
 
-  window.RamenFuzzy = { search, evidence, norm, approx };
+  /* 제품명 공통 정규화: 브랜드·용량·괄호·수식어·영문 표기(Ramyun/Ramen/Noodle/Shin…)를 걷어 낸 핵심 이름.
+     국내판과 해외DB 이름이 달라도("신라면" ↔ "Shin Ramyun" ↔ "신 매운 라면") 같은 제품끼리 비교되게 한다. */
+  const EN_BRAND = { nongshim: "농심", samyang: "삼양", ottogi: "오뚜기", paldo: "팔도", pulmuone: "풀무원", chungjungone: "청정원", daesang: "대상", harim: "하림", cj: "씨제이" };
+  const EN_WORD = [[/ramyeon|ramyun|ramen|ramun|lamyeon/g, "라면"], [/noodles?|nudle/g, "면"], [/spicy|hot/g, "매운"], [/mild/g, "순한"], [/kimchi/g, "김치"], [/seafood/g, "해물"], [/chicken/g, "치킨"], [/beef/g, "소고기"], [/cup/g, "컵"], [/bowl/g, "사발"], [/shin/g, "신"], [/jin/g, "진"], [/neoguri/g, "너구리"], [/buldak/g, "불닭"], [/chapaghetti|jjapaghetti/g, "짜파게티"], [/ansung|anseong/g, "안성"]];
+  function core(name, brand) {
+    let t = String(name || "").normalize("NFKC").toLowerCase().replace(/\([^)]*\)/g, " ").replace(/\d+(?:[.,]\d+)?\s*(?:g|ml|kcal|mg|그램|개입|입)/g, " ");
+    for (const [en, ko] of Object.entries(EN_BRAND)) t = t.split(en).join(ko);
+    for (const [re, ko] of EN_WORD) t = t.replace(re, ko);
+    t = t.replace(/[^0-9a-z가-힣]/g, "");
+    const b = norm(brand);
+    if (b) t = t.split(b).join("");
+    for (const ko of Object.values(EN_BRAND)) t = t.split(ko).join("");
+    for (const g of [...GENERIC].filter((x) => x.length >= 1).sort((x, y) => y.length - x.length)) { if (g.length >= 2 && t.length > g.length) t = t.split(g).join(""); }
+    return t.replace(/\d+/g, "");
+  }
+  function brandKo(text) {
+    const l = String(text || "").toLowerCase();
+    for (const [en, ko] of Object.entries(EN_BRAND)) if (l.includes(en)) return ko;
+    return "";
+  }
+  /* ---------- 포장지 국가 자동 판별 ----------
+     1순위 바코드 앞 3자리(GS1 접두어), 2순위 읽힌 글자의 고유 문자·키워드. 결과 country 는 DB 의 국가명이다.
+     영문만 읽히면 어느 나라인지 알 수 없어(weak) 앱 국가 설정에 맡긴다. */
+  const BAR = [[880, 880, "한국"], [450, 459, "일본"], [490, 499, "일본"], [690, 699, "중국"], [893, 893, "베트남"], [885, 885, "태국"], [899, 899, "인도네시아"], [0, 139, "미국"], [471, 471, "대만"], [955, 955, "말레이시아"], [888, 888, "싱가포르"], [890, 890, "인도"]];
+  const CODE = { 한국: "KR", 일본: "JP", 중국: "CN", 베트남: "VN", 태국: "TH", 인도네시아: "ID", 미국: "US", 대만: "TW", 말레이시아: "MY", 싱가포르: "SG", 인도: "IN" };
+  function countryFromBarcode(code) {
+    let c = String(code || "").replace(/\D/g, "");
+    if (c.length === 12) c = `0${c}`;
+    if (c.length < 8) return "";
+    const p = Number(c.slice(0, 3));
+    const hit = BAR.find(([a, b]) => p >= a && p <= b);
+    return hit ? hit[2] : "";
+  }
+  const VI_MARK = /[ăâđêôơưĂÂĐÊÔƠƯạảãấầẩẫậắằẳẵặẹẻẽếềểễệỉịọỏốồổỗộớờởỡợụủứừửữựỳỵỷỹ]/g;
+  const VI_WORD = /\b(?:mì|phở|hảo hảo|omachi|vifon|khối lượng tịnh|thành phần|giá trị dinh dưỡng)\b/i;
+  const TRAD = /[麵體營養與為鹽鈉質熱減隻個業標示滿]/;
+  function detectCountry(text, barcode) {
+    const byCode = countryFromBarcode(barcode);
+    if (byCode) return { country: byCode, code: CODE[byCode] || "", by: "barcode" };
+    const t = String(text || "").normalize("NFC");
+    const n = (re) => (t.match(re) || []).length;
+    const thai = n(/[\u0E00-\u0E7F]/g), kana = n(/[\u3040-\u30FF]/g), hangul = n(/[가-힣]/g), han = n(/[\u4E00-\u9FFF]/g);
+    const vi = n(VI_MARK);
+    let country = "";
+    if (thai >= 3) country = "태국";
+    else if (kana >= 2) country = "일본";
+    else if (vi >= 2 || VI_WORD.test(t)) country = "베트남";
+    else if (hangul >= 3) country = "한국";
+    else if (han >= 4) country = TRAD.test(t) ? "대만" : "중국";
+    if (country) return { country, code: CODE[country], by: "text" };
+    return { country: "", code: /[a-z]{4,}/i.test(t) ? "GLOBAL" : "", by: "text", weak: true };
+  }
+  window.RamenFuzzy = { search, evidence, norm, approx, core, brandKo, detectCountry, countryFromBarcode };
 })();

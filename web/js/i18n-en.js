@@ -477,3 +477,34 @@ Object.assign(window.RAMEN_EN = window.RAMEN_EN || {}, {
   "기준 탭에서 기피 성분을 먼저 선택하세요.": "Pick ingredients to avoid in the Profile tab first.",
   "최근 먹은 라면 · 탭하면 오늘에 추가": "Recently eaten · tap to add to today", "오늘 식단에 추가: {n}": "Added to today: {n}",
 });
+Object.assign(window.RAMEN_EN = window.RAMEN_EN || {}, {
+ "시스템 상태": "System status",
+ "확인 중": "Checking",
+ "캐시만 재정비": "Refresh cache only",
+ "식단·별점·메모는 건드리지 않습니다. 브라우저 데이터를 지우면 두 저장본이 함께 사라지니 백업 파일을 남겨 두세요.": "Meals, ratings and notes are not touched. Clearing browser data erases both copies, so keep a backup file.",
+ "캐시를 새로 받았습니다. 다시 엽니다.": "Cache refreshed. Reopening.",
+ "새 파일을 받지 못했습니다. 연결을 확인해 주세요. 기존 캐시는 그대로입니다.": "Could not download. Check your connection. The existing cache is unchanged.",
+ "앱 버전": "App version",
+ "내장 DB": "Built-in DB",
+ "DB 업데이트": "DB updated",
+ "이중 저장 일치": "Copies match",
+ "서비스 워커 캐시": "Service worker cache",
+ "최근 7일 오류": "Errors (7 days)",
+ "정상": "OK",
+ "사용 안 함": "Not in use",
+ "저장본에서 내 기록을 복구했습니다.": "Your records were restored from the saved copy."
+});
+
+Object.assign(window.RAMEN_EN = window.RAMEN_EN || {}, {
+  "나트륨 {n}mg": "sodium {n}mg",
+  "열량 {n}kcal": "calories {n}kcal",
+  "1회 제공량 값이 100g 값과 같음": "per-serving value equals the per-100g value",
+  "총 무게를 몰라 환산하지 못함": "total weight unknown, not converted",
+  "확인 필요 · {w} · 포장의 영양정보와 비교해 주세요": "Check needed · {w} · compare with the package label",
+  "글자가 짧거나 흐려 확신이 낮습니다. 맞는 제품이 없으면 제품명이 보이게 다시 촬영하거나 직접 검색해 주세요.": "Low confidence: the text was short or blurry. If none match, retake the photo with the product name visible or search manually.",
+});
+
+Object.assign(window.RAMEN_EN = window.RAMEN_EN || {}, {
+  "해외판(수출용) 값이 검색되었습니다. 국내에서 파는 제품이라면 아래 국내판을 선택해 주세요.": "An overseas (export) edition was found. If you bought it in Korea, pick the domestic edition below.",
+  "해외판 기준 · 국내 제품과 다를 수 있음": "Overseas edition values · may differ from the domestic product",
+});

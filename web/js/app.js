@@ -17,9 +17,9 @@ const STORE = {
   aiUse: "ramen-ai-use",       // { day, count } 이 휴대폰의 하루 AI 호출 수
 };
 // 앱 버전: version.json 과 다르면 묵은 캐시를 버리고 새로 받는다. 배포할 때 version.json·sw.js 와 같이 올린다.
-const APP_VERSION = "2027.01.01-gen13";
+const APP_VERSION = "2027.01.02-gen14";
 // sw.js 의 CACHE 번호와 같게 올린다. 드로어 하단에 v4.0 처럼 보인다.
-const CACHE_NO = 41;
+const CACHE_NO = 42;
 const CFG = window.RAMEN_CONFIG || {};
 // 기기 지역: 첫 실행에서만 감지해 저장하고, 국가별 1일 나트륨 기준을 엔진에 연결한다(사용자가 바꾼 값이 항상 우선).
 const Region = window.RamenRegion || null;
@@ -40,6 +40,10 @@ const MEAL_NAMES = ["아침", "점심", "저녁", "간식", "야식"];
 
 // 저장된 값이 깨졌으면 state 를 만들기 전에 따로 보관하고 기본값으로 시작한다.
 const brokenKeys = C.sanitize();
+const V = window.RamenVault;                 // 이중 저장 · 마이그레이션 · 상태 진단
+const hadKeys = V.presence();                // 되살릴지 판단용: 앱이 쓰기 전에 잰다
+V.upgrade(defaultProfile());
+V.watchReviews(N.reviews);
 
 const state = {
   base: null,            // data/ramen.json
@@ -74,7 +78,7 @@ function loadJSON(key, fallback) {
 }
 let quotaWarned = false;
 function saveJSON(key, value) {
-  try { localStorage.setItem(key, JSON.stringify(value)); return true; }
+  try { localStorage.setItem(key, JSON.stringify(value)); if (key === STORE.meals || key === STORE.profile) V.mirror(); return true; }
   catch (error) {
     // 저장 공간이 가득 차도 앱이 멈추지 않게 한다(화면 값은 유지, 안내만 한 번).
     if (!quotaWarned) { quotaWarned = true; try { toast(t("저장 공간이 부족합니다. 설정에서 백업 후 정리하세요.")); } catch (_) {} setTimeout(() => { quotaWarned = false; }, 15000); }
@@ -917,6 +921,7 @@ function renderDetail() {
         ${logged ? `<span class="badge ok">${esc(t("{meal} 기록됨", { meal: tv(logged.category) }))}</span>` : ""}
         ${srcBadge(src)}${auditBadges(src)}
       </div>
+      ${src.source === "off" ? `<div class="src-warn">${t("해외판 기준 · 국내 제품과 다를 수 있음")}</div>` : ""}
       ${src._audit && src._audit.check ? `<div class="warnbox" style="margin:8px 0 0">${t("확인 필요")} · ${esc(src._audit.reasons.join(" · "))}${src.verified === false ? `<br><button type="button" class="linkbtn" id="fix-values">${t("값 수정·제보 (저장하면 확인 완료)")}</button>` : ""}</div>` : ""}
       ${src.verified === true && src.vsrc ? `<p class="vtag">${t(VSRC_TEXT[src.vsrc] || "검증됨")}</p>` : ""}
       ${src._audit && src._audit.converted ? `<div class="tip" style="margin:8px 0 0">${t("100g 기준 값으로 보여 {w}g 1개 기준으로 환산했습니다.", { w: Math.round(src.weight) })}</div>` : ""}
@@ -1688,13 +1693,27 @@ async function analyzePhoto(file) {
 /* ---------- 앞면 사진: 로컬 DB 후보 ---------- */
 const OCR_LIMIT_MS = 12000;   // OCR 전체 상한
 const NA_OK = [100, 4500];    // 라면 1개 나트륨(mg) 정상 범위
-const FUZZY_OK = 0.55;   // 이 일치도 이상이면 외부 조회 전에 후보 카드를 먼저 보여 준다
+const FUZZY_OK = 0.55;
+const FUZZY_LOW = 0.4;    // 이 이상 FUZZY_OK 미만이면 "확신 낮음" 후보 카드(2~3개)와 재촬영·검색 안내를 보여 준다   // 이 일치도 이상이면 외부 조회 전에 후보 카드를 먼저 보여 준다
 // 국가 설정이 한국이면 true, 아니면 undefined(글자의 한글 비중으로 자동 판단)
+// 포장지 국가: 바코드 앞자리 → 글자 문자 → (판별 못 하면) 앱 국가 설정. DB 의 국가명을 돌려준다(없으면 "").
+function originCountry(text, code, strict) {
+  try { const d = window.RamenFuzzy.detectCountry(text, code); if (d.country) return d.country; } catch (_) { /* 판별 실패는 앱 국가로 */ }
+  if (strict) return "";   // 이름 검색: 영문뿐이라 판별 못 하면 나라를 정하지 않는다
+  try { return window.RamenRegion ? window.RamenRegion.homeCountry() : ""; } catch (_) { return ""; }
+}
+function ocrExtraLang(code) {
+  try {
+    const d = window.RamenFuzzy.detectCountry("", code);
+    if (d.by !== "barcode") return "";
+    return { 일본: "jpn", 태국: "tha", 중국: "chi_sim", 대만: "chi_tra", 베트남: "vie" }[d.country] || "";
+  } catch (_) { return ""; }
+}
 function regionIsKr() { try { return Region && Region.current().code === "KR" ? true : undefined; } catch (_) { return undefined; } }
 function aliasList() { try { return window.RamenEvolution ? window.RamenEvolution.aliases() : []; } catch (_) { return []; } }
 function fuzzyConfident(text) {
   try {
-    const top = window.RamenFuzzy && window.RamenFuzzy.search(state.items, text, { aliases: aliasList(), limit: 1, kr: regionIsKr() })[0];
+    const top = window.RamenFuzzy && window.RamenFuzzy.search(state.items, text, { aliases: aliasList(), limit: 1, kr: regionIsKr(), country: originCountry(text, "", true) })[0];
     return !!top && top.score >= FUZZY_OK;
   } catch (_) { return false; }
 }
@@ -1726,12 +1745,29 @@ function ocrTextBox(text, code) {
   const line = `<p class="ocr-line">${t("읽힌 텍스트")}: ${esc(shown.slice(0, 60) || t("없음"))}${shown.length > 60 ? "…" : ""} · ${code ? `${t("바코드 번호")} ${esc(code)}` : t("바코드 미감지")}</p>`;
   return line + `<details class="ocr-raw"><summary>${t("인식된 텍스트")}</summary><pre>${esc(shown || t("인식된 글자가 없습니다."))}</pre></details>`;
 }
+// 국내 모드에서 해외DB(수출용) 값이 나오려 할 때: 같은 브랜드·무게·형태의 국내 검증 제품을 후보로 먼저 보여 준다.
+function krAlternatives(name, brand, weight, form, country) {
+  country = country || originCountry("", "");
+  if (!country || !weight || !window.RamenFuzzy) return [];
+  const F = window.RamenFuzzy;
+  const label = `${brand || ""} ${name || ""}`.toLowerCase();
+  const koBrand = F.brandKo(label);
+  // 같은 브랜드 · 비슷한 무게(±3g) · 같은 형태의 국내 검증 제품(수출용 해외DB·내 항목 제외)
+  const pool = state.items.filter((it) => it.country === country && it.source !== "off" && !it.custom && it.brand && (label.includes(String(it.brand).toLowerCase()) || koBrand === it.brand) && (!form || it.form === form) && Math.abs((it.weight || 0) - weight) <= 3);
+  if (!pool.length) return [];
+  // 이름 비교: 공통 정규화(F.core) 뒤 글자 2개 조각(bigram) 겹침
+  const grams = (s) => { const set = new Set(); for (let i = 0; i + 1 < s.length; i += 1) set.add(s.slice(i, i + 2)); if (s.length === 1) set.add(s); return set; };
+  const want = grams(F.core(name, brand));
+  const dice = (it) => { const g = grams(F.core(it.name, it.brand)); if (!g.size || !want.size) return 0; let k = 0; g.forEach((x) => { if (want.has(x)) k += 1; }); return (2 * k) / (g.size + want.size); };
+  return pool.map((it) => ({ item: it, name: it.name, score: Math.min(0.9, 0.6 + dice(it) * 0.3), hit: [], learned: false })).sort((a, b) => b.score - a.score).slice(0, 3);
+}
 function showCandidates(hits, ctx) {
   state.busy = false;
   state.review = null;
   state.linking = null;
   state.fail = null;
-  state.cands = { hits, list: pickCands(hits), ctx, text: ctx.ocrText };
+  const low = !hits[0] || hits[0].score < FUZZY_OK;
+  state.cands = { hits, list: ctx.krNote ? hits.slice(0, 3) : pickCands(hits, low ? FUZZY_LOW : 0.5), ctx, text: ctx.ocrText, low: low && !ctx.krNote };
   render();
   $("main").scrollTop = 0;
 }
@@ -1767,6 +1803,11 @@ async function analyzeImage(img, pendingBarcode) {
     return;
   }
   const linked = code && barcodeLinks()[code];
+  if (linked && findItem(linked) && findItem(linked).source === "off" && !pendingBarcode) {
+    const li = findItem(linked);
+    const alts = krAlternatives(li.name, li.brand, li.weight, li.form, originCountry("", code)).filter((h) => h.name !== linked);
+    if (alts.length) { showCandidates(alts, { img, code, pendingBarcode, base: null, parsed: null, ocrText: "", ocrError: "", ocrPasses: [], krNote: true, skipKr: true, linked }); return; }
+  }
   if (linked && findItem(linked)) {
     setPipe({ barcode: "ok", ocr: "skip", local: "ok", off: "skip", ai: "skip", note: code });
     openKnownProduct(linked, { source: "barcode", barcode: code }, img);
@@ -1788,6 +1829,7 @@ async function analyzeImage(img, pendingBarcode) {
         // 숫자를 충분히 읽었거나, 글자가 로컬 DB 제품과 또렷이 맞으면 더 돌리지 않는다.
         score: (text) => Math.max(window.RamenSources.parseNutrition(text, learned).found, fuzzyConfident(text) ? 5 : 0),
         enough: 5,
+        lang: ocrExtraLang(code),   // 바코드로 일본·태국·중국·대만·베트남이 확인될 때만 해당 언어 추가(최초 1회 내려받기)
         maxPasses: 2,        // 처음 1회 + 재시도 최대 1회
         deadline: 8000,      // 8초가 넘으면 재시도를 건너뛴다
       }),
@@ -1811,10 +1853,10 @@ async function analyzeImage(img, pendingBarcode) {
   let hits = [];
   if (window.RamenFuzzy && ocrText) {
     setPipe({ local: "run", note: "DB에서 이름 찾는 중" });
-    try { hits = window.RamenFuzzy.search(state.items, ocrText, { aliases: aliasList(), limit: 6, kr: regionIsKr() }); } catch (_) { hits = []; }
+    try { hits = window.RamenFuzzy.search(state.items, ocrText, { aliases: aliasList(), limit: 6, kr: regionIsKr(), country: originCountry(ocrText, code, true) }); } catch (_) { hits = []; }
     diagLog(`${t("2순위 로컬 DB 이름 검색")}: ${hits.length ? hits.slice(0, 3).map((h) => `${dn(h.item)} ${Math.round(h.score * 100)}%`).join(", ") : t("없음")}`);
   }
-  if (!pendingBarcode && hits.length && hits[0].score >= FUZZY_OK) {
+  if (!pendingBarcode && hits.length && hits[0].score >= FUZZY_LOW && pickCands(hits, hits[0].score >= FUZZY_OK ? 0.5 : FUZZY_LOW).length) {
     setPipe({ local: "ok", off: "skip", ai: "skip", note: "후보 찾음" });
     showCandidates(hits, { img, code, pendingBarcode, base, parsed, ocrText, ocrError, ocrPasses });
     return;
@@ -1832,8 +1874,12 @@ async function analyzeRest(ctx) {
       const off = await window.RamenSources.lookupOFF(code);
       setPipe({ off: off.found && off.hasNumbers ? "ok" : "miss" });
       if (!(off.found && off.hasNumbers) && window.RamenGenesis) window.RamenGenesis.miss("barcode", code, code);
+      if (off.found && off.hasNumbers && !ctx.skipKr) {
+        const alts = krAlternatives(off.draft.name, off.draft.brand, off.draft.weight, off.draft.form, originCountry(ocrText, code));
+        if (alts.length) { setPipe({ local: "ok", note: "국내판 후보 찾음" }); showCandidates(alts, Object.assign({}, ctx, { code, base, krNote: true, skipKr: true })); return; }
+      }
       if (off.found && off.hasNumbers) {
-        openReview(off.draft, { source: "off", barcode: code, basis: off.basis, img });
+        openReview(off.draft, { source: "off", barcode: code, basis: off.basis, img, error: [off.warn, t("해외판 기준 · 국내 제품과 다를 수 있음")].filter(Boolean).join(" · ") });
         return;
       }
       if (off.found) base = off.draft;
@@ -1910,6 +1956,8 @@ function openReview(draft, meta) {
   state.cands = null;
   state.busy = false;
   state.linking = null;
+  if (state.profile.portion !== 1) { state.profile.portion = 1; saveProfile(); }   // 새 사진 결과는 항상 x1.0·국물 100%로 시작
+  state.keep = 1;
   state.review = Object.assign({ draft: Object.assign({}, draft), orig: Object.assign({}, draft) }, meta);   // orig: 이상치 학습에서 '처음 값'과 비교
   state.cameraMsg = "";
   state.view = "camera";
@@ -2143,6 +2191,8 @@ function renderCamera() {
       <div class="photo-fail photo-cands">
         ${state.photoUrl ? `<img src="${esc(state.photoUrl)}" alt="">` : ""}
         <b>${t("이 제품이 맞나요?")}</b>
+        ${c.ctx && c.ctx.krNote ? `<p>${t("해외판(수출용) 값이 검색되었습니다. 국내에서 파는 제품이라면 아래 국내판을 선택해 주세요.")}</p>` : ""}
+        ${c.low ? `<p>${t("글자가 짧거나 흐려 확신이 낮습니다. 맞는 제품이 없으면 제품명이 보이게 다시 촬영하거나 직접 검색해 주세요.")}</p>` : ""}
         <div class="cand-list">${candCards(c.list)}</div>
         <button class="ghost block" id="cd-none">${t("이 중에 없어요")}</button>
         <button class="ghost block" id="cd-find">${A.icon("list")}${t("직접 검색하기")}</button>
@@ -2269,6 +2319,7 @@ function renderCamera() {
       b.onclick = () => { const h = c.list[Number(b.dataset.i)]; if (h) chooseCandidate(h.name, c.text, c.ctx); };
     });
     if ($("cd-none")) $("cd-none").onclick = async () => {
+      if (c.ctx.linked) { state.cands = null; openKnownProduct(c.ctx.linked, { source: "barcode", barcode: c.ctx.code }, c.ctx.img); return; }
       state.cands = null; state.busy = true; setPipe({ note: "계속 찾는 중" }); renderCamera();
       try { await analyzeRest(Object.assign({}, c.ctx, { hits: c.hits })); }
       catch (error) { photoFail((error && error.message) || t("사진을 분석하지 못했습니다."), { text: c.text, hits: c.hits, img: c.ctx.img, barcode: c.ctx.code }); }
@@ -2359,6 +2410,7 @@ async function dmClearPhotos() {
   try { localStorage.removeItem(NOASK_KEY); } catch (_) { /* 무시 */ }
 }
 async function dmResetAll() {
+  await V.wipe();
   await dmClearPhotos();
   await N.reviews.wipe();
   if (window.RamenAutoUpdate && window.RamenAutoUpdate.reset) await window.RamenAutoUpdate.reset();
@@ -2368,6 +2420,7 @@ async function dmResetAll() {
     keys.forEach((k) => localStorage.removeItem(k));
     sessionStorage.removeItem(NOTICE_SKIP);
   } catch (_) { /* 무시 */ }
+  V.markErased();
   toast(t("모든 로컬 데이터를 초기화했습니다. 잠시 후 처음 상태로 다시 시작합니다."));
   setTimeout(() => location.reload(), 1200);
 }
@@ -2404,6 +2457,7 @@ async function dmRun(kind) {
     await dmResetAll();
     return;
   }
+  await V.flush();
   rebuildItems();
   if (state.view !== "camera") render();
 }
@@ -2734,6 +2788,7 @@ function render() {
   if (state.view !== "camera" && cam.stream) stopCamera();
   if (state.view !== "camera") { state.fail = null; state.busy = false; state.cands = null; }
   closeDrawer();
+  V.close();
   C.closeSheet();
   C.showBar(["list", "detail", "rank"].includes(state.view));
   if (window.RamenUI) window.RamenUI.closeAll();
@@ -2755,6 +2810,7 @@ function render() {
 /* ---------- 새 껍데기(ui.js) 연결 ---------- */
 window.RamenUI.bind({
   t, tv, dn, findItem, meals, brand: dbrand,
+  health: () => V.openHealth(),
   versionLine: () => `v${(CACHE_NO / 10).toFixed(1)} · DB ${(state.base ? state.base.items.length : 0).toLocaleString("en-US")}`,
   updPanel: () => (window.RamenAutoUpdate ? window.RamenAutoUpdate.panel("sd-upd") : ""),
   updBind: (onChange) => (window.RamenAutoUpdate ? window.RamenAutoUpdate.bindPanel("sd-upd", onChange) : null),
@@ -2797,7 +2853,7 @@ async function boot() {
       setTimeout(() => toast(t("라면 목록을 불러오지 못했습니다.")), 300);
     }
   }
-  state.base.barcodes = state.base.barcodes || {};
+  state.base = V.normalizeBase(state.base);
   if (window.RamenAutoUpdate) {
     window.RamenAutoUpdate.bind({
       base: () => state.base,
@@ -2822,7 +2878,14 @@ async function boot() {
   }
   rebuildItems();
   C.bind({ meals: () => meals(), mealName: (m) => A.itemNameOf(m), findItem: (name) => findItem(name), items: () => state.items, ref: () => E.adjustedRef(state.profile.sex, state.profile.age, state.profile.condition), mine: () => new Set(state.profile.allergies || []), dn: (item) => dn(item), brand: (item) => dbrand(item), open: (name) => openProduct(name), today: () => todayStr(), reviewCount: () => N.reviews.list().length });
-  try { await C.within(N.reviews.load(), 4000); await N.reviews.migrate((name) => { const it = findItem(name); return it ? it.name : ""; }); } catch (_) { /* 평가 없이 계속 */ }
+  V.bind({ base: () => state.base, cacheNo: CACHE_NO, version: APP_VERSION, files: [...APP_FILES, "manifest.webmanifest", "icons/icon-192.png", "icons/icon-512.png", "icons/icon-192-maskable.png", "icons/icon-512-maskable.png"], toast: (m) => toast(m), reload: () => autoReload() });
+  let restored = null;
+  try { await C.within(N.reviews.load(), 4000); } catch (_) { /* 평가 없이 계속 */ }
+  try {
+    restored = await V.heal(hadKeys, defaultProfile());
+    if (restored.profile) state.profile = loadJSON(STORE.profile, null) || state.profile;
+  } catch (error) { V.logError(error.message); }
+  try { await N.reviews.migrate((name) => { const it = findItem(name); return it ? it.name : ""; }); } catch (_) { /* 평가 없이 계속 */ }
   applyRegionCountry();
   render();
   if (window.RamenAutoUpdate) window.RamenAutoUpdate.autoStart();
@@ -2832,7 +2895,8 @@ async function boot() {
     keys.forEach((k) => userThumbs.set(k, all[k]));
     if (keys.length && state.view === "list" && $("results")) renderResults();
   }).catch(() => {});
-  if (brokenKeys.length) toast(t("손상된 저장 데이터를 발견해 안전한 기본값으로 시작했습니다."));
+  if (restored && (restored.meals || restored.profile)) toast(t("저장본에서 내 기록을 복구했습니다."));
+  else if (brokenKeys.length) toast(t("손상된 저장 데이터를 발견해 안전한 기본값으로 시작했습니다."));
   showNotice(false);
   registerWorker();
   checkVersion();
@@ -2852,7 +2916,7 @@ boot().catch((error) => {
 /* ---------- 배포 갱신 ----------
    1) 서비스 워커는 HTTP 캐시를 거치지 않고(updateViaCache: none) 확인하고, 새 워커가 자리 잡으면 한 번 새로고침.
    2) version.json 을 캐시 없이 받아 APP_VERSION 과 다르면 앱 파일을 강제로 다시 받고 새로고침. */
-const APP_FILES = ["./", "index.html", "app.css", "js/config.js", "js/i18n-en.js", "js/region.js", "js/i18n.js", "js/ko-data.js", "js/ko.js", "js/thumbs.js", "js/engine.js", "js/enhance.js", "js/barcode.js", "js/sources.js", "js/agent.js", "js/evolution.js", "js/genesis.js", "js/charts.js", "js/acc.js", "js/ui.js", "js/fuzzy.js", "js/autoupdate.js", "js/insight.js", "js/coach.js", "js/app.js", "data/ramen.json", "data/db-version.json"];
+const APP_FILES = ["./", "index.html", "app.css", "js/config.js", "js/i18n-en.js", "js/region.js", "js/i18n.js", "js/ko-data.js", "js/ko.js", "js/thumbs.js", "js/engine.js", "js/enhance.js", "js/barcode.js", "js/sources.js", "js/agent.js", "js/evolution.js", "js/genesis.js", "js/charts.js", "js/acc.js", "js/ui.js", "js/fuzzy.js", "js/autoupdate.js", "js/insight.js", "js/coach.js", "js/vault.js", "js/app.js", "data/ramen.json", "data/db-version.json"];
 let waitingWorker = null;
 function registerWorker() {
   if (!("serviceWorker" in navigator)) return;
