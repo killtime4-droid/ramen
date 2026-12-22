@@ -96,7 +96,7 @@
       ok += 1;
       for (const p of data.products || []) {
         const conv = offToDraft(p), d = conv.draft;
-        if (!d.name || !hasData(d)) continue;
+        if (!d.name || !hasData(d) || !ownCountry(p, country)) continue;
         // 태그 검색은 그 태그가 식품군을 정해 주므로 받되(술·라면으로 읽힌 것만 제외), 검색어 검색은 분류가 정확히 맞을 때만 받는다.
         if (job.tag ? (d.cat === "alcohol" && want !== "alcohol") || (d.cat === "ramen" && want !== "ramen") : d.cat !== want) continue;
         let name = d.name;
@@ -104,7 +104,7 @@
         if (seen.has(name) && d.brand) name = `${name} · ${d.brand}`;
         if (seen.has(name)) continue;
         seen.add(name);
-        out.push(Object.assign({}, d, { name, cat: want, country: ownCountry(p) || country || "한국", form: "봉지라면", source: "off", barcode: String(p.code || ""), fetched: true, saved_at: new Date().toISOString(), basis: conv.basis }));
+        out.push(Object.assign({}, d, { name, cat: want, country: ownCountry(p, country), form: "봉지라면", source: "off", barcode: String(p.code || ""), fetched: true, saved_at: new Date().toISOString(), basis: conv.basis }));
       }
       await new Promise((r) => setTimeout(r, 400));   // 무료 서버 예의
     }
@@ -117,14 +117,17 @@
   }
 
   // 오픈푸드DB 제품 → 앱 목록 항목(식품군은 태그·이름·영양 특성으로 자동 추론). 이미 있는 이름이면 null.
-  const COUNTRY_KO_SET = new Set(["한국", "일본", "중국", "대만", "태국", "베트남", "싱가포르", "말레이시아", "인도네시아", "인도", "미국"]);
-  const COUNTRY_KO = { "south-korea": "한국", japan: "일본", china: "중국", taiwan: "대만", thailand: "태국", vietnam: "베트남", singapore: "싱가포르", malaysia: "말레이시아", indonesia: "인도네시아", india: "인도", "united-states": "미국" };
+  const COUNTRY_KO_SET = new Set(["한국", "일본", "중국", "대만", "태국", "베트남", "싱가포르", "말레이시아", "인도네시아", "인도", "미국", "프랑스", "독일", "영국"]);
+  const COUNTRY_KO = { "south-korea": "한국", japan: "일본", china: "중국", taiwan: "대만", thailand: "태국", vietnam: "베트남", singapore: "싱가포르", malaysia: "말레이시아", indonesia: "인도네시아", india: "인도", "united-states": "미국", france: "프랑스", germany: "독일", "united-kingdom": "영국" };
   // 제품의 기준 국가: ① 바코드 앞 3자리 ② 표기된 판매 국가(countries_tags) ③ 조회한 국가(호출한 쪽이 넘김)
-  function ownCountry(p) {
+  function ownCountry(p, hint) {
     const F = window.RamenFuzzy;
     const byCode = F && F.countryFromBarcode ? F.countryFromBarcode(p.code) : "";
-    if (byCode && COUNTRY_KO_SET.has(byCode)) return byCode;
-    return (p.countries_tags || []).map((c) => COUNTRY_KO[String(c).replace(/^en:/, "")]).find(Boolean) || "";
+    if (byCode && COUNTRY_KO_SET.has(byCode)) return byCode;   // 바코드 앞자리가 가장 정확하다
+    const tags = (p.countries_tags || []).map((c) => COUNTRY_KO[String(c).replace(/^en:/, "")]).filter(Boolean);
+    if (tags.length) return hint && tags.includes(hint) ? hint : tags[0];
+    // 표기 국가가 아예 없을 때만 조회한 나라로 본다. 지원하지 않는 나라로만 표기됐으면 빈 값(받지 않음).
+    return (p.countries_tags || []).length ? "" : (hint || "");
   }
   function productToItem(p, country, seen) {
     const conv = offToDraft(p), d = conv.draft;
@@ -132,10 +135,11 @@
     let name = d.name;
     if (d.weight && !/\(\s*\d/.test(name)) name = `${name} (${Math.round(d.weight)}g)`;
     if (seen.has(name) && d.brand) name = `${name} · ${d.brand}`;
+    const own = ownCountry(p, country);
+    if (!own) return null;
     if (seen.has(name)) return null;
     seen.add(name);
-    const own = ownCountry(p) || country;
-    return Object.assign({}, d, { name, country: own || "한국", form: "봉지라면", source: "off", barcode: String(p.code || ""), fetched: true, saved_at: new Date().toISOString(), basis: conv.basis });
+    return Object.assign({}, d, { name, country: own, form: "봉지라면", source: "off", barcode: String(p.code || ""), fetched: true, saved_at: new Date().toISOString(), basis: conv.basis });
   }
   // 세계 푸드 증분 동기화용: 한 나라의 최근 수정순 한 쪽(소량). 이름 중복 검사는 하지 않고(호출한 쪽이 바코드로 병합) 값이 빈 제품만 거른다.
   async function worldPage(country, page, size) {

@@ -18,6 +18,9 @@
     MY: { ko: "말레이시아", locale: "ms-MY", na: null },
     ID: { ko: "인도네시아", locale: "id-ID", na: null },
     IN: { ko: "인도", locale: "en-IN", na: null },
+    FR: { ko: "프랑스", locale: "fr-FR", na: null },
+    DE: { ko: "독일", locale: "de-DE", na: null },
+    GB: { ko: "영국", locale: "en-GB", na: null },
     US: { ko: "미국", locale: "en-US", na: 2300 },                        // 미국 식생활지침 상한
   };
   const FALLBACK = { ko: "", locale: "en-US", na: null };

@@ -18,9 +18,9 @@ const STORE = {
   aiUse: "ramen-ai-use",       // { day, count } 이 휴대폰의 하루 AI 호출 수
 };
 // 앱 버전: version.json 과 다르면 묵은 캐시를 버리고 새로 받는다. 배포할 때 version.json·sw.js 와 같이 올린다.
-const APP_VERSION = "2027.01.13-gen25";
+const APP_VERSION = "2027.01.14-gen26";
 // sw.js 의 CACHE 번호와 같게 올린다. 드로어 하단에 v4.0 처럼 보인다.
-const CACHE_NO = 53;
+const CACHE_NO = 54;
 const CFG = window.RAMEN_CONFIG || {};
 // 기기 지역: 첫 실행에서만 감지해 저장하고, 국가별 1일 나트륨 기준을 엔진에 연결한다(사용자가 바꾼 값이 항상 우선).
 const Region = window.RamenRegion || null;
@@ -202,7 +202,9 @@ function rebuildItems() {
     return ca - cb || a.name.localeCompare(b.name, "ko");
   });
   const present = new Set(state.items.map((item) => item.country));
-  state.countries = order.filter((country) => present.has(country));
+  // 국가 드롭다운: 주요 세계 국가를 항상 보여 주고(데이터가 없으면 선택 즉시 자동 수급), 그 밖에 내장 DB에만 있는 나라는 뒤에 붙인다.
+  const MAIN = window.RamenWorld ? window.RamenWorld.COUNTRIES : ["한국", "일본", "미국", "베트남", "태국", "중국", "프랑스", "독일", "영국"];
+  state.countries = [...MAIN, ...order.filter((country) => present.has(country) && !MAIN.includes(country))];
   if (state.cat !== "all" && window.RamenCategories && !window.RamenCategories.present(state.items).some(([c]) => c === state.cat)) { state.cat = "all"; state.sub = "전체"; }   // 사라진 식품군 칩에 머물지 않게
 }
 
@@ -453,7 +455,38 @@ function worldMerge(added, updated) {
   const byCode = new Map(updated.map((u) => [String(u.barcode), u]));
   state.fetched = [...(state.fetched || []).map((f) => byCode.get(String(f.barcode)) || f), ...added];
   rebuildItems();
-  if (state.view === "list" && $("catchips")) { $("catchips").innerHTML = catChips(); if ($("results")) renderResults(); }
+  bgRefresh();
+}
+// 백그라운드 수급 결과 반영: 칩은 바로, 결과 목록은 사용자가 맨 위에서 가만히 있을 때만 다시 그린다(스크롤·입력을 방해하지 않게).
+function bgRefresh() {
+  if (state.view !== "list") return;
+  if ($("catchips")) $("catchips").innerHTML = catChips();
+  const ae = document.activeElement, typing = ae && /^(INPUT|SELECT|TEXTAREA)$/.test(ae.tagName);
+  if ($("results") && !typing && !state.offBusy && ($("main") ? $("main").scrollTop < 40 : true)) renderResults();
+}
+// 외부 데이터 자가 정화: 껍데기(영양값 모두 빈 것)와 같은 바코드의 낡은 쪽은 저장소에서도 지운다. 내장·직접 등록 제품은 건드리지 않는다.
+async function cleanFetched() {
+  const keepNames = new Set(state.items.filter((i) => i.fetched).map((i) => i.name));
+  const ownCodes = new Set(state.items.filter((i) => !i.fetched || i.custom).map((i) => String(i.barcode || "")).filter(Boolean));
+  const drop = (state.fetched || []).filter((f) => !keepNames.has(f.name) && (f.kcal == null && f.na == null && f.sugar == null && f.pro == null || (f.barcode && (ownCodes.has(String(f.barcode)) || state.items.some((i) => i.fetched && String(i.barcode) === String(f.barcode))))));
+  if (!drop.length || !window.RamenCategories || !window.RamenCategories.itemsDelete) return;
+  const gone = new Set(drop.map((f) => f.name));
+  state.fetched = state.fetched.filter((f) => !gone.has(f.name));
+  await window.RamenCategories.itemsDelete([...gone]);
+}
+// 영속 엔진이 한 칸(나라×식품군)을 채울 때 쓰는 수집기. 쪽수는 식품군+국가 기록(offMeta)을 이어서 쓴다.
+async function evoFill(country, group) {
+  const C2 = window.RamenCategories, key = `${group}|${country}`;
+  state.offMeta = state.offMeta || {};
+  const meta = state.offMeta[key], page = meta ? meta.page + 1 : 1;
+  let list;
+  try { list = await window.RamenSources.searchOFFCategory(group, country, page, state.items.map((i) => i.name), null, { max: 50, reqs: 2, size: 50 }); } catch (_) { return { n: 0, failed: true }; }
+  if (!list.length && list.failed) return { n: 0, failed: true };
+  const next = { key, page, n: ((meta && meta.n) || 0) + list.length };
+  state.offMeta[key] = next;
+  await C2.listPut(next);
+  if (list.length) { await C2.itemsPut(list); state.fetched = [...(state.fetched || []), ...list]; rebuildItems(); bgRefresh(); }
+  return { n: list.length, failed: false };
 }
 // 처음 열었을 때(받은 기록이 하나도 없을 때) 한 번만: 모든 푸드가 비어 보이지 않게 1회 자동으로 받는다.
 const PRELOAD = ["snack", "drink", "porridge", "dairy", "bakery", "canned", "sauce", "alcohol"];   // 첫 실행 때 한 번 받는 식품군(각 최대 20개, 요청 2번까지)
@@ -466,6 +499,7 @@ async function maybeFirstLoad() {
   if (state.view === "list" && $("results")) renderResults();
   let got = 0;
   for (const g of PRELOAD) {
+    if (state.country !== "전체" && state.country !== country) break;   // 사용자가 다른 나라를 골랐으면 그 나라의 자동 수급(영속 엔진)에 양보
     try {
       const list = await window.RamenSources.searchOFFCategory(g, country, 1, state.items.map((i) => i.name), null, { max: 20, reqs: 2, size: 50 });
       const next = { key: `${g}|${country}`, page: 1, n: list.length };
@@ -635,7 +669,7 @@ function renderList() {
     if (v === "low") { state.sort = defaultSort(); state.country = "전체"; }
     renderList();
   });
-  $("f-country").onchange = (event) => { state.country = event.target.value; if (Region) Region.setFilter(state.country); renderList(); };
+  $("f-country").onchange = (event) => { state.country = event.target.value; if (Region) Region.setFilter(state.country); renderList(); if (window.RamenWorld && state.country !== "전체") window.RamenWorld.prioritize(state.country).catch(() => {}); };
   $("f-form").onchange = (event) => { state.form = event.target.value; renderResults(); };
   if ($("f-sub")) $("f-sub").onchange = (event) => { state.sub = event.target.value; renderResults(); };
   $("f-sort").onchange = (event) => { state.sort = event.target.value; renderResults(); };
@@ -2957,7 +2991,7 @@ function renderSettings() {
     <input id="sync-file" type="file" accept="application/json,.json" hidden>
     ${window.RamenGenesis ? window.RamenGenesis.suggestCard() : ""}`;
   const accUpd = window.RamenAutoUpdate ? Wd("s-upd", t("DB 자동 업데이트"), window.RamenAutoUpdate.panel("st-upd"), window.RamenAutoUpdate.statusLine(), true) : "";
-  const accWorld = window.RamenWorld ? Wd("s-world", t("세계 푸드 DB 자동 업데이트"), window.RamenWorld.panel("st-world"), t("{n}건", { n: state.fetched.length.toLocaleString("en-US") }), false) : "";
+  const accWorld = window.RamenWorld ? Wd("s-world", t("영속 DB 자동 진화 현황"), window.RamenWorld.panel("st-world"), t("{n}건", { n: state.fetched.length.toLocaleString("en-US") }), false) : "";
   const accSync = Wd("s-sync", t("통합 동기화"), syncBody, `${t("식단")} ${meals().length} · ${t("내 DB")} ${customCount}`, true);
   const accData = Wd("s-data", t("데이터 관리"), dataPanel("dm"), `${t("식단")} ${meals().length} · ${t("내 DB")} ${customCount} · ${t("바코드")} ${linkCount}`, false);
   const noticeBody = `<ul class="notice-list">${NOTICE_LINES.map((l) => `<li>${esc(t(l))}</li>`).join("")}</ul><p class="notice-link"><button class="linkbtn" id="notice-open">${t("주의 사항 다시 보기")}</button></p>`;
@@ -3398,8 +3432,12 @@ async function boot() {
   setTimeout(() => { if (window.RamenCategories) window.RamenCategories.prune().catch(() => {}); }, 6000);
   setTimeout(maybeFirstLoad, 1500);
   if (window.RamenWorld) {
-    window.RamenWorld.bind({ T: (s, v) => t(s, v), tv, fetched: () => state.fetched || [], items: () => state.items, protect: worldProtected, merge: worldMerge });
-    window.RamenWorld.autoStart(25000);   // 18시간이 지났을 때만 실제로 요청한다
+    window.RamenWorld.bind({
+      T: (s, v) => t(s, v), tv, fetched: () => state.fetched || [], items: () => state.items, protect: worldProtected, merge: worldMerge,
+      groupOf: (it) => (window.RamenCategories ? window.RamenCategories.of(it) : "ramen"), label: (g) => (window.RamenCategories ? window.RamenCategories.LABEL[g] : g),
+      busy: () => !!state.offBusy, fill: evoFill, clean: cleanFetched,
+    });
+    window.RamenWorld.autoStart(15000);   // 영속 엔진: 결핍 보충은 40초 간격, 신규·수정본 확인은 18시간마다
   }   // 받은 기록이 없으면 한 번만 모든 푸드를 채운다
   checkVersion();
 }

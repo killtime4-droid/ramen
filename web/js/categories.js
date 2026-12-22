@@ -109,7 +109,7 @@
     porridge: ["죽", "도시락", "즉석밥"], canned: ["참치", "스팸", "통조림", "소시지"], sauce: ["소스", "고추장", "간장"], alcohol: ["맥주", "소주", "와인", "beer"],
   };
   const BROWSE = ["snack", "drink", "porridge", "canned", "dairy", "bakery", "sauce", "alcohol"];   // '더 불러오기'가 돌아가며 받는 식품군
-  const COUNTRY_TAG = { 한국: "south-korea", 일본: "japan", 중국: "china", 대만: "taiwan", 태국: "thailand", 베트남: "vietnam", 싱가포르: "singapore", 말레이시아: "malaysia", 인도네시아: "indonesia", 인도: "india", 미국: "united-states" };
+  const COUNTRY_TAG = { 한국: "south-korea", 일본: "japan", 중국: "china", 대만: "taiwan", 태국: "thailand", 베트남: "vietnam", 싱가포르: "singapore", 말레이시아: "malaysia", 인도네시아: "indonesia", 인도: "india", 미국: "united-states", 프랑스: "france", 독일: "germany", 영국: "united-kingdom" };
   // 지금 가진 제품 안에 실제로 있는 식품군만(0개 탭 방지). 반환: [[식품군, 개수], …] (CATS 순서)
   function present(items) {
     const n = {};
@@ -238,6 +238,12 @@
       await new Promise((res) => { const tx = db.transaction("items", "readwrite"), st = tx.objectStore("items"); list.forEach((it) => st.put(Object.assign({}, it, { ts: Date.now() }))); tx.oncomplete = res; tx.onerror = res; });
     } catch (_) { /* 캐시는 덤 */ }
   }
+  async function itemsDelete(names) {
+    try {
+      const db = await idb();
+      await new Promise((res) => { const tx = db.transaction("items", "readwrite"), st = tx.objectStore("items"); names.forEach((n) => st.delete(n)); tx.oncomplete = res; tx.onerror = res; });
+    } catch (_) { /* 정리는 덤 */ }
+  }
   async function listPut(meta) {
     try { const db = await idb(); await new Promise((res) => { const tx = db.transaction("lists", "readwrite"); tx.objectStore("lists").put(Object.assign({}, meta, { ts: Date.now() })); tx.oncomplete = res; tx.onerror = res; }); } catch (_) { /* 캐시는 덤 */ }
   }
@@ -251,5 +257,5 @@
     } catch (_) { return []; }
   }
 
-  window.RamenCategories = { CATS, LABEL, RULES, classify, of, isDrink, rulesFor, score, alcohol, parseAlcohol, portionFactor, cachePut, cacheGet, cacheAll, cacheClear, itemsPut, itemsAll, listPut, listsAll, prune, cacheCount, CACHE_MAX, FOCUS_DEF, LIST, subForm, OFF_TAGS, OFF_WORDS, COUNTRY_TAG, BROWSE, present };
+  window.RamenCategories = { CATS, LABEL, RULES, classify, of, isDrink, rulesFor, score, alcohol, parseAlcohol, portionFactor, cachePut, cacheGet, cacheAll, cacheClear, itemsPut, itemsDelete, itemsAll, listPut, listsAll, prune, cacheCount, CACHE_MAX, FOCUS_DEF, LIST, subForm, OFF_TAGS, OFF_WORDS, COUNTRY_TAG, BROWSE, present };
 })();

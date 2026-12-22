@@ -105,7 +105,7 @@
       ${H.restore ? row("sd-restore", "sync", T("데이터 복원(불러오기)"), "") : ""}
       <div class="sd-sec">${esc(T("DB 자동 업데이트"))}</div>
       ${H.updPanel ? H.updPanel() : ""}
-      ${H.worldPanel ? `<div class="sd-sec">${esc(T("세계 푸드 DB 자동 업데이트"))}</div>${H.worldPanel()}` : ""}
+      ${H.worldPanel ? `<div class="sd-sec">${esc(T("영속 DB 자동 진화 현황"))}</div>${H.worldPanel()}` : ""}
       <div class="sd-sec">${esc(T("데이터 관리"))}</div>
       ${H.dataPanel ? H.dataPanel() : ""}
       <button type="button" class="sd-ver" id="sd-health" aria-haspopup="dialog">${esc(H.versionLine())}</button>`;

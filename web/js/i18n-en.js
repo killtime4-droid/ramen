@@ -588,3 +588,9 @@ Object.assign(window.RAMEN_EN = window.RAMEN_EN || {}, {
 Object.assign(window.RAMEN_EN = window.RAMEN_EN || {}, {
   "나트륨순": "Sodium", "열량순": "Calories", "당류순": "Sugar", "점수순": "Score", "도수순": "ABV", "용량순": "Volume",
 });
+
+Object.assign(window.RAMEN_EN = window.RAMEN_EN || {}, {
+  "영속 DB 자동 진화 현황": "Self-evolving DB status", "총 보유 푸드": "Total foods", "자동 수급 상태": "Auto-supply status", "지금 한 사이클 실행": "Run one cycle now",
+  "오프라인 일시정지": "Paused (offline)", "{c} · {g} 보충 중": "Filling {c} · {g}", "신규·수정본 확인 중": "Checking new & updated items", "서버가 바빠 잠시 쉬는 중": "Server busy · resting a moment", "대기 중": "Idle",
+  "보충 {f}건 · 신규 {a}건 · 수정 {u}건": "Filled {f} · new {a} · updated {u}", "세계 푸드 자동 진화": "World food auto-evolve",
+});

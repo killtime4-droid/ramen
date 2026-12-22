@@ -18,7 +18,7 @@
   const VALUES = {
     "전체": "All", "기타": "Other",
     "한국": "Korea", "일본": "Japan", "중국": "China", "대만": "Taiwan", "태국": "Thailand", "베트남": "Vietnam",
-    "싱가포르": "Singapore", "말레이시아": "Malaysia", "인도네시아": "Indonesia", "인도": "India", "미국": "USA",
+    "싱가포르": "Singapore", "말레이시아": "Malaysia", "인도네시아": "Indonesia", "인도": "India", "미국": "USA", "프랑스": "France", "독일": "Germany", "영국": "UK",
     "봉지라면": "Bag", "컵라면": "Cup",
     "아주 매운맛": "Extra hot", "매운맛": "Hot", "보통맛": "Medium", "순한맛": "Mild",
     "위험": "High", "주의": "Caution", "양호": "Good",
