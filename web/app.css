@@ -1056,3 +1056,26 @@ button.sd-ver { display: block; width: calc(100% - 36px); text-align: left; back
 .acc-hd > span:first-child { flex: none; max-width: 55%; overflow-wrap: anywhere; }
 .acc-body, .acc-body * { min-width: 0; overflow-wrap: anywhere; }
 .acc-body table { table-layout: fixed; max-width: 100%; }
+
+/* 카테고리 칩 · 배지 · 주류 입력 (3색 유지: 기존 변수만 사용) */
+.catchips { margin-bottom: 0; }
+.src.cat { border: 1px solid var(--line); background: transparent; color: var(--muted); margin-right: 4px; }
+.alc-in { display: flex; gap: 10px; margin: 8px 0; }
+.alc-in label { flex: 1 1 0; min-width: 0; font-size: 12px; color: var(--muted); }
+.alc-in input { width: 100%; min-width: 0; margin-top: 4px; }
+
+/* 2단계: 분류 선택 · 강조 카드 (기존 색 변수만 사용) */
+.catpick { margin: 4px 0 8px; flex-wrap: wrap; }
+.focus { margin: 4px 0 10px; }
+.focus .fo { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 10px; padding: 6px 0; border-bottom: 1px solid var(--line); font-size: 13px; }
+.focus .fo span { min-width: 0; overflow-wrap: anywhere; }
+.focus .fo b { text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.focus .fo i { grid-column: 1 / -1; height: 4px; border-radius: 2px; background: var(--line); overflow: hidden; }
+.focus .fo u { display: block; height: 100%; background: var(--accent); }
+.alc-in[hidden], #rv-spice-wrap[hidden] { display: none; }
+#alc-log { margin-top: 8px; }
+
+/* 3단계: 기록 카드 분류 배지 · 주류 요약 */
+button.src.cat.mcat { display: inline-block; width: auto; min-height: 0; margin: 0 4px 0 0; padding: 1px 7px; font-size: 11px; line-height: 1.4; cursor: pointer; font-family: inherit; }
+.alc-sum { margin-top: 10px; }
+.cmp td, .cmp th { overflow-wrap: anywhere; }

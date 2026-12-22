@@ -508,3 +508,29 @@ Object.assign(window.RAMEN_EN = window.RAMEN_EN || {}, {
   "해외판(수출용) 값이 검색되었습니다. 국내에서 파는 제품이라면 아래 국내판을 선택해 주세요.": "An overseas (export) edition was found. If you bought it in Korea, pick the domestic edition below.",
   "해외판 기준 · 국내 제품과 다를 수 있음": "Overseas edition values · may differ from the domestic product",
 });
+
+Object.assign(window.RAMEN_EN = window.RAMEN_EN || {}, {
+  "분류": "Category", "모두": "All", "과자": "Snacks", "죽": "Porridge", "캔": "Canned", "주류": "Alcohol",
+  "과자·스낵": "Snacks", "죽·간편식": "Porridge & ready meals", "캔(음료·통조림)": "Cans (drinks & canned food)",
+  "1/2봉지": "½ bag", "1봉지": "1 bag", "1회 제공량": "1 serving", "1/2개": "½ pack", "1개": "1 pack", "1/2캔": "½ can", "1캔": "1 can", "1/2병": "½ bottle", "1병": "1 bottle",
+  "그대로": "As is", "기름·국물 빼기": "Drain oil/liquid", "기름·국물을 뺀 값은 추정입니다.": "Values after draining are estimates.",
+  "도수(%)": "ABV (%)", "용량(ml)": "Volume (ml)", "순수 알코올": "Pure alcohol", "추정 열량": "Estimated calories",
+  "순수 알코올(g) = 용량 × 도수 × 0.789 · 열량은 알코올 1g당 7kcal로 추정": "Pure alcohol (g) = volume × ABV × 0.789 · calories estimated at 7 kcal per g of alcohol",
+  "종합 점수: 도수(%)와 용량(ml)을 입력하면 계산합니다.": "Score: enter ABV (%) and volume (ml) to calculate.",
+  "종합 점수: 영양 정보가 없어 계산할 수 없습니다.": "Score: cannot be calculated without nutrition data.",
+});
+
+Object.assign(window.RAMEN_EN = window.RAMEN_EN || {}, {
+  "자동 추천 · 바꿀 수 있어요": "Auto-suggested · tap to change", "기록하기": "Log it",
+  "카페인": "Caffeine",
+});
+
+Object.assign(window.RAMEN_EN = window.RAMEN_EN || {}, {
+  "제품 비교": "Compare products", "주류만 기록됨": "alcohol only", "총 알코올": "Total alcohol",
+  "주류는 나트륨·점수에 넣지 않고 따로 집계합니다.": "Alcohol is tallied separately, not mixed into sodium or score.",
+  "기록한 식품만으로 하루 나트륨 기준을 {p}% 넘었어요.": "Recorded foods alone exceeded the daily sodium limit by {p}%.",
+  "기록한 식품의 나트륨은 하루 기준의 {p}%예요.": "Sodium from recorded foods is {p}% of the daily limit.",
+  "기록한 날의 식품만 계산합니다.": "Only foods on recorded days are counted.",
+  "서로 다른 분류라 공통 항목만 비교합니다. 점수는 분류별 기준이라 직접 비교하기 어려울 수 있어요.": "Different categories, so only common items are compared. Scores use per-category rules and may not be directly comparable.",
+  "외부 캐시(OFF)": "External cache (OFF)", "{n}건 · 상한 {m}": "{n} items · cap {m}",
+});

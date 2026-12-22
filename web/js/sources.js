@@ -6,7 +6,7 @@
   const OFF_FIELDS = [
     "code", "product_name", "product_name_ko", "generic_name", "brands", "quantity", "product_quantity",
     "serving_size", "serving_quantity", "nutriments", "ingredients_text", "ingredients_text_ko", "ingredients_text_en", "allergens_tags",
-    "nutrition_data_per", "image_front_small_url", "image_front_url", "image_small_url", "image_url",
+    "nutrition_data_per", "categories_tags", "image_front_small_url", "image_front_url", "image_small_url", "image_url",
   ].join(",");
   const OFF_ALLERGY = {
     "en:gluten": "밀", "en:wheat": "밀", "en:soybeans": "대두", "en:milk": "우유", "en:eggs": "계란",
@@ -24,7 +24,17 @@
   const EN_LABEL = { na: "sodium", carbo: "carbs", sugar: "sugars", fat: "fat", sat_fat: "sat. fat", trans: "trans fat", chol: "cholesterol", pro: "protein", fiber: "fiber", kcal: "calories", weight: "net weight" };
   const isEn = () => window.I18N && window.I18N.lang === "en";
 
+  const Cat = () => window.RamenCategories;
   async function lookupOFF(code) {
+    // 오프라인이면 캐시에서, 온라인이어도 네트워크가 실패하면 캐시로 되돌린다.
+    const cached = Cat() ? await Cat().cacheGet(code) : null;
+    if (cached && typeof navigator !== "undefined" && navigator.onLine === false) return Object.assign({}, cached, { found: true, cached: true });
+    try { return await lookupOFFNet(code); } catch (error) {
+      if (cached) return Object.assign({}, cached, { found: true, cached: true });
+      throw error;
+    }
+  }
+  async function lookupOFFNet(code) {
     const url = `https://world.openfoodfacts.org/api/v2/product/${encodeURIComponent(code)}.json?fields=${OFF_FIELDS}`;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 8000);
@@ -38,7 +48,9 @@
     if (!res.ok) throw new Error(T("오픈푸드DB 응답 {s}", { s: res.status }));
     const data = await res.json();
     if (data.status !== 1 || !data.product) return { found: false };
-    return { found: true, ...offToDraft(data.product) };
+    const out = { found: true, ...offToDraft(data.product) };
+    if (Cat()) Cat().cachePut(code, out);   // 다음엔 오프라인에서도 바로 열리게 기기 IndexedDB 에 보관
+    return out;
   }
 
   function offToDraft(p) {
@@ -90,13 +102,20 @@
       : weight ? T("100g당 값을 내용량 {g}g으로 환산", { g: weight })
       : T("기준 무게를 몰라 100g/1회 값 그대로");
     // 제품 사진(앞면): 작은 것 우선, 없으면 큰 것. https 만 쓴다.
+    // 카테고리(과자·죽·캔·주류·라면): OFF 분류 태그 + 제품명 키워드. 주류는 도수·용량도 함께 가져온다.
+    const cats = Array.isArray(p.categories_tags) ? p.categories_tags.slice(0, 40) : [];
+    const cat = Cat() ? Cat().classify({ name: `${name} ${p.quantity || ""}`, brand, tags: cats, text: "" }) : "ramen";
+    const abvRaw = Number(n.alcohol_100g != null ? n.alcohol_100g : n.alcohol);
+    const volMl = (() => { const m = String(p.quantity || "").match(/(\d+(?:[.,]\d+)?)\s*(ml|cl|l)\b/i); if (!m) return 0; const x = Number(m[1].replace(",", ".")); return /^cl$/i.test(m[2]) ? x * 10 : /^l$/i.test(m[2]) ? x * 1000 : x; })();
     const image = [p.image_front_small_url, p.image_front_url, p.image_small_url, p.image_url].find((u) => typeof u === "string" && /^https:\/\//.test(u)) || "";
     return {
       hasNumbers,
       basis,
       warn,
       draft: {
-        name, brand, image,
+        name, brand, image, cat, cats,
+        caffeine: n.caffeine_100g != null && weight ? Math.round(Number(n.caffeine_100g) * weight * 10) : null,
+        abv: cat === "alcohol" && abvRaw > 0 ? abvRaw : null, vol: cat === "alcohol" && volMl > 0 ? volMl : null, serving: serving || null,
         form: /컵|사발|cup|bowl/i.test(`${name} ${p.quantity || ""}`) ? "컵라면" : "봉지라면",
         ingredients: (p.ingredients_text_ko || p.ingredients_text_en || p.ingredients_text || "").trim(),
         allergy: [...new Set((p.allergens_tags || []).map((tag) => OFF_ALLERGY[tag]).filter(Boolean))],

@@ -25,6 +25,9 @@
   // factor: 섭취량 배수, naKeep: 국물·소스를 남겨 줄어든 나트륨 비율(1 = 다 먹음)
   function itemScore(item, factor, naKeep) {
     if (!item) return null;
+    // 라면이 아닌 카테고리(과자·죽·캔·주류)는 categories.js 의 규칙으로 채점한다. 라면 계산은 그대로.
+    const C = window.RamenCategories;
+    if (C && C.of(item) !== "ramen") return C.score(item, factor, naKeep);
     const f = factor || 1;
     const at = (k) => (item[k] == null ? null : item[k] * f);
     const na = at("na");

@@ -98,11 +98,25 @@
   }
   const itemOf = (m) => { const n = H.mealName(m); return (n && H.findItem(n)) || null; };
   function avgScore(list) {
-    const s = list.map((m) => N().itemScore(itemOf(m))).filter(Boolean).map((r) => r.score);
+    const s = list.filter((m) => catOf(m) !== "alcohol").map((m) => N().itemScore(itemOf(m))).filter(Boolean).map((r) => r.score);
     return s.length ? Math.round(s.reduce((a, b) => a + b, 0) / s.length) : null;
   }
+  const Cat = () => window.RamenCategories;
+  const catOf = (m) => (m && Cat() && Cat().CATS.includes(m.cat) ? m.cat : (() => { const it = itemOf(m); return it && Cat() ? Cat().of(it) : "ramen"; })());
+  // 주류는 나트륨·영양 점수에 섞지 않고 따로 요약한다: 총 알코올(g)·추정 열량·횟수
+  function alcoholSum(span) {
+    const list = range(span - 1, 0).filter((m) => catOf(m) === "alcohol");
+    if (!list.length) return null;
+    let g = 0, kcal = 0;
+    for (const m of list) {
+      let a = Number(m.alc);
+      if (!(a > 0)) { const it = itemOf(m), px = Number((String(m.title || "").match(/x([\d.]+)배/) || [])[1]) || 1, al = it && Cat() ? Cat().alcohol((it.vol || 0) * px, it.abv) : null; a = al ? al.g : 0; }
+      g += a; kcal += Number(m.kcal) || Math.round(a * 7);
+    }
+    return { n: list.length, g: Math.round(g * 10) / 10, kcal: Math.round(kcal) };
+  }
   function analyze(span) {
-    const list = range(span - 1, 0);
+    const list = range(span - 1, 0).filter((m) => catOf(m) !== "alcohol");
     if (!list.length) return null;
     const dates = new Set(list.map((m) => m.date));
     const sum = (key) => list.reduce((s, m) => s + (Number(m[key]) || 0), 0);
@@ -112,7 +126,7 @@
       const it = itemOf(m);
       if (!it) continue;
       count.set(it.name, (count.get(it.name) || 0) + 1);
-      if (N().kind(it) === "국물") soupNa += Number(m.na) || 0;
+      if (catOf(m) === "ramen" && N().kind(it) === "국물") soupNa += Number(m.na) || 0;
     }
     const top = [...count.entries()].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([name, n]) => ({ item: H.findItem(name), n }));
     return {
@@ -125,10 +139,15 @@
   function reportBody() {
     const a = analyze(days);
     const seg = `<div class="seg-row coach-seg">${[7, 30].map((d) => `<button type="button" class="${days === d ? "on" : ""}" data-span="${d}" aria-pressed="${days === d}">${esc(T("최근 {n}일", { n: d }))}</button>`).join("")}</div>`;
-    if (!a) return `${seg}<div class="empty">${esc(T("식단을 기록하면 나트륨·칼로리 패턴이 자동 분석됩니다"))}</div>`;
+    const alc = alcoholSum(days);
+    const alcBox = alc ? `<div class="card alc-sum"><div class="kv"><span>${esc(T("주류"))}</span><b>${esc(T("{n}회", { n: alc.n }))}</b></div><div class="kv"><span>${esc(T("총 알코올"))}</span><b>${alc.g}g</b></div><div class="kv"><span>${esc(T("추정 열량"))}</span><b>${num(alc.kcal)}kcal</b></div></div><p class="sub">${esc(T("주류는 나트륨·점수에 넣지 않고 따로 집계합니다."))}</p>` : "";
+    if (!a) return `${seg}<div class="empty">${esc(alc ? T("주류만 기록됨") : T("식단을 기록하면 나트륨·칼로리 패턴이 자동 분석됩니다"))}</div>${alcBox}`;
+    const multi = range(days - 1, 0).some((m) => catOf(m) !== "ramen");
     const ref = H.ref();
     const naPct = Math.round((a.na / ref.na) * 100), kcalPct = Math.round((a.kcal / ref.kcal) * 100);
-    const head = naPct > 100
+    const head = multi
+      ? (naPct > 100 ? T("기록한 식품만으로 하루 나트륨 기준을 {p}% 넘었어요.", { p: naPct - 100 }) : T("기록한 식품의 나트륨은 하루 기준의 {p}%예요.", { p: naPct }))
+      : naPct > 100
       ? T("라면으로만 하루 나트륨 기준을 {p}% 넘었어요.", { p: naPct - 100 })
       : T("라면 나트륨은 하루 기준의 {p}%예요.", { p: naPct });
     const line = (k, v, over) => `<div class="kv"><span>${esc(k)}</span><b class="${over ? "lv-위험" : ""}">${esc(v)}</b></div>`;
@@ -136,7 +155,7 @@
     const tips = [];
     if (a.saved >= 50) tips.push({ text: T("국물을 50% 남기면 이 기간 나트륨 약 {n}mg을 줄일 수 있어요.", { n: num(a.saved) }) });
     const first = a.top[0] && a.top[0].item;
-    const alt = first ? N().alternatives(H.items(), first, H.mine(), 1)[0] : null;
+    const alt = first && (!Cat() || Cat().of(first) === "ramen") ? N().alternatives(H.items(), first, H.mine(), 1)[0] : null;
     if (alt) tips.push({ name: alt.item.name, text: T("{a} 대신 {b} 어때요? (종합 점수 +{n})", { a: H.dn(first), b: H.dn(alt.item), n: alt.dScore }) });
     if (naPct > 60) tips.push({ text: T("라면 먹는 날은 다른 끼니를 싱겁게 맞춰 보세요.") });
     if (!tips.length) tips.push({ text: T("지금 패턴은 안정적이에요. 계속 기록해 보세요.") });
@@ -148,13 +167,15 @@
         ${line(T("평균 종합 점수"), trend)}
         ${line(T("기록"), T("{d}일 · {n}끼", { d: a.days, n: a.n }))}
       </div>
-      <p class="sub">${esc(T("기록한 날의 라면만 계산합니다."))}</p>
+      <p class="sub">${esc(multi ? T("기록한 날의 식품만 계산합니다.") : T("기록한 날의 라면만 계산합니다."))}</p>
       <div class="card">${a.top.map((r, i) => `<button type="button" class="coach-top" data-open="${esc(r.item.name)}"><i>${i + 1}</i><span>${esc(H.dn(r.item))}</span><b>×${r.n}</b></button>`).join("") || `<div class="empty">${esc(T("기록 없음"))}</div>`}</div>
-      ${tips.map((tip) => (tip.name ? `<button type="button" class="tip coach-tip" data-open="${esc(tip.name)}">${esc(tip.text)}</button>` : `<div class="tip">${esc(tip.text)}</div>`)).join("")}`;
+      ${tips.map((tip) => (tip.name ? `<button type="button" class="tip coach-tip" data-open="${esc(tip.name)}">${esc(tip.text)}</button>` : `<div class="tip">${esc(tip.text)}</div>`)).join("")}
+      ${alcBox}`;
   }
   function reportSummary() {
     const a = analyze(days);
-    return a ? `${T("하루 평균 나트륨")} ${num(a.na)}mg` : T("기록 없음");
+    const al = alcoholSum(days);
+    return a ? `${T("하루 평균 나트륨")} ${num(a.na)}mg${al ? ` · ${T("주류")} ${al.g}g` : ""}` : al ? `${T("주류")} ${al.g}g` : T("기록 없음");
   }
   const report = () => `<div id="coach">${window.RamenAcc ? window.RamenAcc.wrap("d-coach", T("식단 리포트"), `<div id="coach-body">${reportBody()}</div>`, reportSummary(), true) : reportBody()}</div>`;
   function bindReport() {
@@ -202,6 +223,9 @@
     closeSheet();
     const [a, b] = items;
     const sa = N().itemScore(a), sb = N().itemScore(b);
+    const ca = Cat() ? Cat().of(a) : "ramen", cb = Cat() ? Cat().of(b) : "ramen";
+    const same = ca === cb, onlyRamen = same && ca === "ramen";   // 같은 분류면 그 분류의 핵심 지표까지, 다르면 공통 5항목만
+    const alA = Cat() ? Cat().alcohol(a.vol, a.abv) : null, alB = Cat() ? Cat().alcohol(b.vol, b.abv) : null;
     const mine = H.mine();
     const row = (label, va, vb, win) => `<tr><th>${esc(T(label))}</th><td class="${win === 0 ? "win" : ""}">${va}</td><td class="${win === 1 ? "win" : ""}">${vb}</td></tr>`;
     const val = (it, key, unit) => (it[key] == null ? "-" : `${(Math.round(it[key] * 10) / 10).toLocaleString(window.RamenRegion ? window.RamenRegion.numLocale() : "en-US")}${unit}`);
@@ -217,22 +241,26 @@
     wrap.className = "modal-back cmp-back";
     wrap.id = "cmp-sheet";
     wrap.innerHTML = `
-      <div class="modal cmp" role="dialog" aria-modal="true" aria-label="${esc(T("라면 비교"))}">
-        <div class="cmp-hd"><b>${esc(T("라면 비교"))}</b><button type="button" class="ghost sm" id="cmp-close">${esc(T("닫기"))}</button></div>
+      <div class="modal cmp" role="dialog" aria-modal="true" aria-label="${esc(T(onlyRamen ? "라면 비교" : "제품 비교"))}">
+        <div class="cmp-hd"><b>${esc(T(onlyRamen ? "라면 비교" : "제품 비교"))}</b><button type="button" class="ghost sm" id="cmp-close">${esc(T("닫기"))}</button></div>
         <table>
           <thead><tr><th></th>${items.map((it) => `<td><button type="button" class="linkbtn cmp-open" data-name="${esc(it.name)}">${esc(short(it))}</button><small>${esc(H.brand(it))}</small></td>`).join("")}</tr></thead>
           <tbody>
             ${row("종합 점수", N().badge(sa) || "-", N().badge(sb) || "-", winner(sa && sa.score, sb && sb.score, 1))}
             ${row("나트륨", val(a, "na", "mg"), val(b, "na", "mg"), winner(a.na, b.na, -1))}
-            ${row("열량", val(a, "kcal", "kcal"), val(b, "kcal", "kcal"), -1)}
-            ${row("탄수화물", val(a, "carbo", "g"), val(b, "carbo", "g"), -1)}
-            ${row("포화지방", val(a, "sat_fat", "g"), val(b, "sat_fat", "g"), -1)}
-            ${row("당류", val(a, "sugar", "g"), val(b, "sugar", "g"), -1)}
+            ${row("열량", val(a, "kcal", "kcal"), val(b, "kcal", "kcal"), onlyRamen ? -1 : winner(a.kcal, b.kcal, -1))}
+            ${same ? row("탄수화물", val(a, "carbo", "g"), val(b, "carbo", "g"), -1) : ""}
+            ${row("포화지방", val(a, "sat_fat", "g"), val(b, "sat_fat", "g"), onlyRamen ? -1 : winner(a.sat_fat, b.sat_fat, -1))}
+            ${row("당류", val(a, "sugar", "g"), val(b, "sugar", "g"), onlyRamen ? -1 : winner(a.sugar, b.sugar, -1))}
+            ${same && ca === "porridge" ? row("단백질", val(a, "pro", "g"), val(b, "pro", "g"), winner(a.pro, b.pro, 1)) : ""}
+            ${same && ca === "can" ? row("지방", val(a, "fat", "g"), val(b, "fat", "g"), winner(a.fat, b.fat, -1)) + row("카페인", val(a, "caffeine", "mg"), val(b, "caffeine", "mg"), -1) : ""}
+            ${same && ca === "alcohol" ? row("순수 알코올", alA ? `${alA.g}g` : "-", alB ? `${alB.g}g` : "-", winner(alA && alA.g, alB && alB.g, -1)) : ""}
             ${row("1개 중량", val(a, "weight", "g"), val(b, "weight", "g"), -1)}
             ${row("알레르기·첨가물", tags(a), tags(b), -1)}
           </tbody>
         </table>
         <p class="sub">${esc(T("1개 총량 기준 · 파란색은 나트륨이 더 적거나 점수가 더 높은 쪽"))}</p>
+        ${same ? "" : `<p class="sub">${esc(T("서로 다른 분류라 공통 항목만 비교합니다. 점수는 분류별 기준이라 직접 비교하기 어려울 수 있어요."))}</p>`}
         <button type="button" class="ghost block" id="cmp-reset">${esc(T("비교 비우기"))}</button>
       </div>`;
     document.body.appendChild(wrap);

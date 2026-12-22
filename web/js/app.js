@@ -17,9 +17,9 @@ const STORE = {
   aiUse: "ramen-ai-use",       // { day, count } 이 휴대폰의 하루 AI 호출 수
 };
 // 앱 버전: version.json 과 다르면 묵은 캐시를 버리고 새로 받는다. 배포할 때 version.json·sw.js 와 같이 올린다.
-const APP_VERSION = "2027.01.03-gen15";
+const APP_VERSION = "2027.01.06-gen18";
 // sw.js 의 CACHE 번호와 같게 올린다. 드로어 하단에 v4.0 처럼 보인다.
-const CACHE_NO = 43;
+const CACHE_NO = 46;
 const CFG = window.RAMEN_CONFIG || {};
 // 기기 지역: 첫 실행에서만 감지해 저장하고, 국가별 1일 나트륨 기준을 엔진에 연결한다(사용자가 바꾼 값이 항상 우선).
 const Region = window.RamenRegion || null;
@@ -54,6 +54,7 @@ const state = {
   country: "전체",
   form: "전체",
   hideAllergy: false,
+  cat: "all",            // 찾기 > 카테고리 칩(all/ramen/snack/porridge/can/alcohol)
   lowNa: false,          // 찾기 > 저나트륨 탭
   prev: "list",          // 상세에서 돌아갈 화면
   view: "list",
@@ -78,7 +79,7 @@ function loadJSON(key, fallback) {
 }
 let quotaWarned = false;
 function saveJSON(key, value) {
-  try { localStorage.setItem(key, JSON.stringify(value)); if (key === STORE.meals || key === STORE.profile) V.mirror(); return true; }
+  try { localStorage.setItem(key, JSON.stringify(value)); if (key === STORE.meals || key === STORE.profile || key === STORE.custom) V.mirror(); return true; }
   catch (error) {
     // 저장 공간이 가득 차도 앱이 멈추지 않게 한다(화면 값은 유지, 안내만 한 번).
     if (!quotaWarned) { quotaWarned = true; try { toast(t("저장 공간이 부족합니다. 설정에서 백업 후 정리하세요.")); } catch (_) {} setTimeout(() => { quotaWarned = false; }, 15000); }
@@ -272,6 +273,7 @@ function filteredItems() {
   const list = state.items.filter((item) => {
     if (state.country !== "전체" && item.country !== state.country) return false;
     if (state.form !== "전체" && item.form !== state.form) return false;
+    if (state.cat !== "all" && window.RamenCategories && window.RamenCategories.of(item) !== state.cat) return false;
     if (state.lowNa && !(item.na != null && item.na <= (state.refNa || 2000) * 0.35)) return false;
     if (state.rated4 && !((N.reviews.get(item.name) || {}).stars >= 4)) return false;
     if (state.onlyAgain && !(N.reviews.get(item.name) || {}).again) return false;
@@ -323,7 +325,14 @@ function dingredients(item) {
   return /[가-힣]/.test(raw) ? raw : t("원재료 표기가 외국어라 번역하지 못했습니다.");
 }
 
+function catBadge(item) {
+  const C = window.RamenCategories, c = C && C.of(item);
+  return c && c !== "ramen" ? `<span class="src cat">${t(C.LABEL[c])}</span>` : "";
+}
 function srcBadge(item) {
+  return catBadge(item) + srcBadge0(item);
+}
+function srcBadge0(item) {
   if (item.source === "ai") return `<span class="src ai">${t("자동 판독")}</span>`;
   if (item.custom) return `<span class="src mine">${t("내 DB")}</span>`;
   if (item.source === "off") return `<span class="src off">${t("해외DB")}</span>`;
@@ -356,6 +365,8 @@ function productRow(item) {
 }
 
 const QUICK = [["lowNa", "저나트륨"], ["rated4", "내 별점 4+"], ["onlyAgain", "재구매"], ["hideAllergy", "내 기피성분 제외"]];
+const catChips = () => [["all", "전체"]].concat((window.RamenCategories ? window.RamenCategories.CATS : ["ramen"]).map((c) => [c, window.RamenCategories ? window.RamenCategories.LABEL[c] : "라면"]))
+  .map(([key, label]) => `<button type="button" data-cat="${key}" class="${state.cat === key ? "on" : ""}" aria-pressed="${state.cat === key}">${t(label === "전체" ? "모두" : label)}</button>`).join("");
 const quickChips = () => QUICK.map(([key, label]) => `<button type="button" data-q="${key}" class="${state[key] ? "on" : ""}" aria-pressed="${!!state[key]}">${t(label)}</button>`).join("");
 
 function renderList() {
@@ -367,6 +378,7 @@ function renderList() {
     <div class="lookup">
       ${window.RamenUI.underTabs("l-tabs", [["all", "전체"], ["mine", "내 국가"], ["low", "저나트륨"]], ltab)}
       <input class="search" id="q" placeholder="${t("제품명 · 제조사 · 바코드")}" value="${esc(state.query)}" enterkeyhint="search">
+      <div class="qchips catchips" id="catchips" role="group" aria-label="${t("분류")}">${catChips()}</div>
       <div class="qchips" id="qchips">${quickChips()}</div>
       <div class="filterbar" id="filters">
         <select id="f-country" aria-label="${t("국가")}">${["전체", ...state.countries].map((c) => `<option value="${esc(c)}" ${state.country === c ? "selected" : ""}>${c === "전체" ? t("전체 국가") : esc(tv(c))}</option>`).join("")}</select>
@@ -377,6 +389,12 @@ function renderList() {
     </div>`;
   // 검색창은 다시 만들지 않는다. 다시 만들면 한글 조합이 끊긴다.
   $("q").addEventListener("input", (event) => { state.query = event.target.value; renderResults(); });
+  $("catchips").onclick = (event) => {
+    const chip = event.target.closest("[data-cat]");
+    if (!chip) return;
+    state.cat = chip.dataset.cat;
+    renderList();
+  };
   $("qchips").onclick = (event) => {
     const chip = event.target.closest("[data-q]");
     if (!chip) return;
@@ -403,7 +421,7 @@ function renderList() {
 const PAGE = 60;
 function renderResults(more) {
   const items = filteredItems();
-  const key = `${state.query}|${state.country}|${state.form}|${state.hideAllergy}|${state.sort}|${state.lowNa}|${state.rated4}|${state.onlyAgain}`;
+  const key = `${state.query}|${state.country}|${state.form}|${state.hideAllergy}|${state.sort}|${state.lowNa}|${state.rated4}|${state.onlyAgain}|${state.cat}`;
   if (!more || state.listKey !== key) { state.listKey = key; state.listShown = PAGE; }
   else state.listShown += PAGE;
   const shown = items.slice(0, state.listShown);
@@ -435,7 +453,7 @@ function renderResults(more) {
   if ($("empty-again")) {
     const typed = state.query.trim(), code = /^\d{8,14}$/.test(typed) ? typed : "";
     $("empty-again").onclick = () => {
-      Object.assign(state, { query: "", country: "전체", form: "전체", lowNa: false, rated4: false, onlyAgain: false, hideAllergy: false, sort: "na" });
+      Object.assign(state, { query: "", country: "전체", form: "전체", lowNa: false, rated4: false, onlyAgain: false, hideAllergy: false, sort: "na", cat: "all" });
       renderList();
       $("q").focus();
     };
@@ -750,12 +768,94 @@ function myMark(name) {
   const r = N.reviews.get(name);
   return r && (r.stars || r.again) ? `<span class="mystar">${r.stars ? `★${r.stars}` : ""}${r.again ? " ↻" : ""}</span>` : "";
 }
+/* 과자·죽·캔·주류 상세 옵션(섭취량 버튼 · 기름/국물 빼기 · 주류 알코올·열량 계산). 규칙은 categories.js 의 RULES. */
+function catSummary(src) {
+  const C = window.RamenCategories, al = C.of(src) === "alcohol" ? C.alcohol((src.vol || 0) * state.profile.portion, src.abv) : null;
+  return al ? `${t("순수 알코올")} ${al.g}g` : t(C.LABEL[C.of(src)]);
+}
+// 카테고리별 핵심 영양소 강조 카드(선택한 섭취량 기준, 하루 기준 대비 막대)
+function catFocus(src, report) {
+  const C = window.RamenCategories, rule = C.rulesFor(src), f = state.profile.portion || 1;
+  const keep = state.keep == null ? 1 : state.keep;
+  const al = rule.alcohol ? C.alcohol((src.vol || 0) * f, src.abv) : null;
+  const rows = (rule.focus || []).map((k) => {
+    const def = C.FOCUS_DEF[k];
+    let v = k === "alc" ? (al ? al.g : null) : src[k] == null ? (k === "kcal" && al ? al.kcal / f : null) : src[k];
+    if (v == null) return k === "caffeine" ? "" : `<div class="fo"><span>${t(def[0])}</span><b>-</b><i></i></div>`;
+    if (k !== "alc") v = v * f;
+    if (rule.drain && keep < 1 && rule.drain[k] != null) v *= rule.drain[k];
+    const ref = k === "na" && report.profile && report.profile.na_limit ? report.profile.na_limit : def[2];
+    const pct = Math.round((v / ref) * 100);
+    return `<div class="fo"><span>${t(def[0])}</span><b>${Math.round(v * 10) / 10}${def[1]} · ${pct}%</b><i><u style="width:${Math.min(100, pct)}%"></u></i></div>`;
+  }).join("");
+  return rows ? `<div class="focus">${rows}</div>` : "";
+}
+function catBody(src, report) {
+  const C = window.RamenCategories, rule = C.rulesFor(src), p = state.profile.portion;
+  const btns = (rule.portions || []).map(([label, f]) => {
+    const x = C.portionFactor(f, src);
+    return x == null ? "" : `<button type="button" data-pf="${x}" class="${Math.abs(p - x) < 0.05 ? "on" : ""}" aria-pressed="${Math.abs(p - x) < 0.05}">${esc(t(label))}</button>`;
+  }).join("");
+  let html = catFocus(src, report) + `<div class="seg-row" id="cat-pf">${btns}</div>`;
+  if (rule.drain) {
+    const keep = state.keep == null ? 1 : state.keep;
+    html += `<div class="seg-row" id="cat-drain">${[[1, "그대로"], [0.5, "기름·국물 빼기"]].map(([k, l]) => `<button type="button" data-keep="${k}" class="${(keep < 1) === (k < 1) ? "on" : ""}">${t(l)}</button>`).join("")}</div><p class="sub">${t("기름·국물을 뺀 값은 추정입니다.")}</p>`;
+  }
+  if (rule.alcohol) {
+    const al = C.alcohol((src.vol || 0) * p, src.abv);
+    html += `<div class="alc-in"><label>${t("도수(%)")}<input id="alc-abv" type="number" inputmode="decimal" min="0" max="96" step="0.1" value="${src.abv || ""}"></label><label>${t("용량(ml)")}<input id="alc-vol" type="number" inputmode="numeric" min="0" max="5000" step="10" value="${src.vol || ""}"></label></div>
+      <div class="kv"><span>${t("순수 알코올")}</span><b>${al ? `${al.g}g` : "-"}</b></div>
+      <div class="kv"><span>${t("추정 열량")}</span><b>${al ? `${al.kcal}kcal` : "-"}</b></div>
+      <p class="sub">${t("순수 알코올(g) = 용량 × 도수 × 0.789 · 열량은 알코올 1g당 7kcal로 추정")}</p>
+      <button type="button" class="ghost block" id="alc-log" ${al ? "" : "disabled"}>${t("기록하기")}</button>`;
+  }
+  return html;
+}
+function bindCat(src, report) {
+  if (!$("cat-pf") && !$("alc-abv") && !$("cat-drain")) return;
+  const reopen = () => { const top = $("main").scrollTop; openProduct(report.name, state.photoNote, true); $("main").scrollTop = top; };
+  if ($("cat-pf")) $("cat-pf").onclick = (event) => {
+    const b = event.target.closest("button[data-pf]");
+    if (!b) return;
+    state.profile.portion = Number(b.dataset.pf);
+    saveProfile();
+    reopen();
+  };
+  if ($("cat-drain")) $("cat-drain").onclick = (event) => {
+    const b = event.target.closest("button[data-keep]");
+    if (!b) return;
+    state.keep = Number(b.dataset.keep);
+    reopen();
+  };
+  if ($("alc-log")) $("alc-log").onclick = () => $("save-meal").click();
+  if ($("alc-abv")) {
+    const save = () => {
+      const abv = Number($("alc-abv").value) || null, vol = Number($("alc-vol").value) || null;
+      src.abv = abv; src.vol = vol;
+      const list = loadJSON(STORE.custom, []);
+      const hit = list.find((c) => c.name === src.name);
+      if (hit) { hit.abv = abv; hit.vol = vol; saveJSON(STORE.custom, list); }
+      reopen();
+    };
+    $("alc-abv").onchange = save; $("alc-vol").onchange = save;
+  }
+}
 // 국물·소스 선택에 따라 점수에 넣을 나트륨 비율
 function naRatio(report, sim) {
   const row = sim && sim.rows.find((r) => r.keep === (state.keep == null ? 1 : state.keep));
   return row && report.values.na ? { ratio: row.mg / report.values.na, mg: row.mg } : { ratio: 1, mg: report.values.na };
 }
 function scoreInner(src, report, sim) {
+  const C = window.RamenCategories;
+  if (C && C.of(src) !== "ramen") {
+    const r = C.score(src, report.portion, state.keep == null ? 1 : state.keep);
+    if (!r) return `<p class="sub">${t(C.of(src) === "alcohol" ? "종합 점수: 도수(%)와 용량(ml)을 입력하면 계산합니다." : "종합 점수: 영양 정보가 없어 계산할 수 없습니다.")}</p>`;
+    return `
+    <div class="sc-hd"><span class="sc-k">${t("종합 점수")}</span><b class="sc-v">${r.score}<small>/100</small></b><span class="sc ${r.cls}">${esc(N.gradeLabel(r.grade))}</span></div>
+    <p class="sc-basis">${t(C.LABEL[C.of(src)])} · ${t("1개 총량 기준")}</p>
+    <div class="sc-gauge"><i style="width:${r.score}%"></i></div>
+    <p class="sub">x${report.portion.toFixed(1)}${r.missing ? ` · ${t("일부 값 없음")}` : ""}</p>`;
+  }
   const n = naRatio(report, sim);
   const r = N.itemScore(src, report.portion, n.ratio);
   if (!r) return `<p class="sub">${t("종합 점수: 나트륨 정보가 없어 계산할 수 없습니다.")}</p>`;
@@ -847,7 +947,8 @@ function renderDetail() {
     ? [{ level: "warn", text: t("나트륨 정보 없음 · 포장 영양성분표를 찍어 보완하면 분석됩니다.") }]
       .concat(A.allergyHits(report.allergy, ctx.mine).length ? [{ level: "bad", text: t("알레르기 주의: {list} 포함.", { list: A.allergyHits(report.allergy, ctx.mine).map(tv).join(", ") }) }] : [])
     : A.briefDetail(report, Object.assign(ctx, { todayNa: baseNa, todayKcal: baseKcal }));
-  const sim = noNa ? null : A.simulate(report, { ref: ctx.ref, todayNa: baseNa, evo: ctx.evo });
+  const catX = window.RamenCategories && window.RamenCategories.of(src) !== "ramen";   // 과자·죽·캔·주류는 국물 시뮬레이션 대신 카테고리 옵션
+  const sim = noNa || catX ? null : A.simulate(report, { ref: ctx.ref, todayNa: baseNa, evo: ctx.evo });
   const allergyHit = A.allergyHits(report.allergy, ctx.mine);
   const source = note && note.created ? t("새로 저장") : note && note.barcode ? t("바코드 {code}", { code: note.barcode }) : "";
   // 접기/펴기 섹션: 핵심(이미지·요약 링·먹음/공유)은 항상 펼침, 나머지는 제목 줄로 접는다. 접힌 상태에서는 한 줄 요약이 보인다.
@@ -904,6 +1005,7 @@ function renderDetail() {
   const accBar = window.RamenAcc ? window.RamenAcc.bar(accIds) : "";
   const accBrief = brief.length ? W("x-brief", t("오늘 요약"), A.render(brief, ""), brief[0].text, true) : "";
   const accSim = sim ? W("x-sim", t("국물 시뮬레이션"), A.renderSim(sim, true), `${t("권장")} · ${sim.pick.label} · ${nf(sim.pick.mg)}mg`, true) : "";
+  const accCat = catX ? W("x-cat", t(window.RamenCategories.rulesFor(src).title), catBody(src, report), catSummary(src), true) : "";
   const accNutri = W("x-nutri", t("영양 성분"), nutriBody, nutriSum, true);
   const accDisease = W("x-disease", t("만성질환"), diseaseBody, diseaseSum, false);
   const accIng = W("x-ing", t("원재료 · 알레르기"), ingBody, (report.allergy || []).length ? `${(report.allergy || []).map(tv).join(", ")}${noIng ? ` · ${t("원재료 미등록")}` : ""}` : noIng ? t("원재료 정보 미등록 · 포장지 확인") : t("알레르기 없음"), false);
@@ -940,7 +1042,7 @@ function renderDetail() {
     </article>
     ${accBar}
     ${accBrief}
-    ${accSim}
+    ${accSim}${accCat}
     <label class="field" id="portion-label">${t("섭취량")} · x${Number(p.portion).toFixed(1)}</label>
     <p class="portion-note" id="portion-note" ${Math.abs(p.portion - 1) < 0.001 ? "hidden" : ""}><span id="portion-note-t">${t("현재 x{n} 적용됨", { n: Number(p.portion).toFixed(1) })}</span> · <button type="button" class="linkbtn" id="portion-reset">${t("1개로 되돌리기")}</button></p>
     <input class="range" id="portion" type="range" min="0.3" max="1.5" step="0.1" value="${p.portion}">
@@ -961,12 +1063,13 @@ function renderDetail() {
     ${src.name ? `<button type="button" class="ghost block" id="cmp-add" style="margin-top:8px">${t(C.has(src.name) ? "비교에서 빼기" : "비교 담기")}</button>` : ""}
     <p class="sub" style="margin-top:14px">${t("참고용 정보 · 질환이 있으면 의료진 안내가 우선입니다.")}</p>`;
   bindScore(src, report, sim);
+  bindCat(src, report);
   if ($("cmp-add")) $("cmp-add").onclick = () => { const on = C.toggle(src.name); $("cmp-add").textContent = t(on ? "비교에서 빼기" : "비교 담기"); };
   bindReview2(report.name);
   $("main").querySelectorAll(".alt[data-name]").forEach((b) => { b.onclick = () => openProduct(b.dataset.name); });
   if ($("fix-values")) $("fix-values").onclick = () => {
     // 확인 화면을 현재 값으로 채워 연다. 저장하면 내 값이 우선(userEdited)이 되고 verified 가 true 로 바뀐다.
-    const d = { name: src.name, brand: src.brand, form: src.form, country: src.country, spiciness: src.spiciness, allergy: src.allergy || [], ingredients: src.ingredients || "", weight: src.weight, image: src.image };
+    const d = { name: src.name, brand: src.brand, form: src.form, country: src.country, spiciness: src.spiciness, allergy: src.allergy || [], ingredients: src.ingredients || "", weight: src.weight, image: src.image, cat: src.cat, cats: src.cats, abv: src.abv, vol: src.vol, serving: src.serving, caffeine: src.caffeine };
     for (const k of NUTRI_KEYS) d[k] = src[k] == null ? null : src[k];
     openReview(d, { source: "manual", barcode: src.barcode || "", basis: "" });
   };
@@ -1000,7 +1103,13 @@ function renderDetail() {
   bindProductFigure(src);
   bindPhotoButtons(report.name);
   $("save-meal").onclick = () => {
-    const saved = saveAnalyzedMeal(report, state.profile.meal);
+    let rep = report;
+    const Cx = window.RamenCategories;
+    if (Cx && Cx.of(src) === "alcohol" && report.values.kcal == null) {   // 영양성분이 없으면 도수·용량으로 계산한 열량을 기록
+      const al = Cx.alcohol((src.vol || 0) * state.profile.portion, src.abv);
+      if (al) rep = Object.assign({}, report, { values: Object.assign({}, report.values, { kcal: al.kcal }), percents: Object.assign({}, report.percents, { kcal: Math.round((al.kcal / (report.profile.kcal_limit || 2000)) * 100) }) });
+    }
+    const saved = saveAnalyzedMeal(rep, state.profile.meal);
     if (saved) state.justSaved = { name: report.name, id: saved.id };
     toast(t("{meal} 기록 · {time}", { meal: tv(state.profile.meal), time: nowTime() }));
     const top = $("main").scrollTop;
@@ -1022,6 +1131,14 @@ function renderDetail() {
 }
 
 /* ---------- 식단 ---------- */
+// 식단 기록에 남기는 분류·순수 알코올(g): 리포트가 주류를 영양 점수와 따로 요약하는 데 쓴다.
+function mealCat(name) { const it = findItem(name), C2 = window.RamenCategories; return it && C2 ? C2.of(it) : "ramen"; }
+function mealAlc(report) {
+  const it = findItem(report.name), C2 = window.RamenCategories;
+  if (!it || !C2 || C2.of(it) !== "alcohol") return undefined;
+  const al = C2.alcohol((it.vol || 0) * report.portion, it.abv);
+  return al ? al.g : undefined;
+}
 function saveAnalyzedMeal(report, meal) {
   const v = report.values;
   const pc = report.percents;
@@ -1030,6 +1147,8 @@ function saveAnalyzedMeal(report, meal) {
     id: Date.now(),
     title: `[${meal}] 식단 기록: ${report.name} (x${report.portion.toFixed(1)}배)`,
     item: report.name,
+    cat: mealCat(report.name),
+    alc: mealAlc(report),
     allergy: report.allergy || [],
     category: meal,
     date: todayStr(),
@@ -1057,6 +1176,10 @@ function nutrientFrom(desc, keyword, unit) {
   return found ? Number(found[1].replace(/,/g, "")) || 0 : 0;
 }
 
+function mealCatBadge(item) {   // 기록 카드의 작은 분류 배지: 탭하면 그 제품 상세로
+  const C2 = window.RamenCategories;
+  return C2 ? `<button type="button" class="src cat mcat" data-open-meal="${esc(item.name)}">${t(C2.LABEL[C2.of(item)])}</button> ` : "";
+}
 function mealCard(meal) {
   const name = A.itemNameOf(meal) || String(meal.title || "").replace(/^\[[^\]]+\]\s*/, "");
   const done = meal.status === "완료";
@@ -1065,7 +1188,7 @@ function mealCard(meal) {
   return `
     <article class="card meal">
       <div>
-        <div class="t">${esc(dn(name))}${hit.length ? ` <span class="badge bad">${esc(hit.map(tv).join(", "))}</span>` : ""}</div>
+        <div class="t">${item ? mealCatBadge(item) : ""}${esc(dn(name))}${hit.length ? ` <span class="badge bad">${esc(hit.map(tv).join(", "))}</span>` : ""}</div>
         <div class="m">${esc(meal.time)} · ${esc(tv(meal.category || ""))}${meal.kcal || meal.na ? ` · ${Math.round(meal.kcal)} kcal · Na ${Math.round(meal.na).toLocaleString((window.RamenRegion ? window.RamenRegion.numLocale() : "en-US"))}mg` : ""}</div>
       </div>
       <div class="ops">
@@ -1196,6 +1319,7 @@ function renderDiary() {
       renderDiary();
     };
   });
+  $("main").querySelectorAll("[data-open-meal]").forEach((button) => { button.onclick = () => openProduct(button.dataset.openMeal); });
   $("main").querySelectorAll("[data-del]").forEach((button) => {
     button.onclick = () => {
       if (!confirm(t("이 식단 기록을 지울까요?"))) return;
@@ -1889,6 +2013,11 @@ async function analyzeRest(ctx) {
   }
   if (state.view !== "camera") return;
   let draft = Object.assign({}, base || {});
+  if (window.RamenCategories && ocrText) {   // 글자로 주류로 보이면 도수(%)·용량(ml)도 읽어 둔다
+    const C = window.RamenCategories;
+    if (!draft.cat) draft.cat = C.classify({ name: draft.name, text: ocrText });
+    if (draft.cat === "alcohol") { const al = C.parseAlcohol(ocrText); if (al.abv && !draft.abv) draft.abv = al.abv; if (al.vol && !draft.vol) draft.vol = al.vol; }
+  }
   let dropNote = "";
   if (parsed) for (const [key, value] of Object.entries(parsed.nutrition)) {
     if (value == null) continue;
@@ -1958,6 +2087,7 @@ function openReview(draft, meta) {
   state.linking = null;
   if (state.profile.portion !== 1) { state.profile.portion = 1; saveProfile(); }   // 새 사진 결과는 항상 x1.0·국물 100%로 시작
   state.keep = 1;
+  if (window.RamenCategories && !draft.cat) draft = Object.assign({}, draft, { cat: window.RamenCategories.classify({ name: draft.name, brand: draft.brand, text: draft.ingredients, tags: draft.cats }) });   // 분류 자동 추천
   state.review = Object.assign({ draft: Object.assign({}, draft), orig: Object.assign({}, draft) }, meta);   // orig: 이상치 학습에서 '처음 값'과 비교
   state.cameraMsg = "";
   state.view = "camera";
@@ -1973,6 +2103,9 @@ function readReviewForm() {
   d.form = $("rv-form").value;
   d.country = $("rv-country").value;
   d.spiciness = $("rv-spice").value;
+  d.cat = d.cat || "ramen";
+  d.abv = $("rv-abv") && $("rv-abv").value ? Number($("rv-abv").value) || null : null;
+  d.vol = $("rv-vol") && $("rv-vol").value ? Number($("rv-vol").value) || null : null;
   d.allergy = $("rv-allergy").value.split(/[,\s·]+/).map((a) => a.trim()).filter(Boolean);
   d.ingredients = $("rv-ingredients").value.trim();
   for (const [key] of REVIEW_FIELDS) {
@@ -2009,6 +2142,8 @@ function saveReview() {
     fat: num(d.fat), sat_fat: num(d.sat_fat), trans: num(d.trans), chol: num(d.chol), pro: num(d.pro), fiber: num(d.fiber),
     source: r.source, barcode: r.barcode || "", saved_at: new Date().toISOString(),
     custom: true,
+    cat: window.RamenCategories ? window.RamenCategories.classify({ name, brand: d.brand, tags: (r.orig || {}).cats, text: d.ingredients, cat: d.cat || (r.orig || {}).cat }) : "ramen",
+    cats: (r.orig || {}).cats || undefined, abv: d.abv || undefined, vol: d.vol || undefined, serving: (r.orig || {}).serving || undefined, caffeine: (r.orig || {}).caffeine || undefined,
     userEdited: true, verified: true, vsrc: "user",   // 내가 확인하고 저장한 값: 확인 필요 표시를 끄고 자동 업데이트가 건드리지 않는다
   };
   // 진화 엔진: 처음 값에서 이상치로 잡힌 항목을 사용자가 고쳤는지/그대로 뒀는지 학습하고, 확인 후 저장한 항목은 배지를 다시 띄우지 않는다.
@@ -2091,6 +2226,8 @@ function reviewBody() {
     ${matches.length ? `
       <h3>${t("목록에 있는 제품")}</h3>
       ${matches.map((name) => `<button class="card product rv-match" data-name="${esc(name)}"><b>${esc(dn(name))}</b></button>`).join("")}` : ""}
+    <label class="field">${t("분류")} <span class="sub">${t("자동 추천 · 바꿀 수 있어요")}</span></label>
+    <div class="qchips catpick" id="rv-cat" role="group" aria-label="${t("분류")}">${window.RamenCategories ? window.RamenCategories.CATS.map((c) => `<button type="button" data-rcat="${c}" class="${(d.cat || "ramen") === c ? "on" : ""}" aria-pressed="${(d.cat || "ramen") === c}">${t(window.RamenCategories.LABEL[c])}</button>`).join("") : ""}</div>
     <label class="field">${t("제품명")}</label>
     <input class="input" id="rv-name" value="${val(d.name)}" placeholder="${t("예: 신라면")}">
     <label class="field">${t("제조사")}</label>
@@ -2101,8 +2238,12 @@ function reviewBody() {
       <div><label class="field">${t("제조국")}</label>
         <select id="rv-country">${countries.map((c) => `<option value="${esc(c)}" ${(d.country || "한국") === c ? "selected" : ""}>${esc(tv(c))}</option>`).join("")}</select></div>
     </div>
-    <label class="field">${t("맵기")}</label>
-    <select id="rv-spice">${["아주 매운맛", "매운맛", "보통맛", "순한맛"].map((s) => `<option value="${s}" ${(d.spiciness || "보통맛") === s ? "selected" : ""}>${tv(s)}</option>`).join("")}</select>
+    <div id="rv-alc" class="alc-in" ${(d.cat || "ramen") === "alcohol" ? "" : "hidden"}>
+      <label>${t("도수(%)")}<input class="input" id="rv-abv" type="number" inputmode="decimal" min="0" max="96" step="0.1" value="${val(d.abv)}"></label>
+      <label>${t("용량(ml)")}<input class="input" id="rv-vol" type="number" inputmode="numeric" min="0" max="5000" step="10" value="${val(d.vol)}"></label>
+    </div>
+    <div id="rv-spice-wrap" ${(d.cat || "ramen") === "ramen" ? "" : "hidden"}><label class="field">${t("맵기")}</label>
+    <select id="rv-spice">${["아주 매운맛", "매운맛", "보통맛", "순한맛"].map((s) => `<option value="${s}" ${(d.spiciness || "보통맛") === s ? "selected" : ""}>${tv(s)}</option>`).join("")}</select></div>
     <div class="grid2">
       ${REVIEW_FIELDS.map(([key, label, unit]) => `
         <div><label class="field">${t(label)} <span class="sub">${unit}</span>${doubtful.has(key) ? ` <span class="lv-위험">${t("확인")}</span>` : ""}</label>
@@ -2136,12 +2277,20 @@ function bindReview() {
       openKnownProduct(button.dataset.name, { source: "barcode", barcode: r.barcode }, r.img);
     };
   });
+  if ($("rv-cat")) $("rv-cat").onclick = (event) => {   // 분류 원탭 변경: 주류면 도수·용량, 라면이면 맵기 칸을 보인다
+    const b = event.target.closest("button[data-rcat]");
+    if (!b) return;
+    r.draft.cat = b.dataset.rcat;
+    $("rv-cat").querySelectorAll("button").forEach((x) => { x.classList.toggle("on", x === b); x.setAttribute("aria-pressed", String(x === b)); });
+    $("rv-alc").hidden = r.draft.cat !== "alcohol";
+    $("rv-spice-wrap").hidden = r.draft.cat !== "ramen";
+  };
   $("rv-save").onclick = saveReview;
   if ($("rv-thumb")) $("rv-thumb").onchange = (e) => localStorage.setItem(THUMB_PREF, e.target.checked ? "on" : "off");
   $("rv-cancel").onclick = () => { state.review = null; renderCamera(); };
   $("rv-retake").onclick = () => {
     const d = readReviewForm();
-    state.photoFor = { barcode: r.barcode, draft: { name: d.name, brand: d.brand, form: d.form, country: d.country, spiciness: d.spiciness, allergy: d.allergy, ingredients: d.ingredients } };
+    state.photoFor = { barcode: r.barcode, draft: { name: d.name, brand: d.brand, form: d.form, country: d.country, spiciness: d.spiciness, allergy: d.allergy, ingredients: d.ingredients, cat: d.cat, abv: d.abv, vol: d.vol } };
     $("file").click();
   };
   if ($("rv-ai")) $("rv-ai").onclick = reviewWithAI;
@@ -2413,6 +2562,7 @@ async function dmResetAll() {
   await V.wipe();
   await dmClearPhotos();
   await N.reviews.wipe();
+  if (window.RamenCategories) await window.RamenCategories.cacheClear();   // 외부(OFF) 캐시
   if (window.RamenAutoUpdate && window.RamenAutoUpdate.reset) await window.RamenAutoUpdate.reset();
   try {
     const keys = [];
@@ -2884,6 +3034,7 @@ async function boot() {
   try {
     restored = await V.heal(hadKeys, defaultProfile());
     if (restored.profile) state.profile = loadJSON(STORE.profile, null) || state.profile;
+    if (restored.custom) rebuildItems();   // 복구된 내 제품을 목록·카테고리 칩에 바로 반영
   } catch (error) { V.logError(error.message); }
   try { await N.reviews.migrate((name) => { const it = findItem(name); return it ? it.name : ""; }); } catch (_) { /* 평가 없이 계속 */ }
   applyRegionCountry();
@@ -2895,10 +3046,12 @@ async function boot() {
     keys.forEach((k) => userThumbs.set(k, all[k]));
     if (keys.length && state.view === "list" && $("results")) renderResults();
   }).catch(() => {});
-  if (restored && (restored.meals || restored.profile)) toast(t("저장본에서 내 기록을 복구했습니다."));
+  if (restored && (restored.meals || restored.profile || restored.custom)) toast(t("저장본에서 내 기록을 복구했습니다."));
   else if (brokenKeys.length) toast(t("손상된 저장 데이터를 발견해 안전한 기본값으로 시작했습니다."));
   showNotice(false);
   registerWorker();
+  // 오래된 외부(OFF) 캐시만 가볍게 정리한다. 내 기록·별점·메모·직접 등록 제품은 건드리지 않는다.
+  setTimeout(() => { if (window.RamenCategories) window.RamenCategories.prune().catch(() => {}); }, 6000);
   checkVersion();
 }
 
@@ -2916,7 +3069,7 @@ boot().catch((error) => {
 /* ---------- 배포 갱신 ----------
    1) 서비스 워커는 HTTP 캐시를 거치지 않고(updateViaCache: none) 확인하고, 새 워커가 자리 잡으면 한 번 새로고침.
    2) version.json 을 캐시 없이 받아 APP_VERSION 과 다르면 앱 파일을 강제로 다시 받고 새로고침. */
-const APP_FILES = ["./", "index.html", "app.css", "js/config.js", "js/i18n-en.js", "js/region.js", "js/i18n.js", "js/ko-data.js", "js/ko.js", "js/thumbs.js", "js/engine.js", "js/enhance.js", "js/barcode.js", "js/sources.js", "js/agent.js", "js/evolution.js", "js/genesis.js", "js/charts.js", "js/acc.js", "js/ui.js", "js/fuzzy.js", "js/autoupdate.js", "js/insight.js", "js/coach.js", "js/vault.js", "js/app.js", "data/ramen.json", "data/db-version.json"];
+const APP_FILES = ["./", "index.html", "app.css", "js/config.js", "js/i18n-en.js", "js/region.js", "js/i18n.js", "js/ko-data.js", "js/ko.js", "js/thumbs.js", "js/engine.js", "js/enhance.js", "js/barcode.js", "js/sources.js", "js/agent.js", "js/evolution.js", "js/genesis.js", "js/charts.js", "js/acc.js", "js/ui.js", "js/fuzzy.js", "js/autoupdate.js", "js/categories.js", "js/insight.js", "js/coach.js", "js/vault.js", "js/app.js", "data/ramen.json", "data/db-version.json"];
 let waitingWorker = null;
 function registerWorker() {
   if (!("serviceWorker" in navigator)) return;

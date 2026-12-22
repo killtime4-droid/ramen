@@ -7,7 +7,7 @@
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const SCHEMA = 1;
   const KEY = "ramen-vault", ERASED = "ramen-erased", SCHEMA_KEY = "ramen-schema", ERR = "ramen-errors";
-  const MEALS = "ramen-meals", PROFILE = "ramen-profile", TOMBS = "ramen-tombs";
+  const CUSTOM = "ramen-custom", MEALS = "ramen-meals", PROFILE = "ramen-profile", TOMBS = "ramen-tombs";
   const isObj = (v) => !!v && typeof v === "object" && !Array.isArray(v);
   const read = (key) => { try { const raw = localStorage.getItem(key); return raw == null ? null : JSON.parse(raw); } catch (_) { return null; } };
   const write = (key, value) => { try { localStorage.setItem(key, JSON.stringify(value)); return true; } catch (_) { return false; } };
@@ -75,7 +75,7 @@
   let H = null, ready = false, stopped = false, idbOk = true, timer = null;
   const bind = (host) => { H = host; };
   // 어느 키가 원래 있었는지. 깨진 값 정리(sanitize) 뒤, 앱이 무엇이든 쓰기 전에 잰다.
-  const presence = () => ({ meals: localStorage.getItem(MEALS) != null, profile: localStorage.getItem(PROFILE) != null });
+  const presence = () => ({ custom: localStorage.getItem(CUSTOM) != null, meals: localStorage.getItem(MEALS) != null, profile: localStorage.getItem(PROFILE) != null });
   function idb(mode, fn) {
     return new Promise((resolve, reject) => {
       const req = indexedDB.open("ramen-vault", 1);
@@ -97,7 +97,7 @@
   function snapshot() {
     return {
       schemaVersion: SCHEMA, at: Date.now(),
-      meals: read(MEALS), tombs: read(TOMBS), profile: read(PROFILE),   // 키가 없으면 null → 다른 저장본을 가리지 않는다
+      custom: read(CUSTOM), meals: read(MEALS), tombs: read(TOMBS), profile: read(PROFILE),   // 키가 없으면 null → 다른 저장본을 가리지 않는다
       reviews: window.RamenInsight ? window.RamenInsight.reviews.exportData() : [],
     };
   }
@@ -132,7 +132,7 @@
     const copies = [local, remote].filter((s) => isObj(s) && s.at > erased).sort((a, b) => b.at - a.at)
       .map((s) => migrate(Object.assign({}, s), s.schemaVersion, defaults));
     const pick = (key) => { const s = copies.find((c) => c[key] != null); return s ? s[key] : null; };
-    const restored = { meals: 0, profile: false, reviews: 0 };
+    const restored = { meals: 0, profile: false, reviews: 0, custom: 0 };
     const tombs = pick("tombs") || {};
     if (localStorage.getItem(TOMBS) == null && Object.keys(tombs).length) write(TOMBS, tombs);
     const meals = pick("meals");
@@ -140,6 +140,8 @@
       const alive = meals.filter((m) => isObj(m) && !(tombs[m.id] >= (Number(m.upd) || 0)));
       if (alive.length && write(MEALS, alive)) restored.meals = alive.length;
     }
+    const custom = pick("custom");   // 내가 등록한 제품(라면·과자·죽·캔·주류): 키가 사라졌을 때만 되살린다
+    if (!had.custom && Array.isArray(custom) && custom.length && write(CUSTOM, custom.filter(isObj))) restored.custom = custom.length;
     const profile = pick("profile");
     if (!had.profile && isObj(profile) && write(PROFILE, profile)) restored.profile = true;
     if (window.RamenInsight) {
@@ -218,6 +220,7 @@
       row("IndexedDB", ok(s.remote), !s.remote),
       row("이중 저장 일치", ok(s.synced), !s.synced),
       row("서비스 워커 캐시", s.cache ? `${s.sw ? T("정상") : T("대기")} · ${s.cache.name} (${s.cache.files})` : T("사용 안 함"), !s.cache),
+      row("외부 캐시(OFF)", window.RamenCategories ? T("{n}건 · 상한 {m}", { n: await window.RamenCategories.cacheCount(), m: window.RamenCategories.CACHE_MAX }) : "-"),
       row("최근 7일 오류", T("{n}건", { n: s.errors }), s.errors > 0),
     ].join("");
   }
