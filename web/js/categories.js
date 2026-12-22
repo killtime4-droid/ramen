@@ -178,10 +178,11 @@
     if (dbp) return dbp;
     dbp = new Promise((resolve, reject) => {
       if (!window.indexedDB) { reject(new Error("no idb")); return; }
-      const req = indexedDB.open("ramen-foods", 3);
+      const req = indexedDB.open("ramen-foods", 4);
       req.onupgradeneeded = () => {
         if (!req.result.objectStoreNames.contains("off")) req.result.createObjectStore("off", { keyPath: "code" });
         if (!req.result.objectStoreNames.contains("lists")) req.result.createObjectStore("lists", { keyPath: "key" });   // 카테고리+국가별로 이미 불러온 기록(빈 결과 포함)
+        if (!req.result.objectStoreNames.contains("packs")) req.result.createObjectStore("packs", { keyPath: "key" });   // 나라별 대량 데이터 팩(data/foods_xx.json 변환본). 상한 정리(prune) 대상이 아니다.
         if (!req.result.objectStoreNames.contains("items")) req.result.createObjectStore("items", { keyPath: "name" });   // 오픈푸드DB 에서 '불러오기'로 받은 제품 목록
       };
       req.onsuccess = () => resolve(req.result);
@@ -250,6 +251,15 @@
   async function listsAll() {
     try { const db = await idb(); return await new Promise((res, rej) => { const rq = db.transaction("lists").objectStore("lists").getAll(); rq.onsuccess = () => res(rq.result || []); rq.onerror = () => rej(rq.error); }); } catch (_) { return []; }
   }
+  async function packGet(key) {
+    try { const db = await idb(); return await new Promise((res) => { const rq = db.transaction("packs").objectStore("packs").get(key); rq.onsuccess = () => res(rq.result || null); rq.onerror = () => res(null); }); } catch (_) { return null; }
+  }
+  async function packPut(rec) {
+    try { const db = await idb(); await new Promise((res) => { const tx = db.transaction("packs", "readwrite"); tx.objectStore("packs").put(Object.assign({}, rec, { ts: Date.now() })); tx.oncomplete = res; tx.onerror = res; }); } catch (_) { /* 캐시는 덤 */ }
+  }
+  async function packsAll() {
+    try { const db = await idb(); return await new Promise((res) => { const rq = db.transaction("packs").objectStore("packs").getAll(); rq.onsuccess = () => res(rq.result || []); rq.onerror = () => res([]); }); } catch (_) { return []; }
+  }
   async function itemsAll() {
     try {
       const db = await idb();
@@ -257,5 +267,5 @@
     } catch (_) { return []; }
   }
 
-  window.RamenCategories = { CATS, LABEL, RULES, classify, of, isDrink, rulesFor, score, alcohol, parseAlcohol, portionFactor, cachePut, cacheGet, cacheAll, cacheClear, itemsPut, itemsDelete, itemsAll, listPut, listsAll, prune, cacheCount, CACHE_MAX, FOCUS_DEF, LIST, subForm, OFF_TAGS, OFF_WORDS, COUNTRY_TAG, BROWSE, present };
+  window.RamenCategories = { CATS, LABEL, RULES, classify, of, isDrink, rulesFor, score, alcohol, parseAlcohol, portionFactor, cachePut, cacheGet, cacheAll, cacheClear, itemsPut, itemsDelete, itemsAll, packGet, packPut, packsAll, listPut, listsAll, prune, cacheCount, CACHE_MAX, FOCUS_DEF, LIST, subForm, OFF_TAGS, OFF_WORDS, COUNTRY_TAG, BROWSE, present };
 })();

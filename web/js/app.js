@@ -18,9 +18,9 @@ const STORE = {
   aiUse: "ramen-ai-use",       // { day, count } 이 휴대폰의 하루 AI 호출 수
 };
 // 앱 버전: version.json 과 다르면 묵은 캐시를 버리고 새로 받는다. 배포할 때 version.json·sw.js 와 같이 올린다.
-const APP_VERSION = "2027.01.15-gen27";
+const APP_VERSION = "2027.01.16-gen28";
 // sw.js 의 CACHE 번호와 같게 올린다. 드로어 하단에 v4.0 처럼 보인다.
-const CACHE_NO = 55;
+const CACHE_NO = 56;
 const CFG = window.RAMEN_CONFIG || {};
 // 기기 지역: 첫 실행에서만 감지해 저장하고, 국가별 1일 나트륨 기준을 엔진에 연결한다(사용자가 바꾼 값이 항상 우선).
 const Region = window.RamenRegion || null;
@@ -184,8 +184,14 @@ function rebuildItems() {
   const baseNames = new Set(state.base.items.map((b) => b.name));
   const best = new Map(), noCode = [];
   const comp = (i) => (i.complete != null ? i.complete : [i.kcal, i.na, i.sugar, i.fat, i.pro].filter((v) => v != null).length);
-  for (const item of state.fetched || []) {
-    if (names.has(item.name) || baseNames.has(item.name)) continue;
+  const packItems = Object.values(state.packs || {}).flat();   // 나라별 데이터 팩(선택한 나라) — 내장·내 제품과 겹치면 아래에서 버려진다
+  const usedNames = new Set();
+  // 데이터 팩의 라면은 내장 1,224개 DB와 같은 제품일 수 있다(예: 'Shin Ramyun (신라면)' ↔ '농심 신라면 (120g)'). 내장·내 제품의 이름에 한글 이름 조각이 들어 있으면 팩 쪽을 버려 내장 DB가 항상 이긴다.
+  const nz = (s) => String(s || "").toLowerCase().replace(/\(?\d+(?:\.\d+)?\s*(?:g|ml)\)?/g, "").replace(/[^0-9a-z가-힣]/g, "");
+  const ownBlob = packItems.length ? `|${[...state.base.items, ...custom].map((i) => nz(i.name)).join("|")}|` : "";
+  const ramenTwin = (item) => item.pack && item.cat === "ramen" && String(item.name).split(/[()]/).concat(item.name).map(nz).some((tk) => tk.length >= 3 && /[가-힣]/.test(tk) && ownBlob.includes(tk));
+  for (const item of [...(state.fetched || []), ...packItems]) {
+    if (names.has(item.name) || baseNames.has(item.name) || (item.pack && item.cat === "ramen" && ramenTwin(item))) continue;
     if (item.kcal == null && item.na == null && item.sugar == null && item.pro == null) continue;
     const code = String(item.barcode || "");
     if (!code) { noCode.push(item); continue; }
@@ -193,7 +199,7 @@ function rebuildItems() {
     const ex = best.get(code);
     if (!ex || comp(item) > comp(ex) || (comp(item) === comp(ex) && (item.lmt || 0) > (ex.lmt || 0))) best.set(code, item);
   }
-  const fetched = [...best.values(), ...noCode];
+  const fetched = [...best.values(), ...noCode].filter((i) => (usedNames.has(i.name) ? false : (usedNames.add(i.name), true)));   // 같은 이름은 하나만(식사 기록이 이름으로 찾으므로)
   state.items = [...state.base.items.filter((item) => !names.has(item.name)), ...custom, ...fetched].map(auditItem);
   const order = state.base.countries;
   state.items.sort((a, b) => {
@@ -474,6 +480,20 @@ async function cleanFetched() {
   state.fetched = state.fetched.filter((f) => !gone.has(f.name));
   await window.RamenCategories.itemsDelete([...gone]);
 }
+// 나라별 데이터 팩: 나라를 고르면 그 나라 파일을 1회만 받아 저장하고 바로 목록에 합친다(이미 저장돼 있으면 내려받지 않음).
+async function loadPack(country) {
+  const P = window.RamenPacks;
+  if (!P || !P.has(country) || (state.packs && state.packs[country])) return 0;
+  const first = !state.packTried || !state.packTried[country];
+  state.packTried = Object.assign(state.packTried || {}, { [country]: 1 });
+  if (first) toast(t("{c} 푸드 데이터를 불러오는 중…", { c: tv(country) }));
+  const r = await P.ensure(country);
+  if (r.from === "err") { toast(t("{c} 데이터를 불러오지 못했습니다. 인터넷 연결을 확인해 주세요.", { c: tv(country) })); delete state.packTried[country]; return 0; }
+  state.packs = Object.assign(state.packs || {}, { [country]: r.items });
+  rebuildItems();
+  if (state.view === "list" && state.country === country && $("results")) { renderList(); }
+  return r.items.length;
+}
 // 영속 엔진이 한 칸(나라×식품군)을 채울 때 쓰는 수집기. 쪽수는 식품군+국가 기록(offMeta)을 이어서 쓴다.
 async function evoFill(country, group) {
   const C2 = window.RamenCategories, key = `${group}|${country}`;
@@ -494,7 +514,7 @@ async function maybeFirstLoad() {
   if (!window.RamenCategories || state.offBusy || navigator.onLine === false || state.view !== "list") return;
   const C2 = window.RamenCategories, country = offCountry(), flag = `preload2|${country}`;
   state.offMeta = state.offMeta || {};
-  if (state.offMeta[flag]) return;   // 이미 받았으면 네트워크 요청 없이 캐시로 바로 시작
+  if (state.offMeta[flag] || (state.packs && state.packs[country])) return;   // 이미 받았거나 그 나라 데이터 팩이 있으면 외부 요청 없이 시작
   state.offBusy = "preload";
   if (state.view === "list" && $("results")) renderResults();
   let got = 0;
@@ -669,7 +689,7 @@ function renderList() {
     if (v === "low") { state.sort = defaultSort(); state.country = "전체"; }
     renderList();
   });
-  $("f-country").onchange = (event) => { state.country = event.target.value; if (Region) Region.setFilter(state.country); renderList(); if (window.RamenWorld && state.country !== "전체") window.RamenWorld.prioritize(state.country).catch(() => {}); };
+  $("f-country").onchange = (event) => { state.country = event.target.value; if (Region) Region.setFilter(state.country); renderList(); if (state.country !== "전체") { const c = state.country; loadPack(c).catch(() => 0).then(() => { if (window.RamenWorld && state.country === c) window.RamenWorld.prioritize(c).catch(() => {}); }); } };
   $("f-form").onchange = (event) => { state.form = event.target.value; renderResults(); };
   if ($("f-sub")) $("f-sub").onchange = (event) => { state.sub = event.target.value; renderResults(); };
   $("f-sort").onchange = (event) => { state.sort = event.target.value; renderResults(); };
@@ -3404,6 +3424,7 @@ async function boot() {
   }
   try { state.fetched = window.RamenCategories ? await C.within(window.RamenCategories.itemsAll(), 2500, []) : []; } catch (_) { state.fetched = []; }
   try { state.offMeta = Object.fromEntries((window.RamenCategories ? await C.within(window.RamenCategories.listsAll(), 2500, []) : []).map((m) => [m.key, m])); } catch (_) { state.offMeta = {}; }   // 불러오기로 받아 둔 제품(오프라인에서도 바로)
+  try { state.packs = window.RamenPacks ? await C.within(window.RamenPacks.cached(), 3000, {}) : {}; } catch (_) { state.packs = {}; }   // 지난번에 고른 나라의 저장본(내려받기 없음)
   rebuildItems();
   C.bind({ meals: () => meals(), mealName: (m) => A.itemNameOf(m), findItem: (name) => findItem(name), items: () => state.items, ref: () => E.adjustedRef(state.profile.sex, state.profile.age, state.profile.condition), mine: () => new Set(state.profile.allergies || []), dn: (item) => dn(item), brand: (item) => dbrand(item), open: (name) => openProduct(name), today: () => todayStr(), reviewCount: () => N.reviews.list().length });
   V.bind({ base: () => state.base, cacheNo: CACHE_NO, version: APP_VERSION, files: [...APP_FILES, "manifest.webmanifest", "icons/icon-192.png", "icons/icon-512.png", "icons/icon-192-maskable.png", "icons/icon-512-maskable.png"], toast: (m) => toast(m), reload: () => autoReload() });
@@ -3430,6 +3451,7 @@ async function boot() {
   registerWorker();
   // 오래된 외부(OFF) 캐시만 가볍게 정리한다. 내 기록·별점·메모·직접 등록 제품은 건드리지 않는다.
   setTimeout(() => { if (window.RamenCategories) window.RamenCategories.prune().catch(() => {}); }, 6000);
+  if (state.country && state.country !== "전체") loadPack(state.country).catch(() => 0);   // 저장된 국가 필터가 있으면 그 나라 팩을 바로(저장본이면 내려받기 없음)
   setTimeout(maybeFirstLoad, 1500);
   if (window.RamenWorld) {
     window.RamenWorld.bind({
@@ -3456,7 +3478,7 @@ boot().catch((error) => {
 /* ---------- 배포 갱신 ----------
    1) 서비스 워커는 HTTP 캐시를 거치지 않고(updateViaCache: none) 확인하고, 새 워커가 자리 잡으면 한 번 새로고침.
    2) version.json 을 캐시 없이 받아 APP_VERSION 과 다르면 앱 파일을 강제로 다시 받고 새로고침. */
-const APP_FILES = ["./", "index.html", "app.css", "js/config.js", "js/i18n-en.js", "js/region.js", "js/i18n.js", "js/ko-data.js", "js/ko.js", "js/thumbs.js", "js/engine.js", "js/enhance.js", "js/barcode.js", "js/sources.js", "js/agent.js", "js/evolution.js", "js/genesis.js", "js/charts.js", "js/acc.js", "js/ui.js", "js/fuzzy.js", "js/autoupdate.js", "js/categories.js", "js/worldsync.js", "js/insight.js", "js/coach.js", "js/vault.js", "js/app.js", "data/ramen.json", "data/db-version.json"];
+const APP_FILES = ["./", "index.html", "app.css", "js/config.js", "js/i18n-en.js", "js/region.js", "js/i18n.js", "js/ko-data.js", "js/ko.js", "js/thumbs.js", "js/engine.js", "js/enhance.js", "js/barcode.js", "js/sources.js", "js/agent.js", "js/evolution.js", "js/genesis.js", "js/charts.js", "js/acc.js", "js/ui.js", "js/fuzzy.js", "js/autoupdate.js", "js/categories.js", "js/worldsync.js", "js/packs.js", "js/insight.js", "js/coach.js", "js/vault.js", "js/app.js", "data/ramen.json", "data/db-version.json"];
 let waitingWorker = null;
 function registerWorker() {
   if (!("serviceWorker" in navigator)) return;

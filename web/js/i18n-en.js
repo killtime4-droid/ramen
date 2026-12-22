@@ -599,3 +599,7 @@ Object.assign(window.RAMEN_EN = window.RAMEN_EN || {}, {
   "응답 형식 오류": "Bad response format", "시간 초과": "Timed out", "연결 실패": "Connection failed", "마지막 실패": "Last failure", "최근 수집 로그": "Recent fetch log",
   "세계 푸드 수집 로그": "World food fetch log", "내용량 정보가 없어 100g당 값 그대로": "No package size listed; values are per 100 g",
 });
+
+Object.assign(window.RAMEN_EN = window.RAMEN_EN || {}, {
+  "{c} 푸드 데이터를 불러오는 중…": "Loading {c} food data…", "{c} 데이터를 불러오지 못했습니다. 인터넷 연결을 확인해 주세요.": "Could not load {c} data. Please check your connection.", "국가 데이터 팩": "Country data pack",
+});

@@ -222,6 +222,7 @@
       row("서비스 워커 캐시", s.cache ? `${s.sw ? T("정상") : T("대기")} · ${s.cache.name} (${s.cache.files})` : T("사용 안 함"), !s.cache),
       row("외부 캐시(OFF)", window.RamenCategories ? T("{n}건 · 상한 {m}", { n: await window.RamenCategories.cacheCount(), m: window.RamenCategories.CACHE_MAX }) : "-"),
       row("세계 푸드 자동 진화", window.RamenWorld ? window.RamenWorld.statusText() : "-"),
+      row("국가 데이터 팩", (() => { const L = window.RamenPacks && window.RamenPacks.last(); return !L ? "-" : L.err ? `${L.country} · ${L.err}` : L.country ? `${L.country} ${L.n}건 (${L.from})` : "-"; })()),
       row("세계 푸드 수집 로그", (window.RamenSources && window.RamenSources.diag && window.RamenSources.diag[0]) ? (() => { const e = window.RamenSources.diag[0]; return `${e.country || ""} ${e.want || ""} · ${e.err ? e.err : `HTTP ${e.status} · ${e.raw} → ${e.kept}`}`; })() : "-"),
       row("최근 7일 오류", T("{n}건", { n: s.errors }), s.errors > 0),
     ].join("");

@@ -1,8 +1,8 @@
 /* 한 번 열면 인터넷 없이도 목록·분석·바코드가 되도록 앱 파일을 저장해 둔다. */
-const CACHE = "ramen-web-v55";
+const CACHE = "ramen-web-v56";
 const FILES = [
   "./", "index.html", "app.css", "manifest.webmanifest",
-  "js/config.js", "js/i18n-en.js", "js/region.js", "js/i18n.js", "js/ko-data.js", "js/ko.js","js/thumbs.js", "js/engine.js", "js/enhance.js", "js/barcode.js", "js/sources.js", "js/agent.js", "js/evolution.js", "js/genesis.js", "js/charts.js", "js/acc.js", "js/ui.js", "js/fuzzy.js", "js/autoupdate.js", "js/categories.js", "js/worldsync.js", "js/insight.js", "js/coach.js", "js/vault.js", "js/app.js", "data/ramen.json", "data/db-version.json",
+  "js/config.js", "js/i18n-en.js", "js/region.js", "js/i18n.js", "js/ko-data.js", "js/ko.js","js/thumbs.js", "js/engine.js", "js/enhance.js", "js/barcode.js", "js/sources.js", "js/agent.js", "js/evolution.js", "js/genesis.js", "js/charts.js", "js/acc.js", "js/ui.js", "js/fuzzy.js", "js/autoupdate.js", "js/categories.js", "js/worldsync.js", "js/packs.js", "js/insight.js", "js/coach.js", "js/vault.js", "js/app.js", "data/ramen.json", "data/db-version.json",
   "icons/icon-192.png", "icons/icon-512.png", "icons/icon-192-maskable.png", "icons/icon-512-maskable.png",
 ];
 
@@ -24,7 +24,7 @@ self.addEventListener("activate", (event) => {
 self.addEventListener("fetch", (event) => {
   const url = new URL(event.request.url);
   // version.json 은 늘 서버에서 직접(앱이 새 버전을 알아채는 신호)
-  if (event.request.method !== "GET" || url.origin !== self.location.origin || url.pathname.endsWith("/version.json")) return;
+  if (event.request.method !== "GET" || url.origin !== self.location.origin || url.pathname.endsWith("/version.json") || /\/data\/foods_[a-z]+\.json$/.test(url.pathname)) return;   // 대용량 데이터 팩은 IndexedDB 에만 저장(서비스 워커 캐시에 넣지 않음)
   event.respondWith(
     // 휴대폰 캐시에 묵은 파일이 남지 않게 매번 서버에 새 버전이 있는지 물어본다(바뀌지 않았으면 내려받지 않음).
     fetch(event.request, { cache: "no-cache" })
