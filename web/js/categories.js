@@ -139,9 +139,10 @@
     if (dbp) return dbp;
     dbp = new Promise((resolve, reject) => {
       if (!window.indexedDB) { reject(new Error("no idb")); return; }
-      const req = indexedDB.open("ramen-foods", 2);
+      const req = indexedDB.open("ramen-foods", 3);
       req.onupgradeneeded = () => {
         if (!req.result.objectStoreNames.contains("off")) req.result.createObjectStore("off", { keyPath: "code" });
+        if (!req.result.objectStoreNames.contains("lists")) req.result.createObjectStore("lists", { keyPath: "key" });   // 카테고리+국가별로 이미 불러온 기록(빈 결과 포함)
         if (!req.result.objectStoreNames.contains("items")) req.result.createObjectStore("items", { keyPath: "name" });   // 오픈푸드DB 에서 '불러오기'로 받은 제품 목록
       };
       req.onsuccess = () => resolve(req.result);
@@ -175,6 +176,11 @@
     const cut = Date.now() - CACHE_DAYS * 864e5;
     const sorted = all.slice().sort((a, b) => (b.ts || 0) - (a.ts || 0));
     const drop = sorted.filter((r, i) => i >= CACHE_MAX || (r.ts || 0) < cut).map((r) => r.code);
+    try {   // 180일 지난 '불러온 기록'은 지워 다음에 새로 받게 한다(제품 자체는 위 상한으로 관리)
+      const metas = await listsAll();
+      const old = metas.filter((m) => (m.ts || 0) < cut).map((m) => m.key);
+      if (old.length) { const db = await idb(); await new Promise((res) => { const tx = db.transaction("lists", "readwrite"); old.forEach((k) => tx.objectStore("lists").delete(k)); tx.oncomplete = res; tx.onerror = res; }); }
+    } catch (_) { /* 무시 */ }
     const its = (await itemsAll()).sort((a, b) => (b.ts || 0) - (a.ts || 0));
     const dropItems = its.filter((r, i) => i >= ITEMS_MAX || (r.ts || 0) < cut).map((r) => r.name);
     if (!drop.length && !dropItems.length) return 0;
@@ -185,13 +191,19 @@
     return drop.length + dropItems.length;
   }
   async function cacheCount() { return (await cacheAll()).length + (await itemsAll()).length; }
-  async function cacheClear() { try { const db = await idb(); await new Promise((res) => { const tx = db.transaction(["off", "items"], "readwrite"); tx.objectStore("off").clear(); tx.objectStore("items").clear(); tx.oncomplete = res; tx.onerror = res; }); } catch (_) { /* 무시 */ } }
+  async function cacheClear() { try { const db = await idb(); await new Promise((res) => { const tx = db.transaction(["off", "items", "lists"], "readwrite"); tx.objectStore("off").clear(); tx.objectStore("items").clear(); tx.objectStore("lists").clear(); tx.oncomplete = res; tx.onerror = res; }); } catch (_) { /* 무시 */ } }
   // 불러온 제품 목록(외부 데이터): 저장 / 전부 읽기. 내가 먹음 기록을 남기면 앱이 '내 DB'로 승격해 이 저장소와 상관없이 남는다.
   async function itemsPut(list) {
     try {
       const db = await idb();
       await new Promise((res) => { const tx = db.transaction("items", "readwrite"), st = tx.objectStore("items"); list.forEach((it) => st.put(Object.assign({}, it, { ts: Date.now() }))); tx.oncomplete = res; tx.onerror = res; });
     } catch (_) { /* 캐시는 덤 */ }
+  }
+  async function listPut(meta) {
+    try { const db = await idb(); await new Promise((res) => { const tx = db.transaction("lists", "readwrite"); tx.objectStore("lists").put(Object.assign({}, meta, { ts: Date.now() })); tx.oncomplete = res; tx.onerror = res; }); } catch (_) { /* 캐시는 덤 */ }
+  }
+  async function listsAll() {
+    try { const db = await idb(); return await new Promise((res, rej) => { const rq = db.transaction("lists").objectStore("lists").getAll(); rq.onsuccess = () => res(rq.result || []); rq.onerror = () => rej(rq.error); }); } catch (_) { return []; }
   }
   async function itemsAll() {
     try {
@@ -200,5 +212,5 @@
     } catch (_) { return []; }
   }
 
-  window.RamenCategories = { CATS, LABEL, RULES, classify, of, isDrink, rulesFor, score, alcohol, parseAlcohol, portionFactor, cachePut, cacheGet, cacheAll, cacheClear, itemsPut, itemsAll, prune, cacheCount, CACHE_MAX, FOCUS_DEF, LIST, subForm, OFF_TAGS, OFF_WORDS, COUNTRY_TAG };
+  window.RamenCategories = { CATS, LABEL, RULES, classify, of, isDrink, rulesFor, score, alcohol, parseAlcohol, portionFactor, cachePut, cacheGet, cacheAll, cacheClear, itemsPut, itemsAll, listPut, listsAll, prune, cacheCount, CACHE_MAX, FOCUS_DEF, LIST, subForm, OFF_TAGS, OFF_WORDS, COUNTRY_TAG };
 })();

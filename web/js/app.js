@@ -17,9 +17,9 @@ const STORE = {
   aiUse: "ramen-ai-use",       // { day, count } 이 휴대폰의 하루 AI 호출 수
 };
 // 앱 버전: version.json 과 다르면 묵은 캐시를 버리고 새로 받는다. 배포할 때 version.json·sw.js 와 같이 올린다.
-const APP_VERSION = "2027.01.07-gen19";
+const APP_VERSION = "2027.01.08-gen20";
 // sw.js 의 CACHE 번호와 같게 올린다. 드로어 하단에 v4.0 처럼 보인다.
-const CACHE_NO = 47;
+const CACHE_NO = 48;
 const CFG = window.RAMEN_CONFIG || {};
 // 기기 지역: 첫 실행에서만 감지해 저장하고, 국가별 1일 나트륨 기준을 엔진에 연결한다(사용자가 바꾼 값이 항상 우선).
 const Region = window.RamenRegion || null;
@@ -283,28 +283,51 @@ function catSummaryHtml(items) {
     : `<span>${t("평균 도수 <b>{n}</b>%", { n: nf(avg("abv")) })}</span>`;
   return k.map(one).join("");
 }
-// 라면 외 카테고리: 오픈푸드DB(무료) 에서 제품 목록을 받아 목록에 넣고 IndexedDB 에 보관한다.
+// 라면 외 카테고리: 오픈푸드DB(무료)에서 제품 목록을 받아 목록에 넣고 IndexedDB 에 보관한다.
+// 카테고리+국가별로 한 번 받으면 기록(offMeta)을 남겨 다음에는 네트워크 없이 바로 연다. 사용자가 누를 때만 다음 쪽을 받는다.
+const offCountry = () => {
+  const home = (Region && Region.homeCountry()) || "한국";
+  const c = state.country === "전체" ? home : state.country;
+  return window.RamenCategories.COUNTRY_TAG[c] ? c : "한국";
+};
+const offKey = () => `${state.cat}|${offCountry()}`;
 function offLoadButton(empty) {
   if (ramenView() || !window.RamenCategories) return "";
   const C2 = window.RamenCategories;
   const have = state.items.some((i) => C2.of(i) === state.cat);
   if (empty && have) return "";
   const label = t(C2.LABEL[state.cat]);
-  return `<button type="button" class="${empty ? "primary" : "ghost block"}" id="off-load" ${empty ? "" : `style="margin-top:10px"`}>${t(empty && !have ? "오픈푸드DB에서 [{c}] 불러오기" : "오픈푸드DB에서 [{c}] 더 불러오기", { c: label })}</button>`;
+  if (state.offBusy === state.cat) return `<button type="button" class="ghost block" disabled>${t("불러오는 중…")}</button>`;
+  return `<button type="button" class="primary" id="off-load">${t("오픈푸드DB에서 [{c}] 불러오기", { c: label })}</button>`;
 }
-async function loadFromOFF(button) {
+// 목록 위의 작은 바: 어디서 몇 쪽까지 받았는지 + 더 불러오기 / 새로고침
+function offBar() {
+  if (ramenView() || !window.RamenCategories) return "";
+  const meta = (state.offMeta || {})[offKey()];
+  const busy = state.offBusy === state.cat;
+  if (!meta && !busy) return "";
+  return `<div class="off-bar"><span class="sub">${busy ? t("불러오는 중…") : t("오픈푸드DB · {c} · {p}쪽", { c: tv(offCountry()), p: meta.page })}</span>
+    <span><button type="button" class="linkbtn" id="off-more" ${busy ? "disabled" : ""}>${t("더 불러오기")}</button> <button type="button" class="linkbtn" id="off-refresh" ${busy ? "disabled" : ""}>${t("새로고침")}</button></span></div>`;
+}
+let lastOff = 0;
+async function loadFromOFF(opts) {
+  opts = opts || {};
   const C2 = window.RamenCategories, cat = state.cat;
-  const home = (Region && Region.homeCountry()) || "한국";
-  let country = state.country === "전체" ? home : state.country;
-  if (!C2.COUNTRY_TAG[country]) country = "한국";
-  state.offPage = state.offPage || {};
-  const page = (state.offPage[cat] || 0) + 1;
-  button.disabled = true;
-  const label = button.textContent;
-  button.textContent = t("불러오는 중…");
+  if (state.offBusy || ramenView()) return;   // 같은 요청 중복 방지
+  if (!opts.auto && Date.now() - lastOff < 5000) { toast(t("잠시 뒤에 다시 눌러 주세요.")); return; }   // 무료 호출 제한(분당 10회) 보호
+  const country = offCountry(), key = `${cat}|${country}`;
+  state.offMeta = state.offMeta || {};
+  const meta = state.offMeta[key];
+  const page = opts.refresh ? 1 : (meta ? meta.page + 1 : 1);
+  state.offBusy = cat;
+  lastOff = Date.now();
+  if (state.view === "list" && $("results")) renderResults();
   try {
-    const list = await window.RamenSources.searchOFFCategory(cat, country, page, state.items.map((i) => i.name), (n) => { button.textContent = `${t("불러오는 중…")} ${n}`; });
-    state.offPage[cat] = page;
+    const list = await window.RamenSources.searchOFFCategory(cat, country, page, state.items.map((i) => i.name));
+    if (!list.length && list.failed) { state.offBusy = ""; toast(t("오픈푸드DB 서버가 바쁩니다. 잠시 뒤 다시 눌러 주세요.")); if (state.view === "list" && $("results")) renderResults(); return; }   // 기록하지 않아 다시 시도할 수 있다
+    const next = { key, page: opts.refresh ? Math.max(1, (meta && meta.page) || 1) : page, n: ((meta && meta.n) || 0) + list.length };
+    state.offMeta[key] = next;
+    await C2.listPut(next);
     if (list.length) {
       await C2.itemsPut(list);
       state.fetched = [...(state.fetched || []), ...list];
@@ -312,9 +335,19 @@ async function loadFromOFF(button) {
       toast(t("{n}개를 불러와 기기에 저장했습니다.", { n: list.length }));
     } else toast(t("이 국가의 제품이 아직 오픈푸드DB에 많지 않습니다. 사진·바코드로 직접 등록해 보세요."));
   } catch (error) {
-    toast(error.message || t("오픈푸드DB에 연결하지 못했습니다. 잠시 뒤 다시 시도해 주세요."));
+    toast(error.message || t("오픈푸드DB에 연결하지 못했습니다. 잠시 뒤 다시 시도해 주세요."));   // 실패는 기록하지 않아 다음에 다시 시도할 수 있다
   }
-  if (state.view === "list" && $("results")) renderResults(); else { button.disabled = false; button.textContent = label; }
+  state.offBusy = "";
+  if (state.view === "list" && $("results")) renderResults();
+}
+// 칩을 눌렀을 때: 이 카테고리·국가를 아직 받은 적도 없고 기기에 제품도 없으면 자동으로 1쪽을 받는다(오프라인이면 건너뜀).
+function maybeAutoLoad() {
+  if (ramenView() || !window.RamenCategories || state.offBusy) return;
+  const C2 = window.RamenCategories, country = offCountry();
+  if ((state.offMeta || {})[`${state.cat}|${country}`]) return;
+  if (state.items.some((i) => C2.of(i) === state.cat && i.country === country)) return;
+  if (navigator.onLine === false) return;
+  loadFromOFF({ auto: true });
 }
 
 /* ---------- 카테고리별 목록 전환 (모두·라면은 기존 그대로) ---------- */
@@ -381,7 +414,7 @@ function filteredItems() {
 /* 화면용 이름: KO 는 한글명(name_ko) 우선, EN 은 원래 이름(앞의 한글 제조사만 영어로). 저장·검색 키는 name 그대로. */
 function dn(nameOrItem) {
   const item = typeof nameOrItem === "string" ? (findItem(nameOrItem) || { name: nameOrItem }) : (nameOrItem || {});
-  if (I.lang === "ko") return item.name_ko || (/[A-Za-z]{2,}/.test(item.name || "") && window.RamenKo ? window.RamenKo.name(item) : "") || item.name || "";
+  if (I.lang === "ko") return item.name_ko || (/[A-Za-z]{2,}/.test(item.name || "") && window.RamenKo && !(item.cat && item.cat !== "ramen") ? window.RamenKo.name(item) : "")   /* 한글 변환은 라면 이름 전용 */ || item.name || "";
   return I.pname(item.name || "", item.brand);
 }
 window.RamenDisplayName = dn;
@@ -474,6 +507,7 @@ function renderList() {
     state.sub = "전체"; state.lowNa = false; state.form = "전체";
     state.sort = ramenView() ? "na" : listRule().sorts[0][0];   // 라면 전용 정렬(나트륨 등)이 남아 있지 않게
     renderList();
+    maybeAutoLoad();
   };
   $("qchips").onclick = (event) => {
     const chip = event.target.closest("[data-q]");
@@ -491,7 +525,7 @@ function renderList() {
     if (v === "low") { state.sort = ramenView() ? "na" : listRule().sorts[0][0]; state.country = "전체"; }
     renderList();
   });
-  $("f-country").onchange = (event) => { state.country = event.target.value; if (Region) Region.setFilter(state.country); renderList(); };
+  $("f-country").onchange = (event) => { state.country = event.target.value; if (Region) Region.setFilter(state.country); renderList(); maybeAutoLoad(); };
   $("f-form").onchange = (event) => { state.form = event.target.value; renderResults(); };
   if ($("f-sub")) $("f-sub").onchange = (event) => { state.sub = event.target.value; renderResults(); };
   $("f-sort").onchange = (event) => { state.sort = event.target.value; renderResults(); };
@@ -512,6 +546,7 @@ function renderResults(more) {
   const checks = items.filter((item) => item._audit && item._audit.check).length;
   const hasAllergy = (state.profile.allergies || []).length;
   $("results").innerHTML = `
+    ${offBar()}
     <div class="summary">
       <span>${t("<b>{n}</b>개", { n: items.length.toLocaleString((window.RamenRegion ? window.RamenRegion.numLocale() : "en-US")) })}</span>
       ${ramenView() ? `<span>${t("평균 Na <b>{n}</b>mg", { n: avgNa.toLocaleString((window.RamenRegion ? window.RamenRegion.numLocale() : "en-US")) })}</span>` : catSummaryHtml(items)}
@@ -527,13 +562,14 @@ function renderResults(more) {
         <button type="button" class="ghost" id="empty-register">${t("성분 직접 등록")}</button>
         <button type="button" class="ghost" id="empty-diary">${t("식단에 직접 추가")}</button>
       </div></div>`}</div>
-    ${shown.length ? offLoadButton(false) : ""}
     ${items.length > shown.length ? `<button class="ghost block" id="more" style="margin-top:10px">${t("더 보기 · {n}", { n: (items.length - shown.length).toLocaleString((window.RamenRegion ? window.RamenRegion.numLocale() : "en-US")) })}</button>` : ""}`;
   $("results").querySelectorAll(".rowi").forEach((button) => {
     button.onclick = () => openProduct(button.dataset.name);
   });
   if ($("more")) $("more").onclick = () => renderResults(true);
-  if ($("off-load")) $("off-load").onclick = () => loadFromOFF($("off-load"));
+  if ($("off-load")) $("off-load").onclick = () => loadFromOFF();
+  if ($("off-more")) $("off-more").onclick = () => loadFromOFF();
+  if ($("off-refresh")) $("off-refresh").onclick = () => loadFromOFF({ refresh: true });
   if ($("empty-again")) {
     const typed = state.query.trim(), code = /^\d{8,14}$/.test(typed) ? typed : "";
     $("empty-again").onclick = () => {
@@ -3116,7 +3152,8 @@ async function boot() {
   if (window.RamenCharts) {
     window.RamenCharts.bind({ meals: () => meals(), lookup: (name) => findItem(name), ref: () => E.adjustedRef(state.profile.sex, state.profile.age, state.profile.condition) });
   }
-  try { state.fetched = window.RamenCategories ? await C.within(window.RamenCategories.itemsAll(), 2500, []) : []; } catch (_) { state.fetched = []; }   // 불러오기로 받아 둔 제품(오프라인에서도 바로)
+  try { state.fetched = window.RamenCategories ? await C.within(window.RamenCategories.itemsAll(), 2500, []) : []; } catch (_) { state.fetched = []; }
+  try { state.offMeta = Object.fromEntries((window.RamenCategories ? await C.within(window.RamenCategories.listsAll(), 2500, []) : []).map((m) => [m.key, m])); } catch (_) { state.offMeta = {}; }   // 불러오기로 받아 둔 제품(오프라인에서도 바로)
   rebuildItems();
   C.bind({ meals: () => meals(), mealName: (m) => A.itemNameOf(m), findItem: (name) => findItem(name), items: () => state.items, ref: () => E.adjustedRef(state.profile.sex, state.profile.age, state.profile.condition), mine: () => new Set(state.profile.allergies || []), dn: (item) => dn(item), brand: (item) => dbrand(item), open: (name) => openProduct(name), today: () => todayStr(), reviewCount: () => N.reviews.list().length });
   V.bind({ base: () => state.base, cacheNo: CACHE_NO, version: APP_VERSION, files: [...APP_FILES, "manifest.webmanifest", "icons/icon-192.png", "icons/icon-512.png", "icons/icon-192-maskable.png", "icons/icon-512-maskable.png"], toast: (m) => toast(m), reload: () => autoReload() });

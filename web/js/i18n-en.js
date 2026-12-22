@@ -548,3 +548,12 @@ Object.assign(window.RAMEN_EN = window.RAMEN_EN || {}, {
   "이 국가의 제품이 아직 오픈푸드DB에 많지 않습니다. 사진·바코드로 직접 등록해 보세요.": "Few products for this country in Open Food Facts yet. Try adding some by photo or barcode.",
   "오픈푸드DB에 연결하지 못했습니다. 잠시 뒤 다시 시도해 주세요.": "Could not reach Open Food Facts. Please try again shortly.",
 });
+
+Object.assign(window.RAMEN_EN = window.RAMEN_EN || {}, {
+  "오픈푸드DB · {c} · {p}쪽": "Open Food Facts · {c} · page {p}", "더 불러오기": "Load more", "새로고침": "Refresh",
+  "잠시 뒤에 다시 눌러 주세요.": "Please wait a moment and try again.",
+});
+
+Object.assign(window.RAMEN_EN = window.RAMEN_EN || {}, {
+  "오픈푸드DB 서버가 바쁩니다. 잠시 뒤 다시 눌러 주세요.": "Open Food Facts is busy. Please try again shortly.",
+});

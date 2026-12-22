@@ -1084,3 +1084,9 @@ button.src.cat.mcat { display: inline-block; width: auto; min-height: 0; margin:
 #f-form[hidden], #f-sub[hidden] { display: none; }
 #off-load { margin-top: 8px; }
 .empty-acts #off-load { margin-top: 0; }
+
+/* 4.8: 오픈푸드DB 상단 바 */
+.off-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 2px 0 6px; font-size: 12px; }
+.off-bar .sub { min-width: 0; overflow-wrap: anywhere; }
+.off-bar button.linkbtn { width: auto; min-height: 32px; margin: 0; padding: 0 6px; font-size: 12px; }
+.off-bar button:disabled { opacity: .5; }

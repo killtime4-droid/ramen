@@ -55,21 +55,33 @@
 
   /* 오픈푸드DB 무료 검색(키·서버 없음)으로 카테고리별 제품 목록을 가져온다.
      want: snack/porridge/can/alcohol, country: 한국 등(DB 국가명). 반환: 앱 목록에 바로 쓸 수 있는 항목 배열(중복 이름 제거). */
+  // 무료 검색 호출 제한(분당 10회)을 지키기 위한 앱 전체 공용 대기열: 최근 60초에 8회까지만 보낸다.
+  const hits = [];
+  async function politely() {
+    for (;;) {
+      const now = Date.now();
+      while (hits.length && now - hits[0] > 60000) hits.shift();
+      if (hits.length < 8) { hits.push(now); return; }
+      await new Promise((r) => setTimeout(r, Math.min(5000, 60000 - (now - hits[0]) + 50)));
+    }
+  }
   async function searchOFFCategory(want, country, page, known, onProgress) {
     const C = Cat();
     const ctag = (C && C.COUNTRY_TAG[country]) || "";
     const jobs = ((C && C.OFF_TAGS[want]) || []).map((tag) => ({ tag })).concat(((C && C.OFF_WORDS[want]) || []).map((word) => ({ word })));
     const seen = new Set(known || []);
     const out = [];
-    let ok = 0, fail = 0;
+    let ok = 0, fail = 0, reqs = 0;
     const started = performance.now();
     for (const job of jobs) {
-      if (out.length >= 60 || performance.now() - started > 40000) break;
+      if (out.length >= 25 || reqs >= 4 || performance.now() - started > 40000) break;   // 한 번에 최대 4회 요청·약 25개
       if (onProgress) onProgress(out.length);
       const base = "https://world.openfoodfacts.org";
       const url = job.tag
         ? `${base}/api/v2/search?categories_tags=en:${encodeURIComponent(job.tag)}${ctag ? `&countries_tags=en:${ctag}` : ""}&fields=${OFF_FIELDS}&page_size=30&page=${page || 1}`
         : `${base}/cgi/search.pl?search_terms=${encodeURIComponent(job.word)}&search_simple=1&action=process&json=1&page_size=30&page=${page || 1}&fields=${OFF_FIELDS}${ctag ? `&tagtype_0=countries&tag_contains_0=contains&tag_0=${ctag}` : ""}`;
+      await politely();
+      reqs += 1;
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 9000);
       let data = null;
@@ -94,6 +106,7 @@
       await new Promise((r) => setTimeout(r, 400));   // 무료 서버 예의
     }
     if (!ok && fail) throw new Error(T("오픈푸드DB에 연결하지 못했습니다. 잠시 뒤 다시 시도해 주세요."));
+    out.failed = fail;   // 일부 요청이 실패(서버 혼잡)했는지: 결과가 비었어도 '진짜 없음'이 아닐 수 있다
     return out;
   }
 
