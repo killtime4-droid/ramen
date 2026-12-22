@@ -534,3 +534,17 @@ Object.assign(window.RAMEN_EN = window.RAMEN_EN || {}, {
   "서로 다른 분류라 공통 항목만 비교합니다. 점수는 분류별 기준이라 직접 비교하기 어려울 수 있어요.": "Different categories, so only common items are compared. Scores use per-category rules and may not be directly comparable.",
   "외부 캐시(OFF)": "External cache (OFF)", "{n}건 · 상한 {m}": "{n} items · cap {m}",
 });
+
+Object.assign(window.RAMEN_EN = window.RAMEN_EN || {}, {
+  "식단스캔": "FoodScan", "식단스캔 · 식품 건강 분석": "FoodScan · Food Health",
+  "전체 형태": "All types", "형태": "Type", "스낵": "Snacks", "빵·디저트": "Bakery & desserts", "파우치": "Pouch", "음료": "Drinks", "통조림": "Canned food",
+  "저당": "Low sugar", "저당·저염": "Low sugar/salt", "저도수": "Low ABV",
+  "당류 낮은순": "Sugar: low to high", "도수 낮은순": "ABV: low to high", "용량 작은순": "Volume: small to large",
+  "평균 당류 <b>{n}</b>g": "Avg sugar <b>{n}</b>g", "평균 열량 <b>{n}</b>kcal": "Avg calories <b>{n}</b>kcal", "평균 나트륨 <b>{n}</b>mg": "Avg sodium <b>{n}</b>mg",
+  "평균 도수 <b>{n}</b>%": "Avg ABV <b>{n}</b>%", "등록 <b>{n}</b>건": "<b>{n}</b> registered",
+  "도수": "ABV", "용량": "Volume",
+  "오픈푸드DB에서 [{c}] 불러오기": "Load [{c}] from Open Food Facts", "오픈푸드DB에서 [{c}] 더 불러오기": "Load more [{c}] from Open Food Facts",
+  "불러오는 중…": "Loading…", "{n}개를 불러와 기기에 저장했습니다.": "Loaded {n} items and saved them on this device.",
+  "이 국가의 제품이 아직 오픈푸드DB에 많지 않습니다. 사진·바코드로 직접 등록해 보세요.": "Few products for this country in Open Food Facts yet. Try adding some by photo or barcode.",
+  "오픈푸드DB에 연결하지 못했습니다. 잠시 뒤 다시 시도해 주세요.": "Could not reach Open Food Facts. Please try again shortly.",
+});

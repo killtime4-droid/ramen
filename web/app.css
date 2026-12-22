@@ -1079,3 +1079,8 @@ button.sd-ver { display: block; width: calc(100% - 36px); text-align: left; back
 button.src.cat.mcat { display: inline-block; width: auto; min-height: 0; margin: 0 4px 0 0; padding: 1px 7px; font-size: 11px; line-height: 1.4; cursor: pointer; font-family: inherit; }
 .alc-sum { margin-top: 10px; }
 .cmp td, .cmp th { overflow-wrap: anywhere; }
+
+/* 4.7: 카테고리별 목록 전환 */
+#f-form[hidden], #f-sub[hidden] { display: none; }
+#off-load { margin-top: 8px; }
+.empty-acts #off-load { margin-top: 0; }

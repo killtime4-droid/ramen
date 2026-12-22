@@ -53,6 +53,50 @@
     return out;
   }
 
+  /* 오픈푸드DB 무료 검색(키·서버 없음)으로 카테고리별 제품 목록을 가져온다.
+     want: snack/porridge/can/alcohol, country: 한국 등(DB 국가명). 반환: 앱 목록에 바로 쓸 수 있는 항목 배열(중복 이름 제거). */
+  async function searchOFFCategory(want, country, page, known, onProgress) {
+    const C = Cat();
+    const ctag = (C && C.COUNTRY_TAG[country]) || "";
+    const jobs = ((C && C.OFF_TAGS[want]) || []).map((tag) => ({ tag })).concat(((C && C.OFF_WORDS[want]) || []).map((word) => ({ word })));
+    const seen = new Set(known || []);
+    const out = [];
+    let ok = 0, fail = 0;
+    const started = performance.now();
+    for (const job of jobs) {
+      if (out.length >= 60 || performance.now() - started > 40000) break;
+      if (onProgress) onProgress(out.length);
+      const base = "https://world.openfoodfacts.org";
+      const url = job.tag
+        ? `${base}/api/v2/search?categories_tags=en:${encodeURIComponent(job.tag)}${ctag ? `&countries_tags=en:${ctag}` : ""}&fields=${OFF_FIELDS}&page_size=30&page=${page || 1}`
+        : `${base}/cgi/search.pl?search_terms=${encodeURIComponent(job.word)}&search_simple=1&action=process&json=1&page_size=30&page=${page || 1}&fields=${OFF_FIELDS}${ctag ? `&tagtype_0=countries&tag_contains_0=contains&tag_0=${ctag}` : ""}`;
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 9000);
+      let data = null;
+      try {
+        const res = await fetch(url, { signal: controller.signal });
+        if (res.ok) data = await res.json();
+      } catch (_) { data = null; } finally { clearTimeout(timer); }
+      if (!data) { fail += 1; await new Promise((r) => setTimeout(r, 500)); continue; }   // 무료 서버가 바쁠 때(503)는 건너뛰고 다음 검색으로
+      ok += 1;
+      for (const p of data.products || []) {
+        const conv = offToDraft(p), d = conv.draft;
+        if (!d.name || !(d.kcal != null || d.na != null || d.sugar != null)) continue;
+        // 태그 검색은 분류가 불확실(라면 기본값)해도 받고, 검색어 검색은 분류가 정확히 맞을 때만 받는다.
+        if (d.cat !== want && !(job.tag && d.cat === "ramen")) continue;
+        let name = d.name;
+        if (d.weight && !/\(\s*\d/.test(name)) name = `${name} (${Math.round(d.weight)}g)`;
+        if (seen.has(name) && d.brand) name = `${name} · ${d.brand}`;
+        if (seen.has(name)) continue;
+        seen.add(name);
+        out.push(Object.assign({}, d, { name, cat: want, country: country || "한국", form: "봉지라면", source: "off", barcode: String(p.code || ""), fetched: true, saved_at: new Date().toISOString(), basis: conv.basis }));
+      }
+      await new Promise((r) => setTimeout(r, 400));   // 무료 서버 예의
+    }
+    if (!ok && fail) throw new Error(T("오픈푸드DB에 연결하지 못했습니다. 잠시 뒤 다시 시도해 주세요."));
+    return out;
+  }
+
   function offToDraft(p) {
     const n = p.nutriments || {};
     const name = (p.product_name_ko || p.product_name || p.generic_name || "").trim();
@@ -700,5 +744,5 @@
     return Object.keys(learned.aliases || {}).length + suf + Object.keys(learned.decimal || {}).length;
   }
 
-  window.RamenSources = { lookupOFF, offToDraft, recognize, parseNutrition, normalize, loadTesseract, learnFromCorrection, learnedCount, emptyLearned, listRules, forgetRule, mergeLearned };
+  window.RamenSources = { lookupOFF, searchOFFCategory, offToDraft, recognize, parseNutrition, normalize, loadTesseract, learnFromCorrection, learnedCount, emptyLearned, listRules, forgetRule, mergeLearned };
 })();

@@ -1,7 +1,7 @@
 {
-  "name": "라면 건강 분석",
-  "short_name": "라면",
-  "description": "라면 영양성분·나트륨 기록과 비교",
+  "name": "식단스캔 · 식품 건강 분석",
+  "short_name": "식단스캔",
+  "description": "라면·과자·죽·캔·주류 영양성분 기록과 비교",
   "id": "./",
   "start_url": "./",
   "scope": "./",

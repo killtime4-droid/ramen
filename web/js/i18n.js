@@ -78,7 +78,7 @@
     document.documentElement.lang = lang;
     applyTitle();
   }
-  function applyTitle() { document.title = lang === "ko" ? "라면 건강 분석" : "Ramen Health"; }
+  function applyTitle() { document.title = lang === "ko" ? "식단스캔 · 식품 건강 분석" : "FoodScan · Food Health"; }
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", applyTitle); else applyTitle();
   // 한국어 조사: 마지막 글자 받침에 맞춰 고른다(숫자 포함). 영어에서는 쓰지 않는다.
   function josa(word, a, b) {

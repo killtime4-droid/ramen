@@ -57,6 +57,26 @@
   RULES.alcohol.focus = ["alc", "kcal", "sugar"];
   const GRADES = [[80, "우수", "g1"], [60, "보통", "g2"], [40, "주의", "g3"], [0, "피함", "g4"]];
 
+  /* ---------- 목록 화면 전환 규칙 (카테고리별 형태 필터·정렬·요약·열) ---------- */
+  const LIST = {
+    snack: { forms: [["snack", "스낵"], ["bakery", "빵·디저트"]], sorts: [["sugar", "당류 낮은순"], ["kcal", "열량 낮은순"], ["name", "이름순"], ["score", "점수 높은순"]], low: "저당", sum: ["sugar", "kcal"], cols: ["sugar", "kcal"] },
+    porridge: { forms: [["cup", "컵"], ["pouch", "파우치"]], sorts: [["na", "나트륨 낮은순"], ["kcal", "열량 낮은순"], ["name", "이름순"], ["score", "점수 높은순"]], low: "저나트륨", sum: ["na", "kcal"], cols: ["kcal", "na"] },
+    can: { forms: [["drink", "음료"], ["canned", "통조림"]], sorts: [["sugar", "당류 낮은순"], ["na", "나트륨 낮은순"], ["name", "이름순"], ["score", "점수 높은순"]], low: "저당·저염", sum: ["sugar", "na"], cols: ["sugar", "na"] },
+    alcohol: { forms: [], sorts: [["abv", "도수 낮은순"], ["vol", "용량 작은순"], ["name", "이름순"], ["score", "점수 높은순"]], low: "저도수", sum: ["abv", "count"], cols: ["abv", "vol"] },
+  };
+  function subForm(item) {
+    const c = of(item), txt = `${(item && item.name) || ""} ${((item && item.cats) || []).join(" ")}`;
+    if (c === "snack") return /빵|케이크|디저트|파이|롤\b|도넛|머핀|pastr|bread|cake|dessert|bakery|donut|muffin|pie\b/i.test(txt) ? "bakery" : "snack";
+    if (c === "porridge") return /컵|사발|cup|bowl/i.test(txt) ? "cup" : "pouch";
+    if (c === "can") return isDrink(item) ? "drink" : "canned";
+    return "";
+  }
+  // 오픈푸드DB '불러오기': 카테고리별 검색 태그 / 국가 태그
+  // 넓은 분류 태그(snacks 등)는 무료 서버가 자주 503 을 돌려줘서, 잘게 나눈 태그 + 한글/영문 검색어를 차례로 시도한다.
+  const OFF_TAGS = { snack: ["salty-snacks", "chips-and-fries", "breads", "biscuits", "chocolates", "sweet-snacks"], porridge: ["rice-porridges", "porridges", "congee"], can: ["canned-foods", "sodas", "coffees", "energy-drinks", "tunas"], alcohol: ["beers", "spirits", "wines", "soju"] };
+  const OFF_WORDS = { snack: ["과자", "스낵", "쿠키", "snack"], porridge: ["죽", "porridge"], can: ["참치", "캔", "콜라", "커피"], alcohol: ["맥주", "소주", "와인", "beer"] };
+  const COUNTRY_TAG = { 한국: "south-korea", 일본: "japan", 중국: "china", 대만: "taiwan", 태국: "thailand", 베트남: "vietnam", 싱가포르: "singapore", 말레이시아: "malaysia", 인도네시아: "indonesia", 인도: "india", 미국: "united-states" };
+
   /* ---------- 3. 주류: 순수 알코올·열량 ---------- */
   // 순수 알코올(g) = 용량(ml) × 도수(%)/100 × 0.789,  열량 ≈ 알코올 1g당 7kcal
   function alcohol(vol, abv) {
@@ -119,8 +139,11 @@
     if (dbp) return dbp;
     dbp = new Promise((resolve, reject) => {
       if (!window.indexedDB) { reject(new Error("no idb")); return; }
-      const req = indexedDB.open("ramen-foods", 1);
-      req.onupgradeneeded = () => { if (!req.result.objectStoreNames.contains("off")) req.result.createObjectStore("off", { keyPath: "code" }); };
+      const req = indexedDB.open("ramen-foods", 2);
+      req.onupgradeneeded = () => {
+        if (!req.result.objectStoreNames.contains("off")) req.result.createObjectStore("off", { keyPath: "code" });
+        if (!req.result.objectStoreNames.contains("items")) req.result.createObjectStore("items", { keyPath: "name" });   // 오픈푸드DB 에서 '불러오기'로 받은 제품 목록
+      };
       req.onsuccess = () => resolve(req.result);
       req.onerror = () => reject(req.error);
     }).catch((e) => { dbp = null; throw e; });
@@ -146,21 +169,36 @@
     } catch (_) { return []; }
   }
   // 외부 캐시 상한: 180일이 지났거나 300개를 넘는 오래된 것만 지운다(이 저장소에는 내 데이터가 없다).
-  const CACHE_MAX = 300, CACHE_DAYS = 180;
+  const CACHE_MAX = 300, ITEMS_MAX = 600, CACHE_DAYS = 180;
   async function prune() {
     const all = await cacheAll();
     const cut = Date.now() - CACHE_DAYS * 864e5;
     const sorted = all.slice().sort((a, b) => (b.ts || 0) - (a.ts || 0));
     const drop = sorted.filter((r, i) => i >= CACHE_MAX || (r.ts || 0) < cut).map((r) => r.code);
-    if (!drop.length) return 0;
+    const its = (await itemsAll()).sort((a, b) => (b.ts || 0) - (a.ts || 0));
+    const dropItems = its.filter((r, i) => i >= ITEMS_MAX || (r.ts || 0) < cut).map((r) => r.name);
+    if (!drop.length && !dropItems.length) return 0;
     try {
       const db = await idb();
-      await new Promise((res) => { const tx = db.transaction("off", "readwrite"); const st = tx.objectStore("off"); drop.forEach((c) => st.delete(c)); tx.oncomplete = res; tx.onerror = res; });
+      await new Promise((res) => { const tx = db.transaction(["off", "items"], "readwrite"); const st = tx.objectStore("off"), si = tx.objectStore("items"); drop.forEach((c) => st.delete(c)); dropItems.forEach((n) => si.delete(n)); tx.oncomplete = res; tx.onerror = res; });
     } catch (_) { return 0; }
-    return drop.length;
+    return drop.length + dropItems.length;
   }
-  async function cacheCount() { return (await cacheAll()).length; }
-  async function cacheClear() { try { const db = await idb(); await new Promise((res) => { const tx = db.transaction("off", "readwrite"); tx.objectStore("off").clear(); tx.oncomplete = res; tx.onerror = res; }); } catch (_) { /* 무시 */ } }
+  async function cacheCount() { return (await cacheAll()).length + (await itemsAll()).length; }
+  async function cacheClear() { try { const db = await idb(); await new Promise((res) => { const tx = db.transaction(["off", "items"], "readwrite"); tx.objectStore("off").clear(); tx.objectStore("items").clear(); tx.oncomplete = res; tx.onerror = res; }); } catch (_) { /* 무시 */ } }
+  // 불러온 제품 목록(외부 데이터): 저장 / 전부 읽기. 내가 먹음 기록을 남기면 앱이 '내 DB'로 승격해 이 저장소와 상관없이 남는다.
+  async function itemsPut(list) {
+    try {
+      const db = await idb();
+      await new Promise((res) => { const tx = db.transaction("items", "readwrite"), st = tx.objectStore("items"); list.forEach((it) => st.put(Object.assign({}, it, { ts: Date.now() }))); tx.oncomplete = res; tx.onerror = res; });
+    } catch (_) { /* 캐시는 덤 */ }
+  }
+  async function itemsAll() {
+    try {
+      const db = await idb();
+      return await new Promise((res, rej) => { const rq = db.transaction("items").objectStore("items").getAll(); rq.onsuccess = () => res(rq.result || []); rq.onerror = () => rej(rq.error); });
+    } catch (_) { return []; }
+  }
 
-  window.RamenCategories = { CATS, LABEL, RULES, classify, of, isDrink, rulesFor, score, alcohol, parseAlcohol, portionFactor, cachePut, cacheGet, cacheAll, cacheClear, prune, cacheCount, CACHE_MAX, FOCUS_DEF };
+  window.RamenCategories = { CATS, LABEL, RULES, classify, of, isDrink, rulesFor, score, alcohol, parseAlcohol, portionFactor, cachePut, cacheGet, cacheAll, cacheClear, itemsPut, itemsAll, prune, cacheCount, CACHE_MAX, FOCUS_DEF, LIST, subForm, OFF_TAGS, OFF_WORDS, COUNTRY_TAG };
 })();
