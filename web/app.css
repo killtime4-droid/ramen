@@ -1050,3 +1050,9 @@ button.sd-ver { display: block; width: calc(100% - 36px); text-align: left; back
 .kv b { flex: 1 1 0; min-width: 0; max-width: none !important; text-align: right; overflow-wrap: anywhere; word-break: keep-all; }
 .ing-note, .tagline { overflow-wrap: anywhere; }
 .src-warn { margin: 8px 0 0; padding: 8px 10px; border: 1px solid var(--line); border-left: 3px solid var(--warn, #b7791f); border-radius: 8px; font-size: 12px; line-height: 1.4; overflow-wrap: anywhere; word-break: keep-all; }
+
+/* 상세 공통: 아코디언 머리글·본문의 긴 글자도 360px 안에서 줄바꿈 */
+.acc-hd { align-items: flex-start; }
+.acc-hd > span:first-child { flex: none; max-width: 55%; overflow-wrap: anywhere; }
+.acc-body, .acc-body * { min-width: 0; overflow-wrap: anywhere; }
+.acc-body table { table-layout: fixed; max-width: 100%; }
