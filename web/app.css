@@ -1102,3 +1102,9 @@ button.src.cat.mcat { display: inline-block; width: auto; min-height: 0; margin:
 .qf-add { border: 0; border-left: 1px solid var(--line); background: transparent; color: var(--muted); width: 28px; height: 28px; font-size: 15px; line-height: 1; padding: 0; }
 .qf-add.done { color: var(--ink); }
 [hidden].qf { display: none; }
+
+/* ---------- 상세 출처 줄 · 세계 푸드 동기화 패널 ---------- */
+.srcinfo { display: flex; flex-wrap: wrap; gap: 2px 12px; margin: 10px 2px 0; font-size: 11px; color: var(--muted); min-width: 0; }
+.srcinfo span { white-space: normal; overflow-wrap: anywhere; }
+.wsync .kv b { font-weight: 400; text-align: right; max-width: 60%; overflow-wrap: anywhere; }
+.wsync .upd-st { overflow-wrap: anywhere; }

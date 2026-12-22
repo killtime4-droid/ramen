@@ -18,9 +18,9 @@ const STORE = {
   aiUse: "ramen-ai-use",       // { day, count } 이 휴대폰의 하루 AI 호출 수
 };
 // 앱 버전: version.json 과 다르면 묵은 캐시를 버리고 새로 받는다. 배포할 때 version.json·sw.js 와 같이 올린다.
-const APP_VERSION = "2027.01.11-gen23";
+const APP_VERSION = "2027.01.12-gen24";
 // sw.js 의 CACHE 번호와 같게 올린다. 드로어 하단에 v4.0 처럼 보인다.
-const CACHE_NO = 51;
+const CACHE_NO = 52;
 const CFG = window.RAMEN_CONFIG || {};
 // 기기 지역: 첫 실행에서만 감지해 저장하고, 국가별 1일 나트륨 기준을 엔진에 연결한다(사용자가 바꾼 값이 항상 우선).
 const Region = window.RamenRegion || null;
@@ -421,6 +421,20 @@ function maybeSearchOFF() {
   if (local >= 3) return;
   searchOFFQuery({ auto: true });
 }
+// 세계 푸드 증분 동기화 연결: 내장 DB·내가 등록/보정한 제품은 바코드나 이름이 겹치면 외부 데이터가 건드리지 못한다.
+function worldProtected(item) {
+  const own = state.items.filter((i) => !i.fetched || i.custom);
+  const code = String(item.barcode || "");
+  if (own.some((i) => i.name === item.name || (code && String(i.barcode || "") === code))) return true;
+  const link = loadJSON(STORE.barcodes, {})[code];
+  return !!(link && own.some((i) => i.name === link));
+}
+function worldMerge(added, updated) {
+  const byCode = new Map(updated.map((u) => [String(u.barcode), u]));
+  state.fetched = [...(state.fetched || []).map((f) => byCode.get(String(f.barcode)) || f), ...added];
+  rebuildItems();
+  if (state.view === "list" && $("catchips")) { $("catchips").innerHTML = catChips(); if ($("results")) renderResults(); }
+}
 // 처음 열었을 때(받은 기록이 하나도 없을 때) 한 번만: 모든 푸드가 비어 보이지 않게 1회 자동으로 받는다.
 const PRELOAD = ["snack", "drink", "canned", "alcohol"];   // 첫 실행 때 한 번 가볍게 받는 식품군(각 최대 12개)
 async function maybeFirstLoad() {
@@ -479,6 +493,8 @@ function filteredItems() {
     const bad = (item) => (item[key] == null ? 2 : item._audit && item._audit.check ? 1 : 0);  // 확인 필요·빈 값은 뒤로
     list.sort((a, b) => bad(a) - bad(b) || (a[key] || 0) - (b[key] || 0) || a.name.localeCompare(b.name, "ko"));
   }
+  // 검색할 때는 정확도 순서(검증·내 DB → 같은 나라의 충실한 최신 데이터 → 타국가 폴백)를 먼저 보이고, 그 안에서 고른 정렬을 따른다.
+  if (q && window.RamenWorld && window.RamenCategories) { const home = offCountry(); list.sort((a, b) => window.RamenWorld.tier(a, home) - window.RamenWorld.tier(b, home)); }
   return list;
 }
 
@@ -785,6 +801,13 @@ const CAT_ICON = {
   alcohol: '<path d="M18 10h28l-2 20c-1 7-6 11-12 11s-11-4-12-11z"/><path d="M32 41v14M22 55h20"/>',
   other: '<circle cx="32" cy="32" r="20"/><circle cx="32" cy="32" r="11"/><path d="M32 12v-4M32 56v-4"/>',
 };
+// 상세 '출처' 줄: 데이터 기준 국가 · 최종 수정일 · 정보 완성도 (360px 에서 줄바꿈으로 잘리지 않게)
+function srcInfoHtml(src) {
+  if (!src || !src.name || !window.RamenWorld) return "";
+  const i = window.RamenWorld.info(src);
+  const bits = [`${t("데이터 기준 국가")} ${tv(i.country || "-")}`, i.date ? `${t("최종 수정일")} ${i.date}` : "", `${t("정보 완성도")} ${t(i.quality)}`].filter(Boolean);
+  return `<p class="srcinfo">${bits.map((b) => `<span>${esc(b)}</span>`).join("")}</p>`;
+}
 function productFigure(src, report) {
   const form = src.form || report.form || "봉지라면";
   let ill = window.RamenThumbs.illustration(Object.assign({ form, broth: report.cook === "국물", spiciness: report.spiciness, name: report.name }, src));
@@ -1275,7 +1298,7 @@ function renderDetail() {
         ${logged ? `<span class="badge ok">${esc(t("{meal} 기록됨", { meal: tv(logged.category) }))}</span>` : ""}
         ${srcBadge(src)}${auditBadges(src)}
       </div>
-      ${src.source === "off" ? `<div class="src-warn">${t("해외판 기준 · 국내 제품과 다를 수 있음")}</div>` : ""}
+      ${src.source === "off" && !(src.fetched && src.country === offCountry()) ? `<div class="src-warn">${t("해외판 기준 · 국내 제품과 다를 수 있음")}</div>` : ""}
       ${src._audit && src._audit.check ? `<div class="warnbox" style="margin:8px 0 0">${t("확인 필요")} · ${esc(src._audit.reasons.join(" · "))}${src.verified === false ? `<br><button type="button" class="linkbtn" id="fix-values">${t("값 수정·제보 (저장하면 확인 완료)")}</button>` : ""}</div>` : ""}
       ${src.verified === true && src.vsrc ? `<p class="vtag">${t(VSRC_TEXT[src.vsrc] || "검증됨")}</p>` : ""}
       ${src._audit && src._audit.converted ? `<div class="tip" style="margin:8px 0 0">${t("100g 기준 값으로 보여 {w}g 1개 기준으로 환산했습니다.", { w: Math.round(src.weight) })}</div>` : ""}
@@ -1304,6 +1327,7 @@ function renderDetail() {
     ${accTips}
     ${accAlt}
     ${accReview}
+    ${srcInfoHtml(src)}
     <h3>${t("기록")}</h3>
     <div class="chips meals" id="meals">
       ${MEAL_NAMES.map((name) => `<button class="choice ${p.meal === name ? "on" : ""}" data-meal="${name}">${tv(name)}</button>`).join("")}
@@ -2912,6 +2936,7 @@ function renderSettings() {
     <input id="sync-file" type="file" accept="application/json,.json" hidden>
     ${window.RamenGenesis ? window.RamenGenesis.suggestCard() : ""}`;
   const accUpd = window.RamenAutoUpdate ? Wd("s-upd", t("DB 자동 업데이트"), window.RamenAutoUpdate.panel("st-upd"), window.RamenAutoUpdate.statusLine(), true) : "";
+  const accWorld = window.RamenWorld ? Wd("s-world", t("세계 푸드 DB 자동 업데이트"), window.RamenWorld.panel("st-world"), t("{n}건", { n: state.fetched.length.toLocaleString("en-US") }), false) : "";
   const accSync = Wd("s-sync", t("통합 동기화"), syncBody, `${t("식단")} ${meals().length} · ${t("내 DB")} ${customCount}`, true);
   const accData = Wd("s-data", t("데이터 관리"), dataPanel("dm"), `${t("식단")} ${meals().length} · ${t("내 DB")} ${customCount} · ${t("바코드")} ${linkCount}`, false);
   const noticeBody = `<ul class="notice-list">${NOTICE_LINES.map((l) => `<li>${esc(t(l))}</li>`).join("")}</ul><p class="notice-link"><button class="linkbtn" id="notice-open">${t("주의 사항 다시 보기")}</button></p>`;
@@ -2950,6 +2975,7 @@ function renderSettings() {
     </div>
     <input id="restore-file" type="file" accept="application/json,.json" hidden>
     ${accUpd}
+    ${accWorld}
     ${accSync}
     ${accData}
 
@@ -2965,6 +2991,7 @@ function renderSettings() {
   $("notice-open").onclick = () => showNotice(true);
   C.bindBackupNote(exportSync);
   if (window.RamenAutoUpdate) window.RamenAutoUpdate.bindPanel("st-upd", (r) => { if (!r) renderSettings(); });
+  if (window.RamenWorld) window.RamenWorld.bindPanel("st-world", (r) => { if (r && r.state === "done") renderSettings(); });
   if ($("region")) $("region").onchange = (event) => {
     if (Region) Region.setCode(event.target.value);
     applyRegionCountry();
@@ -3253,6 +3280,8 @@ window.RamenUI.bind({
   health: () => V.openHealth(),
   versionLine: () => `v${(CACHE_NO / 10).toFixed(1)} · DB ${(state.base ? state.base.items.length : 0).toLocaleString("en-US")}`,
   updPanel: () => (window.RamenAutoUpdate ? window.RamenAutoUpdate.panel("sd-upd") : ""),
+  worldPanel: () => (window.RamenWorld ? window.RamenWorld.panel("sd-world") : ""),
+  worldBind: (onDone) => (window.RamenWorld ? window.RamenWorld.bindPanel("sd-world", onDone) : null),
   updBind: (onChange) => (window.RamenAutoUpdate ? window.RamenAutoUpdate.bindPanel("sd-upd", onChange) : null),
   go: (view) => { state.view = view; render(); },
   open: (name) => openProduct(name),
@@ -3346,7 +3375,11 @@ async function boot() {
   registerWorker();
   // 오래된 외부(OFF) 캐시만 가볍게 정리한다. 내 기록·별점·메모·직접 등록 제품은 건드리지 않는다.
   setTimeout(() => { if (window.RamenCategories) window.RamenCategories.prune().catch(() => {}); }, 6000);
-  setTimeout(maybeFirstLoad, 1500);   // 받은 기록이 없으면 한 번만 모든 푸드를 채운다
+  setTimeout(maybeFirstLoad, 1500);
+  if (window.RamenWorld) {
+    window.RamenWorld.bind({ T: (s, v) => t(s, v), tv, fetched: () => state.fetched || [], items: () => state.items, protect: worldProtected, merge: worldMerge });
+    window.RamenWorld.autoStart(25000);   // 18시간이 지났을 때만 실제로 요청한다
+  }   // 받은 기록이 없으면 한 번만 모든 푸드를 채운다
   checkVersion();
 }
 
@@ -3364,7 +3397,7 @@ boot().catch((error) => {
 /* ---------- 배포 갱신 ----------
    1) 서비스 워커는 HTTP 캐시를 거치지 않고(updateViaCache: none) 확인하고, 새 워커가 자리 잡으면 한 번 새로고침.
    2) version.json 을 캐시 없이 받아 APP_VERSION 과 다르면 앱 파일을 강제로 다시 받고 새로고침. */
-const APP_FILES = ["./", "index.html", "app.css", "js/config.js", "js/i18n-en.js", "js/region.js", "js/i18n.js", "js/ko-data.js", "js/ko.js", "js/thumbs.js", "js/engine.js", "js/enhance.js", "js/barcode.js", "js/sources.js", "js/agent.js", "js/evolution.js", "js/genesis.js", "js/charts.js", "js/acc.js", "js/ui.js", "js/fuzzy.js", "js/autoupdate.js", "js/categories.js", "js/insight.js", "js/coach.js", "js/vault.js", "js/app.js", "data/ramen.json", "data/db-version.json"];
+const APP_FILES = ["./", "index.html", "app.css", "js/config.js", "js/i18n-en.js", "js/region.js", "js/i18n.js", "js/ko-data.js", "js/ko.js", "js/thumbs.js", "js/engine.js", "js/enhance.js", "js/barcode.js", "js/sources.js", "js/agent.js", "js/evolution.js", "js/genesis.js", "js/charts.js", "js/acc.js", "js/ui.js", "js/fuzzy.js", "js/autoupdate.js", "js/categories.js", "js/worldsync.js", "js/insight.js", "js/coach.js", "js/vault.js", "js/app.js", "data/ramen.json", "data/db-version.json"];
 let waitingWorker = null;
 function registerWorker() {
   if (!("serviceWorker" in navigator)) return;

@@ -575,3 +575,12 @@ Object.assign(window.RAMEN_EN = window.RAMEN_EN || {}, {
   "식단스캔 백업·동기화 파일이 아닙니다.": "This is not a FoodScan backup or sync file.",
   "최근 본": "Recently viewed", "자주 먹는": "Often eaten", "오늘 식단에 추가": "Add to today's meals",
 });
+
+Object.assign(window.RAMEN_EN = window.RAMEN_EN || {}, {
+  "세계 푸드 DB 자동 업데이트": "World food DB auto-update", "지금 최신화": "Update now", "세계 푸드 최신 정보를 확인하는 중…": "Checking for the latest world food data…",
+  "캐시된 총 제품": "Cached products", "{n}건 (내장·내 DB {a} + 세계 푸드 {w})": "{n} (built-in & my DB {a} + world food {w})", "국가별": "By country",
+  "마지막 자동 업데이트: {t}": "Last auto-update: {t}", "누적 신규 {a}건 · 수정 {u}건": "Total new {a} · updated {u}", "아직 없음": "Not yet", "방금": "Just now",
+  "오프라인입니다. 저장된 데이터로 동작합니다.": "You are offline. Using saved data.", "이미 확인하는 중입니다.": "Already checking.",
+  "신규 {a}건 · 수정 {u}건 · 변경 없음 {s}건": "{a} new · {u} updated · {s} unchanged",
+  "데이터 기준 국가": "Data country", "최종 수정일": "Last modified", "정보 완성도": "Data completeness", "높음": "High", "일부 누락": "Partly missing",
+});

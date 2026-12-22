@@ -6,7 +6,7 @@
   const OFF_FIELDS = [
     "code", "product_name", "product_name_ko", "generic_name", "brands", "quantity", "product_quantity",
     "serving_size", "serving_quantity", "nutriments", "ingredients_text", "ingredients_text_ko", "ingredients_text_en", "allergens_tags",
-    "nutrition_data_per", "categories_tags", "countries_tags", "image_front_small_url", "image_front_url", "image_small_url", "image_url",
+    "nutrition_data_per", "categories_tags", "countries_tags", "image_front_small_url", "image_front_url", "image_small_url", "image_url", "last_modified_t",
   ].join(",");
   const OFF_ALLERGY = {
     "en:gluten": "밀", "en:wheat": "밀", "en:soybeans": "대두", "en:milk": "우유", "en:eggs": "계란",
@@ -102,7 +102,7 @@
         if (seen.has(name) && d.brand) name = `${name} · ${d.brand}`;
         if (seen.has(name)) continue;
         seen.add(name);
-        out.push(Object.assign({}, d, { name, cat: want, country: country || "한국", form: "봉지라면", source: "off", barcode: String(p.code || ""), fetched: true, saved_at: new Date().toISOString(), basis: conv.basis }));
+        out.push(Object.assign({}, d, { name, cat: want, country: ownCountry(p) || country || "한국", form: "봉지라면", source: "off", barcode: String(p.code || ""), fetched: true, saved_at: new Date().toISOString(), basis: conv.basis }));
       }
       await new Promise((r) => setTimeout(r, 400));   // 무료 서버 예의
     }
@@ -112,7 +112,15 @@
   }
 
   // 오픈푸드DB 제품 → 앱 목록 항목(식품군은 태그·이름·영양 특성으로 자동 추론). 이미 있는 이름이면 null.
+  const COUNTRY_KO_SET = new Set(["한국", "일본", "중국", "대만", "태국", "베트남", "싱가포르", "말레이시아", "인도네시아", "인도", "미국"]);
   const COUNTRY_KO = { "south-korea": "한국", japan: "일본", china: "중국", taiwan: "대만", thailand: "태국", vietnam: "베트남", singapore: "싱가포르", malaysia: "말레이시아", indonesia: "인도네시아", india: "인도", "united-states": "미국" };
+  // 제품의 기준 국가: ① 바코드 앞 3자리 ② 표기된 판매 국가(countries_tags) ③ 조회한 국가(호출한 쪽이 넘김)
+  function ownCountry(p) {
+    const F = window.RamenFuzzy;
+    const byCode = F && F.countryFromBarcode ? F.countryFromBarcode(p.code) : "";
+    if (byCode && COUNTRY_KO_SET.has(byCode)) return byCode;
+    return (p.countries_tags || []).map((c) => COUNTRY_KO[String(c).replace(/^en:/, "")]).find(Boolean) || "";
+  }
   function productToItem(p, country, seen) {
     const conv = offToDraft(p), d = conv.draft;
     if (!d.name || !(d.kcal != null || d.na != null || d.sugar != null)) return null;
@@ -121,8 +129,23 @@
     if (seen.has(name) && d.brand) name = `${name} · ${d.brand}`;
     if (seen.has(name)) return null;
     seen.add(name);
-    const own = ((p.countries_tags || []).map((c) => COUNTRY_KO[String(c).replace(/^en:/, "")]).find(Boolean));
-    return Object.assign({}, d, { name, country: own || country || "한국", form: "봉지라면", source: "off", barcode: String(p.code || ""), fetched: true, saved_at: new Date().toISOString(), basis: conv.basis });
+    const own = ownCountry(p) || country;
+    return Object.assign({}, d, { name, country: own || "한국", form: "봉지라면", source: "off", barcode: String(p.code || ""), fetched: true, saved_at: new Date().toISOString(), basis: conv.basis });
+  }
+  // 세계 푸드 증분 동기화용: 한 나라의 최근 수정순 한 쪽(소량). 이름 중복 검사는 하지 않고(호출한 쪽이 바코드로 병합) 값이 빈 제품만 거른다.
+  async function worldPage(country, page, size) {
+    const C = Cat(), tag = C && C.COUNTRY_TAG[country];
+    if (!tag) return { items: [], ok: false };
+    await politely();
+    const url = `https://world.openfoodfacts.org/api/v2/search?countries_tags=en:${tag}&sort_by=last_modified_t&fields=${OFF_FIELDS}&page_size=${size || 30}&page=${page || 1}`;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 10000);
+    let data = null;
+    try { const res = await fetch(url, { signal: controller.signal }); if (res.ok) data = await res.json(); } catch (_) { data = null; } finally { clearTimeout(timer); }
+    if (!data) return { items: [], ok: false };
+    const items = [];
+    for (const p of data.products || []) { const it = productToItem(p, country, new Set()); if (it && it.barcode) items.push(it); }
+    return { items, ok: true, maxT: Math.max(0, ...(data.products || []).map((p) => Number(p.last_modified_t) || 0)), count: (data.products || []).length };
   }
   // 이름 검색(한글·영문·브랜드): 현재 국가 먼저, 비면 전 세계로 한 번 더. 무료 호출 제한 때문에 요청은 최대 2회.
   async function searchOFFText(term, country, page, known) {
@@ -158,7 +181,7 @@
     if (d.weight && !/\(\s*\d/.test(name)) name = `${name} (${Math.round(d.weight)}g)`;
     if (seen.has(name) && d.brand) name = `${name} · ${d.brand}`;
     if (seen.has(name)) return [];
-    return [Object.assign({}, d, { name, country: country || "한국", form: "봉지라면", source: "off", barcode: String(code), fetched: true, saved_at: new Date().toISOString(), basis: r.basis })];
+    return [Object.assign({}, d, { name, country: ownCountry({ code }) || country || "한국", form: "봉지라면", source: "off", barcode: String(code), fetched: true, saved_at: new Date().toISOString(), basis: r.basis })];
   }
 
   function offToDraft(p) {
@@ -222,6 +245,8 @@
       warn,
       draft: {
         name, brand, image, cat, cats,
+        lmt: Number(p.last_modified_t) || null,   // 오픈푸드DB 원본의 최종 수정 시각(초) — 증분 동기화·'최종 수정일' 표시에 쓴다
+        complete: [nutrition.kcal, nutrition.na, nutrition.sugar, nutrition.fat, nutrition.pro].filter((v) => v != null).length,   // 필수 영양성분 5개 중 채워진 수
         caffeine: n.caffeine_100g != null && weight ? Math.round(Number(n.caffeine_100g) * weight * 10) : null,
         abv: cat === "alcohol" && abvRaw > 0 ? abvRaw : null, vol: cat === "alcohol" && volMl > 0 ? volMl : null, serving: serving || null,
         form: /컵|사발|cup|bowl/i.test(`${name} ${p.quantity || ""}`) ? "컵라면" : "봉지라면",
@@ -808,5 +833,5 @@
     return Object.keys(learned.aliases || {}).length + suf + Object.keys(learned.decimal || {}).length;
   }
 
-  window.RamenSources = { lookupOFF, searchOFFCategory, searchOFFText, lookupItemByBarcode, offToDraft, recognize, parseNutrition, normalize, loadTesseract, learnFromCorrection, learnedCount, emptyLearned, listRules, forgetRule, mergeLearned };
+  window.RamenSources = { lookupOFF, searchOFFCategory, searchOFFText, lookupItemByBarcode, worldPage, ownCountry, offToDraft, recognize, parseNutrition, normalize, loadTesseract, learnFromCorrection, learnedCount, emptyLearned, listRules, forgetRule, mergeLearned };
 })();

@@ -105,6 +105,7 @@
       ${H.restore ? row("sd-restore", "sync", T("데이터 복원(불러오기)"), "") : ""}
       <div class="sd-sec">${esc(T("DB 자동 업데이트"))}</div>
       ${H.updPanel ? H.updPanel() : ""}
+      ${H.worldPanel ? `<div class="sd-sec">${esc(T("세계 푸드 DB 자동 업데이트"))}</div>${H.worldPanel()}` : ""}
       <div class="sd-sec">${esc(T("데이터 관리"))}</div>
       ${H.dataPanel ? H.dataPanel() : ""}
       <button type="button" class="sd-ver" id="sd-health" aria-haspopup="dialog">${esc(H.versionLine())}</button>`;
@@ -124,6 +125,7 @@
     $("sd-sync").onclick = () => { closeAll(); H.go("settings"); };
     if ($("sd-backup")) $("sd-backup").onclick = () => H.backup();
     if ($("sd-restore")) $("sd-restore").onclick = () => { closeAll(); H.restore(); };
+    if (H.worldBind) H.worldBind((r) => { if (r && r.state === "done") paintSide(); });
     if (H.dataBind) H.dataBind();
     $("sd-health").onclick = () => { closeAll(); H.health(); };
     if (H.updBind) H.updBind((r) => { if (!r) paintSide(); });
