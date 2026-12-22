@@ -17,9 +17,9 @@ const STORE = {
   aiUse: "ramen-ai-use",       // { day, count } 이 휴대폰의 하루 AI 호출 수
 };
 // 앱 버전: version.json 과 다르면 묵은 캐시를 버리고 새로 받는다. 배포할 때 version.json·sw.js 와 같이 올린다.
-const APP_VERSION = "2027.01.09-gen21";
+const APP_VERSION = "2027.01.10-gen22";
 // sw.js 의 CACHE 번호와 같게 올린다. 드로어 하단에 v4.0 처럼 보인다.
-const CACHE_NO = 49;
+const CACHE_NO = 50;
 const CFG = window.RAMEN_CONFIG || {};
 // 기기 지역: 첫 실행에서만 감지해 저장하고, 국가별 1일 나트륨 기준을 엔진에 연결한다(사용자가 바꾼 값이 항상 우선).
 const Region = window.RamenRegion || null;
@@ -418,10 +418,26 @@ function maybeSearchOFF() {
   searchOFFQuery({ auto: true });
 }
 // 처음 열었을 때(받은 기록이 하나도 없을 때) 한 번만: 모든 푸드가 비어 보이지 않게 1회 자동으로 받는다.
-function maybeFirstLoad() {
+const PRELOAD = ["snack", "drink", "canned", "alcohol"];   // 첫 실행 때 한 번 가볍게 받는 식품군(각 최대 12개)
+async function maybeFirstLoad() {
   if (!window.RamenCategories || state.offBusy || navigator.onLine === false || state.view !== "list") return;
-  if ((state.fetched || []).length || Object.keys(state.offMeta || {}).length) return;
-  loadFromOFF({ auto: true });
+  const C2 = window.RamenCategories, country = offCountry(), flag = `preload|${country}`;
+  state.offMeta = state.offMeta || {};
+  if (state.offMeta[flag] || (state.fetched || []).some((i) => C2.of(i) !== "ramen")) return;   // 이미 받았으면 네트워크 요청 없이 캐시로 바로 시작
+  state.offBusy = "preload";
+  if (state.view === "list" && $("results")) renderResults();
+  let got = 0;
+  for (const g of PRELOAD) {
+    try {
+      const list = await window.RamenSources.searchOFFCategory(g, country, 1, state.items.map((i) => i.name), null, { max: 12, reqs: 2 });
+      const next = { key: `${g}|${country}`, page: 1, n: list.length };
+      if (list.length) { state.offMeta[next.key] = next; await C2.listPut(next); await C2.itemsPut(list); mergeFetched(list); got += list.length; }
+    } catch (_) { /* 실패하면 로컬 DB만으로 그대로 동작하고, 다음에 다시 시도한다 */ }
+    if (state.view === "list" && $("results")) renderResults();
+  }
+  if (got) { const f = { key: flag, page: 1, n: got }; state.offMeta[flag] = f; try { await C2.listPut(f); } catch (_) { /* 무시 */ } }
+  state.offBusy = "";
+  if (state.view === "list" && $("results")) renderResults();
 }
 
 function filteredItems() {

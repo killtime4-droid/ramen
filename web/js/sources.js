@@ -65,7 +65,8 @@
       await new Promise((r) => setTimeout(r, Math.min(5000, 60000 - (now - hits[0]) + 50)));
     }
   }
-  async function searchOFFCategory(want, country, page, known, onProgress) {
+  async function searchOFFCategory(want, country, page, known, onProgress, lim) {
+    lim = lim || {};
     const C = Cat();
     const ctag = (C && C.COUNTRY_TAG[country]) || "";
     const jobs = ((C && C.OFF_TAGS[want]) || []).map((tag) => ({ tag })).concat(((C && C.OFF_WORDS[want]) || []).map((word) => ({ word })));
@@ -74,7 +75,7 @@
     let ok = 0, fail = 0, reqs = 0;
     const started = performance.now();
     for (const job of jobs) {
-      if (out.length >= 25 || reqs >= 4 || performance.now() - started > 40000) break;   // 한 번에 최대 4회 요청·약 25개
+      if (out.length >= (lim.max || 25) || reqs >= (lim.reqs || 4) || performance.now() - started > 40000) break;   // 한 번에 최대 4회 요청·약 25개
       if (onProgress) onProgress(out.length);
       const base = "https://world.openfoodfacts.org";
       const url = job.tag
