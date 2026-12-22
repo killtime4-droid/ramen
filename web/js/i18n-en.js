@@ -557,3 +557,11 @@ Object.assign(window.RAMEN_EN = window.RAMEN_EN || {}, {
 Object.assign(window.RAMEN_EN = window.RAMEN_EN || {}, {
   "오픈푸드DB 서버가 바쁩니다. 잠시 뒤 다시 눌러 주세요.": "Open Food Facts is busy. Please try again shortly.",
 });
+
+Object.assign(window.RAMEN_EN = window.RAMEN_EN || {}, {
+  "모든 푸드": "All foods", "면·라면류": "Noodles & ramen", "스낵·과자": "Snacks", "빵·베이커리": "Bread & bakery", "음료·커피": "Drinks & coffee",
+  "유제품": "Dairy", "간편식·죽": "Ready meals & porridge", "통조림·가공육": "Canned & processed meat", "소스·양념": "Sauces & seasoning", "기타 식품": "Other foods",
+  "일반 식품": "General food", "간편식·도시락·죽": "Ready meals, lunch boxes & porridge", "1/2회": "½ serving",
+  "오픈푸드DB · {c} · {n}개 보관": "Open Food Facts · {c} · {n} saved", "‘{q}’ 더 찾기": "More for ‘{q}’", "‘{q}’ 오픈푸드DB에서 찾기": "Find ‘{q}’ on Open Food Facts",
+  "오픈푸드DB에서도 찾지 못했습니다. 사진·바코드로 직접 등록해 보세요.": "Not on Open Food Facts either. Try registering it with a photo or barcode.",
+});

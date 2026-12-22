@@ -2,80 +2,118 @@
    ① 카테고리 자동 분류  ② 카테고리별 채점·옵션 규칙(RULES)  ③ 주류 알코올/열량 계산  ④ OFF 결과 IndexedDB 캐시
    새 카테고리를 넣으려면 CATS·LABEL·RULES 에 한 줄씩만 추가한다. 기존 라면 DB 항목은 cat 이 없으면 전부 ramen. */
 (function () {
-  const CATS = ["ramen", "snack", "porridge", "can", "alcohol"];
-  const LABEL = { ramen: "라면", snack: "과자", porridge: "죽", can: "캔", alcohol: "주류" };
+  // 식품군(자동 추론). can 은 예전 저장분 호환용 옛 이름이다(of() 가 음료/통조림으로 풀어 준다).
+  const CATS = ["ramen", "snack", "bakery", "drink", "dairy", "porridge", "canned", "sauce", "alcohol", "other"];
+  const LABEL = { ramen: "면·라면류", snack: "스낵·과자", bakery: "빵·베이커리", drink: "음료·커피", dairy: "유제품", porridge: "간편식·죽", canned: "통조림·가공육", sauce: "소스·양념", alcohol: "주류", other: "기타 식품" };
 
   /* ---------- 1. 자동 분류 ---------- */
-  // OFF categories_tags 우선, 그다음 제품명·글자 키워드. 위에서부터 먼저 맞는 카테고리를 쓴다.
+  // OFF categories_tags 우선, 그다음 제품명·글자 키워드. ORDER 에서 먼저 맞는 식품군을 쓴다.
+  const T_ = (words) => new RegExp(`(?:^|:)(?:${words})(?:$|-)`);
   const TAG_RE = {
-    alcohol: /(?:^|:)(?:beers?|wines?|alcoholic-beverages|spirits|liquors?|sake|soju|whisk(?:e)?ys?|vodkas?|rums?|gins?|ciders?|hard-seltzers?|cocktails?)(?:$|-)/,
-    ramen: /(?:^|:)(?:instant-noodles?|instant-ramen|noodle-soups?|cup-noodles?|ramen|ramyeon|pot-noodles?)(?:$|-)/,
-    porridge: /(?:^|:)(?:porridges?|congee|rice-porridges?|retort|ready-meals?|instant-rice|cooked-rice|instant-soups?|soups?)(?:$|-)/,
-    can: /(?:^|:)(?:canned-[a-z-]+|tunas?|luncheon-meats?|spam|sardines?|beverages|sodas?|soft-drinks?|carbonated-drinks?|energy-drinks?|coffees?|iced-coffees?|colas?|juices?|waters?|teas?|plant-based-beverages|canned-foods?)(?:$|-)/,
-    snack: /(?:^|:)(?:snacks?|biscuits?|cookies?|crackers?|chips|crisps|chocolates?|candies|confectioneries|cakes?|breads?|pastries|desserts?|sweet-snacks?|salty-snacks?|wafers?|puddings?|jellies|gummies)(?:$|-)/,
+    alcohol: T_("beers?|wines?|alcoholic-beverages|spirits|liquors?|sake|soju|whisk(?:e)?ys?|vodkas?|rums?|gins?|ciders?|hard-seltzers?|cocktails?"),
+    ramen: T_("instant-noodles?|instant-ramen|noodle-soups?|cup-noodles?|ramen|ramyeon|pot-noodles?|noodles?|pastas?"),
+    dairy: T_("dairies|milks?|yogh?urts?|cheeses?|butters?|creams?|dairy-drinks?|fermented-milks?|ice-creams?"),
+    drink: T_("beverages|sodas?|soft-drinks?|carbonated-drinks?|energy-drinks?|coffees?|iced-coffees?|colas?|juices?|waters?|teas?|plant-based-beverages|sports-drinks?|smoothies"),
+    canned: T_("canned-[a-z-]+|tunas?|luncheon-meats?|spam|sardines?|mackerels?|sausages?|hams?|processed-meats?|meat-based-products|canned-foods?"),
+    porridge: T_("porridges?|congee|rice-porridges?|retort|ready-meals?|instant-rice|cooked-rice|instant-soups?|soups?|meals?|lunch-boxes|sandwiches|dumplings"),
+    sauce: T_("sauces?|condiments?|ketchups?|mayonnaises?|soy-sauces?|pastes?|seasonings?|spices?|dressings?|vinegars?|gochujang|jams?|spreads?"),
+    bakery: T_("breads?|pastries|cakes?|viennoiseries|bakery-products|croissants?|donuts?|muffins?|pies?|sponge-cakes?"),
+    snack: T_("snacks?|biscuits?|cookies?|crackers?|chips|crisps|chocolates?|candies|confectioneries|desserts?|sweet-snacks?|salty-snacks?|wafers?|puddings?|jellies|gummies|cereal-bars?|nuts"),
   };
   const WORD_RE = {
-    alcohol: /맥주|소주|와인|막걸리|양주|위스키|보드카|하이볼|사케|청주|칵테일|럼\b|\bbeer\b|\bwine\b|\bsoju\b|whisk(?:e)?y|vodka|highball|\bsake\b|ビール|ワイン|酒|啤酒|葡萄酒/i,
-    ramen: /라면|라멘|면류|짬뽕|우동|짜장면|ramyun|ramyeon|ramen|instant noodle|cup noodle|noodles?\b|ラーメン|拉面|拉麵|方便面|mì\b|mie\b|mì gói/i,
-    porridge: /죽\b|죽 |죽$|전복죽|호박죽|누룽지|즉석밥|햇반|레토르트|간편식|porridge|congee|retort|ready meal|お粥|粥/i,
-    can: /통조림|참치|스팸|런천|꽁치|고등어캔|캔커피|캔\b|음료|탄산|콜라|사이다|커피|주스|에너지|이온|\bcan\b|canned|\btuna\b|\bspam\b|soda|cola|coffee|juice|energy drink|beverage|缶|罐头|罐裝/i,
-    snack: /과자|스낵|칩\b|쿠키|비스킷|비스켓|초콜릿|초코|사탕|젤리|케이크|빵\b|디저트|파이|크래커|웨하스|snack|chips?\b|cookie|biscuit|chocolate|candy|cake|bread|cracker|wafer|dessert|スナック|お菓子|饼干|零食/i,
+    alcohol: /맥주|소주|와인|막걸리|양주|위스키|보드카|하이볼|사케|청주|칵테일|럼(?![가-힣])|\bbeer\b|\bwine\b|\bsoju\b|whisk(?:e)?y|vodka|highball|\bsake\b|ビール|ワイン|酒|啤酒|葡萄酒/i,
+    ramen: /라면|라멘|면류|짬뽕|우동|짜장면|짜파게티|국수|파스타|ramyun|ramyeon|ramen|instant noodle|cup noodle|noodles?\b|pasta|ラーメン|拉面|拉麵|方便面|mì\b|mie\b|mì gói/i,
+    dairy: /우유|요거트|요구르트|치즈|버터|크림|아이스크림|두유|\bmilk\b|yogh?urt|cheese|butter|ice cream|ヨーグルト|牛乳/i,
+    drink: /음료|녹차|홍차|보리차|탄산|콜라|사이다|커피|주스|에너지|이온|스무디|\bsoda\b|\bcola\b|coffee|juice|energy drink|beverage|\btea\b|drink|water\b|缶コーヒー|饮料/i,
+    canned: /통조림|참치|스팸|런천|꽁치|소시지|햄(?![가-힣])|\bcanned\b|\btuna\b|\bspam\b|sausage|\bham\b|sardine|缶詰|罐头/i,
+    porridge: /죽(?![가-힣])|전복죽|호박죽|누룽지|즉석밥|햇반|레토르트|간편식|도시락|김밥|샌드위치|만두|덮밥|porridge|congee|retort|ready meal|lunch box|sandwich|dumpling|お粥|粥|弁当/i,
+    sauce: /소스|양념|고추장|된장|간장|케첩|마요네즈|드레싱|식초|잼|\bsauce\b|ketchup|mayonnaise|dressing|seasoning|paste\b|vinegar|ソース|醤油|酱/i,
+    bakery: /빵(?![가-힣])|케이크|파이|도넛|머핀|크루아상|베이글|bread|cake|croissant|donut|muffin|bagel|bakery|pastr|パン\b|面包/i,
+    snack: /과자|스낵|칩(?![가-힣])|깡(?![가-힣])|과자|쿠키|비스킷|비스켓|초콜릿|초코|사탕|젤리|디저트|크래커|웨하스|견과|snack|chips?\b|cookie|biscuit|chocolate|candy|cracker|wafer|dessert|nuts?\b|スナック|お菓子|饼干|零食/i,
   };
-  const ORDER = ["alcohol", "ramen", "porridge", "can", "snack"];
-  function classify(input) {
-    if (!input) return "ramen";
-    if (typeof input === "object" && CATS.includes(input.cat)) return input.cat;
+  const ORDER = ["alcohol", "ramen", "dairy", "drink", "canned", "porridge", "sauce", "bakery", "snack"];
+  // fallback: 근거가 없을 때의 결과. 새 등록·불러오기는 "other", 옛 저장분(분류 없음)은 라면 앱 시절처럼 "ramen".
+  function classify(input, fallback) {
+    if (!input) return fallback || "other";
+    if (typeof input === "object" && input.cat) { const k = legacy(input); if (k) return k; }
     const tags = (Array.isArray(input.tags) ? input.tags : []).map((x) => String(x).toLowerCase());
     for (const c of ORDER) if (tags.some((x) => TAG_RE[c].test(x))) return c;
     const text = `${input.name || ""} ${input.brand || ""} ${input.text || ""}`;
     for (const c of ORDER) if (WORD_RE[c].test(text)) return c;
-    return "ramen";   // 근거가 없으면 기존 라면 앱처럼 취급
+    return fallback || "other";
   }
-  const of = (item) => (item && CATS.includes(item.cat) ? item.cat : item && !item.custom ? "ramen" : classify({ name: item && item.name, brand: item && item.brand, text: item && item.ingredients, tags: item && item.cats }));
-  // 캔: 음료인지 통조림(식품)인지
-  const isDrink = (item) => /음료|탄산|콜라|사이다|커피|주스|에너지|이온|차\b|soda|cola|coffee|juice|drink|beverage|water|tea|energy/i.test(`${(item && item.name) || ""} ${((item && item.cats) || []).join(" ")}`);
+  // 저장된 cat 값을 현재 식품군으로 풀어 준다(옛 "can" → 음료/통조림).
+  function legacy(item) {
+    if (CATS.includes(item.cat)) return item.cat;
+    if (item.cat === "can") return isDrink(item) ? "drink" : "canned";
+    return "";
+  }
+  const of = (item) => {
+    if (!item) return "ramen";
+    const k = item.cat ? legacy(item) : "";
+    if (k) return k;
+    if (!item.custom && !item.fetched) return "ramen";   // 내장 1,224개 DB
+    return classify({ name: item.name, brand: item.brand, text: item.ingredients, tags: item.cats }, "ramen");
+  };
+  // 음료인지(통조림과 구분): 이름·OFF 태그 기준
+  const isDrink = (item) => /음료|탄산|콜라|사이다|커피|주스|에너지|이온|차(?![가-힣])|soda|cola|coffee|juice|drink|beverage|water|tea|energy/i.test(`${(item && item.name) || ""} ${((item && item.cats) || []).join(" ")}`);
 
-  /* ---------- 2. 카테고리별 채점·옵션 규칙 ---------- */
+  /* ---------- 2. 식품군별 채점·옵션 규칙 ---------- */
   // weights: [키, 최대 감점, 감점 시작값, 최대 감점값]  good: [키, 최대 가점, 시작값, 최대값]  모두 '선택한 섭취량' 기준
+  const SNACK_W = [["sugar", 30, 5, 25], ["sat_fat", 30, 2, 10], ["kcal", 25, 150, 500], ["na", 15, 150, 600]];
   const RULES = {
-    ramen: { title: "라면", weights: [["na", 45, 500, 2500], ["sat_fat", 25, 2, 12], ["sugar", 15, 3, 15], ["kcal", 15, 250, 700]], needs: "na", portions: null, sim: "broth" },
-    snack: { title: "과자·스낵", weights: [["sugar", 30, 5, 25], ["sat_fat", 30, 2, 10], ["kcal", 25, 150, 500], ["na", 15, 150, 600]], needs: null, portions: [["1/2봉지", 0.5], ["1봉지", 1], ["1회 제공량", "serving"]] },
-    porridge: { title: "죽·간편식", weights: [["na", 40, 400, 1500], ["carbo", 20, 40, 90], ["kcal", 15, 200, 500], ["sat_fat", 10, 2, 8]], good: [["pro", 15, 3, 15]], needs: null, portions: [["1/2개", 0.5], ["1개", 1]] },
-    can: {
-      title: "캔(음료·통조림)", needs: null, portions: [["1/2캔", 0.5], ["1캔", 1]],
-      drink: { weights: [["sugar", 50, 5, 30], ["kcal", 30, 40, 200], ["na", 20, 50, 300]] },
-      food: { weights: [["na", 45, 300, 1200], ["fat", 25, 5, 25], ["sat_fat", 20, 2, 8], ["kcal", 10, 150, 400]], drain: { na: 0.7, fat: 0.6, sat_fat: 0.6, kcal: 0.8 } },   // 기름·국물을 빼면 줄어드는 비율(추정)
-    },
-    alcohol: { title: "주류", weights: [["alc", 45, 10, 40], ["kcal", 30, 80, 400], ["sugar", 25, 3, 20]], needs: null, portions: [["1/2병", 0.5], ["1병", 1]], alcohol: true },
+    ramen: { title: "면·라면류", weights: [["na", 45, 500, 2500], ["sat_fat", 25, 2, 12], ["sugar", 15, 3, 15], ["kcal", 15, 250, 700]], portions: null, sim: "broth", focus: [] },
+    snack: { title: "스낵·과자", weights: SNACK_W, portions: [["1/2봉지", 0.5], ["1봉지", 1], ["1회 제공량", "serving"]], focus: ["sugar", "sat_fat", "kcal"] },
+    bakery: { title: "빵·베이커리", weights: SNACK_W, portions: [["1/2개", 0.5], ["1개", 1], ["1회 제공량", "serving"]], focus: ["sugar", "sat_fat", "kcal"] },
+    drink: { title: "음료·커피", weights: [["sugar", 50, 5, 30], ["kcal", 30, 40, 200], ["na", 20, 50, 300]], portions: [["1/2캔", 0.5], ["1캔", 1], ["1회 제공량", "serving"]], focus: ["sugar", "kcal", "caffeine"] },
+    dairy: { title: "유제품", weights: [["sugar", 35, 6, 25], ["sat_fat", 30, 2, 10], ["kcal", 20, 100, 350], ["na", 15, 100, 500]], good: [["pro", 10, 3, 12]], portions: [["1/2개", 0.5], ["1개", 1], ["1회 제공량", "serving"]], focus: ["sugar", "sat_fat", "kcal"] },
+    porridge: { title: "간편식·도시락·죽", weights: [["na", 40, 400, 1500], ["carbo", 20, 40, 90], ["kcal", 15, 200, 500], ["sat_fat", 10, 2, 8]], good: [["pro", 15, 3, 15]], portions: [["1/2개", 0.5], ["1개", 1]], focus: ["na", "carbo", "pro"] },
+    canned: { title: "통조림·가공육", weights: [["na", 45, 300, 1200], ["fat", 25, 5, 25], ["sat_fat", 20, 2, 8], ["kcal", 10, 150, 400]], drain: { na: 0.7, fat: 0.6, sat_fat: 0.6, kcal: 0.8 }, portions: [["1/2캔", 0.5], ["1캔", 1]], focus: ["na", "fat", "sat_fat"] },   // drain: 기름·국물을 빼면 줄어드는 비율(추정)
+    sauce: { title: "소스·양념", weights: [["na", 55, 200, 1500], ["sugar", 30, 2, 15], ["kcal", 15, 30, 200]], portions: [["1/2회", 0.5], ["1회 제공량", "serving"], ["1개", 1]], focus: ["na", "sugar", "kcal"] },
+    alcohol: { title: "주류", weights: [["alc", 45, 10, 40], ["kcal", 30, 80, 400], ["sugar", 25, 3, 20]], portions: [["1/2병", 0.5], ["1병", 1]], alcohol: true, focus: ["alc", "kcal", "sugar"] },
+    other: { title: "일반 식품", weights: [["kcal", 25, 200, 600], ["na", 25, 300, 1200], ["sugar", 20, 5, 25], ["sat_fat", 20, 3, 12], ["fat", 10, 10, 35]], good: [["pro", 8, 4, 20]], portions: [["1/2개", 0.5], ["1개", 1], ["1회 제공량", "serving"]], focus: ["kcal", "na", "sugar", "fat", "pro"] },
   };
   // 상세 화면 강조 카드: 키 → [라벨, 단위, 하루 기준]. 기준은 일반적인 성인 권장·상한(참고용).
   const FOCUS_DEF = { sugar: ["당류", "g", 50], sat_fat: ["포화지방", "g", 15], kcal: ["열량", "kcal", 2000], na: ["나트륨", "mg", 2000], carbo: ["탄수화물", "g", 324], pro: ["단백질", "g", 55], fat: ["지방", "g", 54], caffeine: ["카페인", "mg", 400], alc: ["순수 알코올", "g", 20] };
-  RULES.snack.focus = ["sugar", "sat_fat", "kcal"];
-  RULES.porridge.focus = ["na", "carbo", "pro"];
-  RULES.can.drink.focus = ["sugar", "kcal", "caffeine"];
-  RULES.can.food.focus = ["na", "fat", "sat_fat"];
-  RULES.alcohol.focus = ["alc", "kcal", "sugar"];
   const GRADES = [[80, "우수", "g1"], [60, "보통", "g2"], [40, "주의", "g3"], [0, "피함", "g4"]];
 
-  /* ---------- 목록 화면 전환 규칙 (카테고리별 형태 필터·정렬·요약·열) ---------- */
+  /* ---------- 목록 화면 규칙 (식품군을 골랐을 때의 형태 필터·정렬·요약·열) ---------- */
   const LIST = {
-    snack: { forms: [["snack", "스낵"], ["bakery", "빵·디저트"]], sorts: [["sugar", "당류 낮은순"], ["kcal", "열량 낮은순"], ["name", "이름순"], ["score", "점수 높은순"]], low: "저당", sum: ["sugar", "kcal"], cols: ["sugar", "kcal"] },
+    ramen: { forms: [], sorts: [["na", "나트륨 낮은순"], ["kcal", "열량 낮은순"], ["name", "이름순"], ["score", "점수 높은순"]], low: "저나트륨", sum: ["na", "kcal"], cols: ["kcal", "na"] },
+    snack: { forms: [], sorts: [["sugar", "당류 낮은순"], ["kcal", "열량 낮은순"], ["name", "이름순"], ["score", "점수 높은순"]], low: "저당", sum: ["sugar", "kcal"], cols: ["sugar", "kcal"] },
+    bakery: { forms: [], sorts: [["sugar", "당류 낮은순"], ["kcal", "열량 낮은순"], ["name", "이름순"], ["score", "점수 높은순"]], low: "저당", sum: ["sugar", "kcal"], cols: ["sugar", "kcal"] },
+    drink: { forms: [], sorts: [["sugar", "당류 낮은순"], ["kcal", "열량 낮은순"], ["name", "이름순"], ["score", "점수 높은순"]], low: "저당", sum: ["sugar", "kcal"], cols: ["sugar", "kcal"] },
+    dairy: { forms: [], sorts: [["sugar", "당류 낮은순"], ["kcal", "열량 낮은순"], ["name", "이름순"], ["score", "점수 높은순"]], low: "저당", sum: ["sugar", "kcal"], cols: ["sugar", "kcal"] },
     porridge: { forms: [["cup", "컵"], ["pouch", "파우치"]], sorts: [["na", "나트륨 낮은순"], ["kcal", "열량 낮은순"], ["name", "이름순"], ["score", "점수 높은순"]], low: "저나트륨", sum: ["na", "kcal"], cols: ["kcal", "na"] },
-    can: { forms: [["drink", "음료"], ["canned", "통조림"]], sorts: [["sugar", "당류 낮은순"], ["na", "나트륨 낮은순"], ["name", "이름순"], ["score", "점수 높은순"]], low: "저당·저염", sum: ["sugar", "na"], cols: ["sugar", "na"] },
+    canned: { forms: [], sorts: [["na", "나트륨 낮은순"], ["kcal", "열량 낮은순"], ["name", "이름순"], ["score", "점수 높은순"]], low: "저나트륨", sum: ["na", "kcal"], cols: ["kcal", "na"] },
+    sauce: { forms: [], sorts: [["na", "나트륨 낮은순"], ["sugar", "당류 낮은순"], ["name", "이름순"], ["score", "점수 높은순"]], low: "저나트륨", sum: ["na", "sugar"], cols: ["na", "sugar"] },
     alcohol: { forms: [], sorts: [["abv", "도수 낮은순"], ["vol", "용량 작은순"], ["name", "이름순"], ["score", "점수 높은순"]], low: "저도수", sum: ["abv", "count"], cols: ["abv", "vol"] },
+    other: { forms: [], sorts: [["kcal", "열량 낮은순"], ["na", "나트륨 낮은순"], ["name", "이름순"], ["score", "점수 높은순"]], low: "저나트륨", sum: ["kcal", "na"], cols: ["kcal", "na"] },
   };
   function subForm(item) {
     const c = of(item), txt = `${(item && item.name) || ""} ${((item && item.cats) || []).join(" ")}`;
-    if (c === "snack") return /빵|케이크|디저트|파이|롤\b|도넛|머핀|pastr|bread|cake|dessert|bakery|donut|muffin|pie\b/i.test(txt) ? "bakery" : "snack";
     if (c === "porridge") return /컵|사발|cup|bowl/i.test(txt) ? "cup" : "pouch";
-    if (c === "can") return isDrink(item) ? "drink" : "canned";
     return "";
   }
-  // 오픈푸드DB '불러오기': 카테고리별 검색 태그 / 국가 태그
-  // 넓은 분류 태그(snacks 등)는 무료 서버가 자주 503 을 돌려줘서, 잘게 나눈 태그 + 한글/영문 검색어를 차례로 시도한다.
-  const OFF_TAGS = { snack: ["salty-snacks", "chips-and-fries", "breads", "biscuits", "chocolates", "sweet-snacks"], porridge: ["rice-porridges", "porridges", "congee"], can: ["canned-foods", "sodas", "coffees", "energy-drinks", "tunas"], alcohol: ["beers", "spirits", "wines", "soju"] };
-  const OFF_WORDS = { snack: ["과자", "스낵", "쿠키", "snack"], porridge: ["죽", "porridge"], can: ["참치", "캔", "콜라", "커피"], alcohol: ["맥주", "소주", "와인", "beer"] };
+  // 오픈푸드DB '불러오기'용 검색 태그/검색어. 넓은 분류 태그는 무료 서버가 자주 503 을 돌려줘서 잘게 나눈 태그 + 한글/영문 검색어를 쓴다.
+  const OFF_TAGS = {
+    snack: ["salty-snacks", "chips-and-fries", "biscuits", "chocolates", "sweet-snacks"], bakery: ["breads", "pastries", "cakes"],
+    drink: ["sodas", "coffees", "energy-drinks", "juices", "teas"], dairy: ["milks", "yogurts", "cheeses"],
+    porridge: ["rice-porridges", "porridges", "congee", "ready-meals"], canned: ["canned-foods", "tunas", "luncheon-meats", "sausages"],
+    sauce: ["sauces", "condiments", "soy-sauces"], alcohol: ["beers", "spirits", "wines", "soju"],
+  };
+  const OFF_WORDS = {
+    snack: ["과자", "스낵", "쿠키", "snack"], bakery: ["빵", "케이크", "bread"], drink: ["콜라", "커피", "주스", "음료"], dairy: ["우유", "요거트", "치즈", "milk"],
+    porridge: ["죽", "도시락", "즉석밥"], canned: ["참치", "스팸", "통조림", "소시지"], sauce: ["소스", "고추장", "간장"], alcohol: ["맥주", "소주", "와인", "beer"],
+  };
+  const BROWSE = ["snack", "drink", "porridge", "canned", "dairy", "bakery", "sauce", "alcohol"];   // '더 불러오기'가 돌아가며 받는 식품군
   const COUNTRY_TAG = { 한국: "south-korea", 일본: "japan", 중국: "china", 대만: "taiwan", 태국: "thailand", 베트남: "vietnam", 싱가포르: "singapore", 말레이시아: "malaysia", 인도네시아: "indonesia", 인도: "india", 미국: "united-states" };
+  // 지금 가진 제품 안에 실제로 있는 식품군만(0개 탭 방지). 반환: [[식품군, 개수], …] (CATS 순서)
+  function present(items) {
+    const n = {};
+    for (const it of items) { const c = of(it); n[c] = (n[c] || 0) + 1; }
+    return CATS.filter((c) => n[c]).map((c) => [c, n[c]]);
+  }
 
   /* ---------- 3. 주류: 순수 알코올·열량 ---------- */
   // 순수 알코올(g) = 용량(ml) × 도수(%)/100 × 0.789,  열량 ≈ 알코올 1g당 7kcal
@@ -98,9 +136,8 @@
 
   /* ---------- 4. 채점 ---------- */
   function rulesFor(item) {
-    const cat = of(item), r = RULES[cat] || RULES.ramen;
-    if (cat === "can") return Object.assign({ cat }, r, isDrink(item) ? r.drink : r.food, { kind: isDrink(item) ? "drink" : "food" });
-    return Object.assign({ cat }, r);
+    const cat = of(item);
+    return Object.assign({ cat }, RULES[cat] || RULES.other);
   }
   // 반환 모양은 RamenInsight.score 와 같다: { score, grade, cls, missing } / 값이 하나도 없으면 null
   function score(item, factor, keep) {
@@ -212,5 +249,5 @@
     } catch (_) { return []; }
   }
 
-  window.RamenCategories = { CATS, LABEL, RULES, classify, of, isDrink, rulesFor, score, alcohol, parseAlcohol, portionFactor, cachePut, cacheGet, cacheAll, cacheClear, itemsPut, itemsAll, listPut, listsAll, prune, cacheCount, CACHE_MAX, FOCUS_DEF, LIST, subForm, OFF_TAGS, OFF_WORDS, COUNTRY_TAG };
+  window.RamenCategories = { CATS, LABEL, RULES, classify, of, isDrink, rulesFor, score, alcohol, parseAlcohol, portionFactor, cachePut, cacheGet, cacheAll, cacheClear, itemsPut, itemsAll, listPut, listsAll, prune, cacheCount, CACHE_MAX, FOCUS_DEF, LIST, subForm, OFF_TAGS, OFF_WORDS, COUNTRY_TAG, BROWSE, present };
 })();

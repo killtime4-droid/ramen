@@ -253,7 +253,8 @@
             ${row("포화지방", val(a, "sat_fat", "g"), val(b, "sat_fat", "g"), onlyRamen ? -1 : winner(a.sat_fat, b.sat_fat, -1))}
             ${row("당류", val(a, "sugar", "g"), val(b, "sugar", "g"), onlyRamen ? -1 : winner(a.sugar, b.sugar, -1))}
             ${same && ca === "porridge" ? row("단백질", val(a, "pro", "g"), val(b, "pro", "g"), winner(a.pro, b.pro, 1)) : ""}
-            ${same && ca === "can" ? row("지방", val(a, "fat", "g"), val(b, "fat", "g"), winner(a.fat, b.fat, -1)) + row("카페인", val(a, "caffeine", "mg"), val(b, "caffeine", "mg"), -1) : ""}
+            ${same && (ca === "canned" || ca === "other") ? row("지방", val(a, "fat", "g"), val(b, "fat", "g"), winner(a.fat, b.fat, -1)) : ""}
+            ${same && (ca === "drink" || ca === "dairy") ? row("카페인", val(a, "caffeine", "mg"), val(b, "caffeine", "mg"), -1) : ""}
             ${same && ca === "alcohol" ? row("순수 알코올", alA ? `${alA.g}g` : "-", alB ? `${alB.g}g` : "-", winner(alA && alA.g, alB && alB.g, -1)) : ""}
             ${row("1개 중량", val(a, "weight", "g"), val(b, "weight", "g"), -1)}
             ${row("알레르기·첨가물", tags(a), tags(b), -1)}
