@@ -18,9 +18,9 @@ const STORE = {
   aiUse: "ramen-ai-use",       // { day, count } 이 휴대폰의 하루 AI 호출 수
 };
 // 앱 버전: version.json 과 다르면 묵은 캐시를 버리고 새로 받는다. 배포할 때 version.json·sw.js 와 같이 올린다.
-const APP_VERSION = "2027.01.16-gen28";
+const APP_VERSION = "2027.01.17-gen29";
 // sw.js 의 CACHE 번호와 같게 올린다. 드로어 하단에 v4.0 처럼 보인다.
-const CACHE_NO = 56;
+const CACHE_NO = 57;
 const CFG = window.RAMEN_CONFIG || {};
 // 기기 지역: 첫 실행에서만 감지해 저장하고, 국가별 1일 나트륨 기준을 엔진에 연결한다(사용자가 바꾼 값이 항상 우선).
 const Region = window.RamenRegion || null;
@@ -197,7 +197,9 @@ function rebuildItems() {
     if (!code) { noCode.push(item); continue; }
     if (ownCodes.has(code)) continue;
     const ex = best.get(code);
-    if (!ex || comp(item) > comp(ex) || (comp(item) === comp(ex) && (item.lmt || 0) > (ex.lmt || 0))) best.set(code, item);
+    // 같은 바코드: 데이터 팩(3순위)이 실시간 API 캐시(4순위)보다 앞서고, 같은 순위끼리는 완성도 → 최신 수정 시각 순
+    const rk = (i) => (i.pack ? 1 : 0);
+    if (!ex || rk(item) > rk(ex) || (rk(item) === rk(ex) && (comp(item) > comp(ex) || (comp(item) === comp(ex) && (item.lmt || 0) > (ex.lmt || 0))))) best.set(code, item);
   }
   const fetched = [...best.values(), ...noCode].filter((i) => (usedNames.has(i.name) ? false : (usedNames.add(i.name), true)));   // 같은 이름은 하나만(식사 기록이 이름으로 찾으므로)
   state.items = [...state.base.items.filter((item) => !names.has(item.name)), ...custom, ...fetched].map(auditItem);
@@ -335,7 +337,10 @@ function catSummaryHtml(items, keys) {
   return (keys || listRule().sum).map(one).join("");
 }
 // 칩: 지금 기기에 있는 제품 안에 실제로 있는 식품군만 만든다(0개 탭 없음)
-function groupsPresent() { return window.RamenCategories ? window.RamenCategories.present(state.items) : [["ramen", state.items.length]]; }
+function groupsPresent() {
+  const list = state.country === "전체" ? state.items : state.items.filter((i) => i.country === state.country);   // 칩 건수는 지금 고른 나라 기준으로 센다
+  return window.RamenCategories ? window.RamenCategories.present(list) : [["ramen", list.length]];
+}
 const offCountry = () => {
   const home = (Region && Region.homeCountry()) || "한국";
   const c = state.country === "전체" ? home : state.country;
@@ -491,7 +496,7 @@ async function loadPack(country) {
   if (r.from === "err") { toast(t("{c} 데이터를 불러오지 못했습니다. 인터넷 연결을 확인해 주세요.", { c: tv(country) })); delete state.packTried[country]; return 0; }
   state.packs = Object.assign(state.packs || {}, { [country]: r.items });
   rebuildItems();
-  if (state.view === "list" && state.country === country && $("results")) { renderList(); }
+  if (state.view === "list" && $("results")) { if (state.country === country) renderList(); else if (state.country === "전체") bgRefresh(); }
   return r.items.length;
 }
 // 영속 엔진이 한 칸(나라×식품군)을 채울 때 쓰는 수집기. 쪽수는 식품군+국가 기록(offMeta)을 이어서 쓴다.
@@ -514,6 +519,7 @@ async function maybeFirstLoad() {
   if (!window.RamenCategories || state.offBusy || navigator.onLine === false || state.view !== "list") return;
   const C2 = window.RamenCategories, country = offCountry(), flag = `preload2|${country}`;
   state.offMeta = state.offMeta || {};
+  if (window.RamenPacks && window.RamenPacks.has(country)) await loadPack(country).catch(() => 0);   // 데이터 팩이 있는 나라는 먼저 팩으로 채운다
   if (state.offMeta[flag] || (state.packs && state.packs[country])) return;   // 이미 받았거나 그 나라 데이터 팩이 있으면 외부 요청 없이 시작
   state.offBusy = "preload";
   if (state.view === "list" && $("results")) renderResults();
@@ -637,8 +643,9 @@ function productRow(item) {
 }
 
 const QUICK = [["lowNa", "저나트륨"], ["rated4", "내 별점 4+"], ["onlyAgain", "재구매"], ["hideAllergy", "내 기피성분 제외"]];
-const catChips = () => [["all", "모든 푸드"]].concat(groupsPresent().map(([c]) => [c, window.RamenCategories.LABEL[c]]))
-  .map(([key, label]) => `<button type="button" data-cat="${key}" class="${state.cat === key ? "on" : ""}" aria-pressed="${state.cat === key}">${t(label)}</button>`).join("");
+const catChips = () => { const gp = groupsPresent(), cnt = Object.fromEntries(gp), total = gp.reduce((s, [, n]) => s + n, 0), nf = (n) => n.toLocaleString(window.RamenRegion ? window.RamenRegion.numLocale() : "en-US");
+  return [["all", "모든 푸드", total]].concat(gp.map(([c, n]) => [c, window.RamenCategories.LABEL[c], n]))
+    .map(([key, label, n]) => `<button type="button" data-cat="${key}" class="${state.cat === key ? "on" : ""}" aria-pressed="${state.cat === key}">${t(label)} <small style="opacity:.6;font-weight:400">${nf(n)}</small></button>`).join(""); };
 const quickChips = () => QUICK.filter(([key]) => ramenView() || key !== "lowNa").map(([key, label]) => `<button type="button" data-q="${key}" class="${state[key] ? "on" : ""}" aria-pressed="${!!state[key]}">${t(label)}</button>`).join("");
 
 function renderList() {
@@ -664,7 +671,7 @@ function renderList() {
   // 검색창은 다시 만들지 않는다. 다시 만들면 한글 조합이 끊긴다.
   bindQuick();
   const onChip = document.querySelector("#catchips button.on"); if (onChip && state.cat !== "all") onChip.scrollIntoView({ inline: "center", block: "nearest" });   // 선택한 칩이 오른쪽에서 잘려 있으면 가운데로
-  $("q").addEventListener("input", (event) => { state.query = event.target.value; if ($("qf")) $("qf").hidden = !!state.query; renderResults(); clearTimeout(searchTimer); searchTimer = setTimeout(maybeSearchOFF, 900); });
+  $("q").addEventListener("input", (event) => { state.query = event.target.value; if ($("qf")) $("qf").hidden = !!state.query; clearTimeout(window.__qDebounce); window.__qDebounce = setTimeout(() => renderResults(), 180); clearTimeout(searchTimer); searchTimer = setTimeout(maybeSearchOFF, 900); });
   $("catchips").onclick = (event) => {
     const chip = event.target.closest("[data-cat]");
     if (!chip) return;
@@ -3451,7 +3458,7 @@ async function boot() {
   registerWorker();
   // 오래된 외부(OFF) 캐시만 가볍게 정리한다. 내 기록·별점·메모·직접 등록 제품은 건드리지 않는다.
   setTimeout(() => { if (window.RamenCategories) window.RamenCategories.prune().catch(() => {}); }, 6000);
-  if (state.country && state.country !== "전체") loadPack(state.country).catch(() => 0);   // 저장된 국가 필터가 있으면 그 나라 팩을 바로(저장본이면 내려받기 없음)
+  loadPack("한국").catch(() => 0).then(() => { if (state.country && state.country !== "전체" && state.country !== "한국") return loadPack(state.country); }).catch(() => 0);   // 시작: 한국 팩(저장본이면 내려받기 없음) 우선, 저장된 다른 국가 필터가 있으면 그 나라도
   setTimeout(maybeFirstLoad, 1500);
   if (window.RamenWorld) {
     window.RamenWorld.bind({

@@ -215,6 +215,11 @@
     const h = Math.round(m / 60);
     return h < 24 ? T("{n}시간 전", { n: h }) : T("{n}일 전", { n: Math.round(h / 24) });
   }
+  // 국가 코드별 보유 건수 한 줄: "KR 6,224건 · JP 5,000건 …"(많은 순)
+  function countLine() {
+    const per = counts();
+    return Object.entries(per).filter(([c]) => CODE[c]).sort((a, b) => b[1] - a[1]).map(([c, n]) => `${CODE[c]} ${n.toLocaleString("en-US")}${T("건")}`).join(" · ");
+  }
   function counts() {
     const per = {};
     for (const it of host.items()) per[it.country] = (per[it.country] || 0) + 1;
@@ -268,5 +273,5 @@
   }
   function autoStart(delay) { startEngine(delay || 15000); }
   function bind(h) { host = Object.assign(host, h); }
-  window.RamenWorld = { bind, run, step, cycle, prioritize, autoStart, statusText, counts: () => counts(), tier, info, panel, bindPanel, load, QUEUE, COUNTRIES, CODE };
+  window.RamenWorld = { bind, run, step, cycle, prioritize, autoStart, statusText, counts: () => counts(), countLine, tier, info, panel, bindPanel, load, QUEUE, COUNTRIES, CODE };
 })();

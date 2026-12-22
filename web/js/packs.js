@@ -6,6 +6,9 @@
   const FILE = { 한국: "kr", 일본: "jp", 미국: "us", 프랑스: "fr", 베트남: "vn", 태국: "th", 중국: "cn" };
   const KO = { KR: "한국", JP: "일본", US: "미국", FR: "프랑스", VN: "베트남", TH: "태국", CN: "중국" };
   const GROUP = { "면·라면류": "ramen", "스낵·과자": "snack", "빵·베이커리": "bakery", "음료·커피": "drink", "유제품": "dairy", "주류": "alcohol" };
+  const META = "ramen-loaded-packs";   // loaded_packs: { kr: true, jp: true … } — 저장된 팩 표시(없으면 저장소를 뒤지지 않는다)
+  const meta = () => { try { return JSON.parse(localStorage.getItem(META) || "{}"); } catch (_) { return {}; } };
+  const mark = (f, on) => { try { const m = meta(); if (on) m[f] = true; else delete m[f]; localStorage.setItem(META, JSON.stringify(m)); } catch (_) { /* 무시 */ } };
   const loading = {};   // 나라별 진행 중인 약속(같은 나라를 두 번 받지 않는다)
   const last = { country: "", n: 0, from: "", err: "" };   // 자가 진단용
 
@@ -57,14 +60,14 @@
     loading[country] = (async () => {
       const C = window.RamenCategories, key = f.toUpperCase();
       try {
-        const rec = C && C.packGet ? await C.packGet(key) : null;
+        const rec = C && C.packGet && meta()[f] ? await C.packGet(key) : null;
         if (rec && rec.ver === PACK_VER && Array.isArray(rec.items)) { Object.assign(last, { country, n: rec.items.length, from: "저장본", err: "" }); return { items: rec.items, from: "cache" }; }
         const res = await fetch(`data/foods_${f}.json`, { cache: "no-cache" });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const rows = await res.json();
         if (!Array.isArray(rows)) throw new Error("형식 오류");
         const items = convert(rows, country);
-        if (C && C.packPut) await C.packPut({ key, ver: PACK_VER, n: items.length, items });
+        if (C && C.packPut) { await C.packPut({ key, ver: PACK_VER, n: items.length, items }); mark(f, true); }
         Object.assign(last, { country, n: items.length, from: "다운로드", err: "" });
         return { items, from: "net" };
       } catch (e) {
@@ -77,7 +80,7 @@
   // 이미 저장된 팩 전부(지난번에 고른 나라들): 앱을 열 때 '전체 국가' 목록에도 합치려고 쓴다.
   async function cached() {
     const C = window.RamenCategories, out = {};
-    if (!C || !C.packsAll) return out;
+    if (!C || !C.packsAll || !Object.keys(meta()).length) return out;
     for (const rec of await C.packsAll()) if (rec && rec.ver === PACK_VER && KO[rec.key]) out[KO[rec.key]] = rec.items || [];
     return out;
   }

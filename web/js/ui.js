@@ -108,6 +108,8 @@
       ${H.worldPanel ? `<div class="sd-sec">${esc(T("영속 DB 자동 진화 현황"))}</div>${H.worldPanel()}` : ""}
       <div class="sd-sec">${esc(T("데이터 관리"))}</div>
       ${H.dataPanel ? H.dataPanel() : ""}
+      <p class="upd-st" style="margin:10px 0 2px;line-height:1.5">${esc(window.RamenWorld && window.RamenWorld.countLine ? window.RamenWorld.countLine() : "")}</p>
+      <p class="upd-st" style="margin:2px 0 8px;line-height:1.5">Powered by Open Food Facts (ODbL)<br>${esc(T("영양 정보는 참고용이며 실제 섭취 전 제품 포장지를 확인하세요"))}</p>
       <button type="button" class="sd-ver" id="sd-health" aria-haspopup="dialog">${esc(H.versionLine())}</button>`;
   }
   function paintSide() {

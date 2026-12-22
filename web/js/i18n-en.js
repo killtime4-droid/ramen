@@ -603,3 +603,7 @@ Object.assign(window.RAMEN_EN = window.RAMEN_EN || {}, {
 Object.assign(window.RAMEN_EN = window.RAMEN_EN || {}, {
   "{c} 푸드 데이터를 불러오는 중…": "Loading {c} food data…", "{c} 데이터를 불러오지 못했습니다. 인터넷 연결을 확인해 주세요.": "Could not load {c} data. Please check your connection.", "국가 데이터 팩": "Country data pack",
 });
+
+Object.assign(window.RAMEN_EN = window.RAMEN_EN || {}, {
+  "영양 정보는 참고용이며 실제 섭취 전 제품 포장지를 확인하세요": "Nutrition info is for reference only. Please check the product package before eating.", "국가별 보유": "Items by country", "건": " items",
+});
