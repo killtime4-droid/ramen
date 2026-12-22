@@ -594,3 +594,8 @@ Object.assign(window.RAMEN_EN = window.RAMEN_EN || {}, {
   "오프라인 일시정지": "Paused (offline)", "{c} · {g} 보충 중": "Filling {c} · {g}", "신규·수정본 확인 중": "Checking new & updated items", "서버가 바빠 잠시 쉬는 중": "Server busy · resting a moment", "대기 중": "Idle",
   "보충 {f}건 · 신규 {a}건 · 수정 {u}건": "Filled {f} · new {a} · updated {u}", "세계 푸드 자동 진화": "World food auto-evolve",
 });
+
+Object.assign(window.RAMEN_EN = window.RAMEN_EN || {}, {
+  "응답 형식 오류": "Bad response format", "시간 초과": "Timed out", "연결 실패": "Connection failed", "마지막 실패": "Last failure", "최근 수집 로그": "Recent fetch log",
+  "세계 푸드 수집 로그": "World food fetch log", "내용량 정보가 없어 100g당 값 그대로": "No package size listed; values are per 100 g",
+});

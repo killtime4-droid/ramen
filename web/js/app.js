@@ -18,9 +18,9 @@ const STORE = {
   aiUse: "ramen-ai-use",       // { day, count } 이 휴대폰의 하루 AI 호출 수
 };
 // 앱 버전: version.json 과 다르면 묵은 캐시를 버리고 새로 받는다. 배포할 때 version.json·sw.js 와 같이 올린다.
-const APP_VERSION = "2027.01.14-gen26";
+const APP_VERSION = "2027.01.15-gen27";
 // sw.js 의 CACHE 번호와 같게 올린다. 드로어 하단에 v4.0 처럼 보인다.
-const CACHE_NO = 54;
+const CACHE_NO = 55;
 const CFG = window.RAMEN_CONFIG || {};
 // 기기 지역: 첫 실행에서만 감지해 저장하고, 국가별 1일 나트륨 기준을 엔진에 연결한다(사용자가 바꾼 값이 항상 우선).
 const Region = window.RamenRegion || null;
@@ -480,8 +480,8 @@ async function evoFill(country, group) {
   state.offMeta = state.offMeta || {};
   const meta = state.offMeta[key], page = meta ? meta.page + 1 : 1;
   let list;
-  try { list = await window.RamenSources.searchOFFCategory(group, country, page, state.items.map((i) => i.name), null, { max: 50, reqs: 2, size: 50 }); } catch (_) { return { n: 0, failed: true }; }
-  if (!list.length && list.failed) return { n: 0, failed: true };
+  try { list = await window.RamenSources.searchOFFCategory(group, country, page, state.items.map((i) => i.name), null, { max: 50, reqs: 2, size: 50 }); } catch (e) { return { n: 0, failed: true, reason: (e && (e.reason || e.message)) || "" }; }
+  if (!list.length && list.failed) return { n: 0, failed: true, reason: list.reason || "" };
   const next = { key, page, n: ((meta && meta.n) || 0) + list.length };
   state.offMeta[key] = next;
   await C2.listPut(next);

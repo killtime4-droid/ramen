@@ -45,7 +45,7 @@
         let newest = per.maxT, got = 0;
         for (let page = 1; page <= 2; page += 1) {
           const r = await S.worldPage(country, page, 30);
-          if (!r.ok) { res.fail += 1; break; }
+          if (!r.ok) { res.fail += 1; lastError = { at: Date.now(), text: `${host.tv(country)} · ${T("신규·수정본 확인 중")} · ${r.reason || T("연결 실패")}` }; break; }
           res.ok += 1;
           let fresh = 0;
           for (const it of r.items) {
@@ -79,6 +79,7 @@
 
   /* ---------- 영속 자가 확장 엔진 ---------- */
   let state = { kind: "idle", country: "", group: "" };
+  let lastError = { at: 0, text: "" };   // 마지막 실패 이유(HTTP 코드·시간 초과·연결 실패)를 숨기지 않고 상태 줄에 보여 준다
   let steps = 0, consecFail = 0, pauseUntil = 0, priority = "", timer = null, started = false, inStep = false;
   const bad = {};   // "나라|식품군" → 다시 시도해도 되는 시각
   const setState = (kind, country, group) => { state = { kind, country: country || "", group: group || "" }; notify(); };
@@ -127,7 +128,7 @@
     let r = { n: 0, failed: true };
     try { r = await host.fill(cell.country, cell.group); } catch (_) { r = { n: 0, failed: true }; }
     const key = `${cell.group}|${cell.country}`;
-    if (r.failed) { bad[key] = Date.now() + 10 * 60000; consecFail += 1; if (consecFail >= 3) { pauseUntil = Date.now() + 15 * 60000; consecFail = 0; setState("paused-busy"); } }
+    if (r.failed) { lastError = { at: Date.now(), text: `${host.tv(cell.country)} · ${T(host.label(cell.group))} · ${r.reason || T("연결 실패")}` }; bad[key] = Date.now() + 10 * 60000; consecFail += 1; if (consecFail >= 3) { pauseUntil = Date.now() + 15 * 60000; consecFail = 0; setState("paused-busy"); } }
     else { consecFail = 0; if (!r.n) bad[key] = Date.now() + 6 * 3600000; }   // 더 받을 게 없는 칸은 한참 뒤에 다시
     try { await host.clean(); } catch (_) { /* 정화는 덤 */ }
     inStep = false;
@@ -188,7 +189,8 @@
     if (navigator.onLine === false || state.kind === "paused-offline") return T("오프라인 일시정지");
     if (state.kind === "filling") return T("{c} · {g} 보충 중", { c: host.tv(state.country), g: T(host.label(state.group)) });
     if (state.kind === "evolving") return T("신규·수정본 확인 중");
-    if (state.kind === "paused-busy" || Date.now() < pauseUntil) return T("서버가 바빠 잠시 쉬는 중");
+    if (state.kind === "paused-busy" || Date.now() < pauseUntil) return `${T("서버가 바빠 잠시 쉬는 중")}${lastError.text ? ` (${lastError.text})` : ""}`;
+    if (lastError.at && Date.now() - lastError.at < 15 * 60000) return `${T("대기 중")} · ${T("마지막 실패")}: ${lastError.text}`;
     return T("대기 중");
   }
 
@@ -218,6 +220,15 @@
     for (const it of host.items()) per[it.country] = (per[it.country] || 0) + 1;
     return per;
   }
+  // 최근 수집 요청 3건: 나라/식품군 · HTTP 상태 · 받은 건수 → 통과 건수 (거른 이유)
+  function logLines() {
+    const S = window.RamenSources, d = (S && S.diag) || [];
+    if (!d.length) return " · -";
+    return d.slice(0, 3).map((e) => {
+      const drop = e.drop ? Object.entries(e.drop).filter(([, n]) => n).map(([k, n]) => `${k} ${n}`).join(", ") : "";
+      return `<br>${esc(`${host.tv(e.country || "")} ${e.want || ""} · ${e.err ? e.err : `HTTP ${e.status} · ${e.raw} → ${e.kept}`}${drop ? ` (${drop})` : ""}`)}`;
+    }).join("");
+  }
   function panel(idp) {
     const s = load(), c = counts(), total = host.items().length, world = host.fetched().length;
     const lines = Object.entries(c).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${esc(host.tv(k))} ${n.toLocaleString("en-US")}`).join(" · ");
@@ -225,6 +236,7 @@
       <div class="kv"><span>${esc(T("총 보유 푸드"))}</span><b>${esc(T("{n}건 (내장·내 DB {a} + 세계 푸드 {w})", { n: total.toLocaleString("en-US"), a: (total - world).toLocaleString("en-US"), w: world.toLocaleString("en-US") }))}</b></div>
       <p class="upd-st">${esc(T("국가별"))} · ${lines || "-"}</p>
       <div class="kv"><span>${esc(T("자동 수급 상태"))}</span><b id="${idp}-state">${esc(statusText())}</b></div>
+      <p class="upd-st">${esc(T("최근 수집 로그"))}${logLines()}</p>
       <p class="upd-st" id="${idp}-st">${esc(T("마지막 자동 업데이트: {t}", { t: ago(s.lastSyncAt) }))}${s.added || s.updated ? ` · ${esc(T("누적 신규 {a}건 · 수정 {u}건", { a: s.added, u: s.updated }))}` : ""}</p>
       <button type="button" class="ghost block upd-go" id="${idp}-go">${esc(T("지금 한 사이클 실행"))}</button>
       <p class="upd-sum" id="${idp}-sum" aria-live="polite"></p>

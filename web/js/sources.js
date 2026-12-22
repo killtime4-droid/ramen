@@ -65,6 +65,25 @@
       await new Promise((r) => setTimeout(r, Math.min(5000, 60000 - (now - hits[0]) + 50)));
     }
   }
+  /* ---------- 수집 진단: 요청 주소 · HTTP 상태 · 받은 건수 · 거른 건수 · 오류 이유 (자가 진단 시트·콘솔) ---------- */
+  const diag = [];
+  function logReq(e) {
+    diag.unshift(Object.assign({ t: Date.now() }, e));
+    if (diag.length > 40) diag.length = 40;
+    try { console.info("[FoodScan OFF]", `HTTP ${e.status || "-"}`, `받음 ${e.raw == null ? "-" : e.raw}`, `통과 ${e.kept == null ? "-" : e.kept}`, e.drop ? JSON.stringify(e.drop) : "", e.err || "", e.url); } catch (_) { /* 무시 */ }
+  }
+  // 한 번의 호출: JSON 을 받아 오거나, 실패 이유(HTTP 코드 · 시간 초과 · 연결 실패 · 형식 오류)를 숨기지 않고 돌려준다.
+  async function getJson(url, ms) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), ms || 10000);
+    try {
+      const res = await fetch(url, { signal: controller.signal });
+      if (!res.ok) return { data: null, status: res.status, err: `HTTP ${res.status}` };
+      try { return { data: await res.json(), status: res.status, err: "" }; } catch (_) { return { data: null, status: res.status, err: T("응답 형식 오류") }; }
+    } catch (e) {
+      return { data: null, status: 0, err: e && e.name === "AbortError" ? T("시간 초과") : T("연결 실패") };
+    } finally { clearTimeout(timer); }
+  }
   // 열량·나트륨·당류·단백질이 모두 비어 있는 껍데기 데이터는 받지 않는다
   const hasData = (d) => d.kcal != null || d.na != null || d.sugar != null || d.pro != null;
   async function searchOFFCategory(want, country, page, known, onProgress, lim) {
@@ -74,7 +93,7 @@
     const jobs = ((C && C.OFF_TAGS[want]) || []).map((tag) => ({ tag })).concat(((C && C.OFF_WORDS[want]) || []).map((word) => ({ word })));
     const seen = new Set(known || []);
     const out = [];
-    let ok = 0, fail = 0, reqs = 0;
+    let ok = 0, fail = 0, reqs = 0, lastErr = "";
     const started = performance.now();
     for (const job of jobs) {
       if (out.length >= (lim.max || 60) || reqs >= (lim.reqs || 4) || performance.now() - started > 40000) break;   // 한 번에 최대 4회 요청·약 25개
@@ -85,34 +104,33 @@
         : `${base}/cgi/search.pl?search_terms=${encodeURIComponent(job.word)}&search_simple=1&action=process&json=1&page_size=${lim.size || 50}&page=${page || 1}&fields=${OFF_FIELDS}${ctag ? `&tagtype_0=countries&tag_contains_0=contains&tag_0=${ctag}` : ""}`;
       await politely();
       reqs += 1;
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 9000);
-      let data = null;
-      try {
-        const res = await fetch(url, { signal: controller.signal });
-        if (res.ok) data = await res.json();
-      } catch (_) { data = null; } finally { clearTimeout(timer); }
-      if (!data) { fail += 1; await new Promise((r) => setTimeout(r, 500)); continue; }   // 무료 서버가 바쁠 때(503)는 건너뛰고 다음 검색으로
+      const r = await getJson(url, 9000), data = r.data;
+      const drop = { 이름없음: 0, 영양값없음: 0, 국가불일치: 0, 분류제외: 0, 중복: 0 }, before = out.length;
+      if (!data) { fail += 1; lastErr = r.err; logReq({ url, status: r.status, err: r.err, want, country }); await new Promise((r2) => setTimeout(r2, 500)); continue; }   // 무료 서버가 바쁠 때(503)는 건너뛰고 다음 검색으로
       ok += 1;
       for (const p of data.products || []) {
         const conv = offToDraft(p), d = conv.draft;
-        if (!d.name || !hasData(d) || !ownCountry(p, country)) continue;
+        if (!d.name) { drop.이름없음 += 1; continue; }
+        if (!hasData(d)) { drop.영양값없음 += 1; continue; }
+        if (!ownCountry(p, country)) { drop.국가불일치 += 1; continue; }
         // 태그 검색은 그 태그가 식품군을 정해 주므로 받되(술·라면으로 읽힌 것만 제외), 검색어 검색은 분류가 정확히 맞을 때만 받는다.
-        if (job.tag ? (d.cat === "alcohol" && want !== "alcohol") || (d.cat === "ramen" && want !== "ramen") : d.cat !== want) continue;
+        if (job.tag ? (d.cat === "alcohol" && want !== "alcohol") || (d.cat === "ramen" && want !== "ramen") : d.cat !== want) { drop.분류제외 += 1; continue; }
         let name = d.name;
         if (d.weight && !/\(\s*\d/.test(name)) name = `${name} (${Math.round(d.weight)}g)`;
         if (seen.has(name) && d.brand) name = `${name} · ${d.brand}`;
-        if (seen.has(name)) continue;
+        if (seen.has(name)) { drop.중복 += 1; continue; }
         seen.add(name);
         out.push(Object.assign({}, d, { name, cat: want, country: ownCountry(p, country), form: "봉지라면", source: "off", barcode: String(p.code || ""), fetched: true, saved_at: new Date().toISOString(), basis: conv.basis }));
       }
-      await new Promise((r) => setTimeout(r, 400));   // 무료 서버 예의
+      logReq({ url, status: r.status, raw: (data.products || []).length, kept: out.length - before, drop, want, country });
+      await new Promise((r2) => setTimeout(r2, 400));   // 무료 서버 예의
     }
-    if (!ok && fail) throw new Error(T("오픈푸드DB에 연결하지 못했습니다. 잠시 뒤 다시 시도해 주세요."));
+    if (!ok && fail) { const e = new Error(`${T("오픈푸드DB에 연결하지 못했습니다. 잠시 뒤 다시 시도해 주세요.")} (${lastErr})`); e.reason = lastErr; throw e; }
     // 같은 나라(바코드 앞자리·표기 국가)로 확인되는 제품을 먼저 둔다 → 상한을 넘으면 타국가 데이터부터 잘린다
     out.sort((a, b) => (b.country === country) - (a.country === country));
     if (out.length > (lim.max || 60)) out.length = lim.max || 60;
     out.failed = fail;   // 일부 요청이 실패(서버 혼잡)했는지: 결과가 비었어도 '진짜 없음'이 아닐 수 있다
+    out.reason = lastErr;
     return out;
   }
 
@@ -123,9 +141,12 @@
   function ownCountry(p, hint) {
     const F = window.RamenFuzzy;
     const byCode = F && F.countryFromBarcode ? F.countryFromBarcode(p.code) : "";
-    if (byCode && COUNTRY_KO_SET.has(byCode)) return byCode;   // 바코드 앞자리가 가장 정확하다
+    const code = byCode && COUNTRY_KO_SET.has(byCode) ? byCode : "";
     const tags = (p.countries_tags || []).map((c) => COUNTRY_KO[String(c).replace(/^en:/, "")]).filter(Boolean);
-    if (tags.length) return hint && tags.includes(hint) ? hint : tags[0];
+    // 조회한 나라: 바코드 국가코드 '또는' 판매 국가 표기 중 하나만 맞아도 그 나라 제품으로 본다(OR)
+    if (hint && (code === hint || tags.includes(hint))) return hint;
+    if (code) return code;   // 그 밖에는 바코드 앞자리가 가장 정확하다
+    if (tags.length) return tags[0];
     // 표기 국가가 아예 없을 때만 조회한 나라로 본다. 지원하지 않는 나라로만 표기됐으면 빈 값(받지 않음).
     return (p.countries_tags || []).length ? "" : (hint || "");
   }
@@ -147,33 +168,29 @@
     if (!tag) return { items: [], ok: false };
     await politely();
     const url = `https://world.openfoodfacts.org/api/v2/search?countries_tags=en:${tag}&sort_by=last_modified_t&fields=${OFF_FIELDS}&page_size=${size || 30}&page=${page || 1}`;
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 10000);
-    let data = null;
-    try { const res = await fetch(url, { signal: controller.signal }); if (res.ok) data = await res.json(); } catch (_) { data = null; } finally { clearTimeout(timer); }
-    if (!data) return { items: [], ok: false };
+    const r = await getJson(url, 10000), data = r.data;
+    if (!data) { logReq({ url, status: r.status, err: r.err, want: "최신", country }); return { items: [], ok: false, reason: r.err }; }
     const items = [];
     for (const p of data.products || []) { const it = productToItem(p, country, new Set()); if (it && it.barcode) items.push(it); }
+    logReq({ url, status: r.status, raw: (data.products || []).length, kept: items.length, want: "최신", country });
     return { items, ok: true, maxT: Math.max(0, ...(data.products || []).map((p) => Number(p.last_modified_t) || 0)), count: (data.products || []).length };
   }
   // 이름 검색(한글·영문·브랜드): 현재 국가 먼저, 비면 전 세계로 한 번 더. 무료 호출 제한 때문에 요청은 최대 2회.
   async function searchOFFText(term, country, page, known) {
     const C = Cat(), ctag = (C && C.COUNTRY_TAG[country]) || "";
     const seen = new Set(known || []), out = [];
-    let ok = 0, fail = 0;
+    let ok = 0, fail = 0, lastErr = "";
     for (const tag of ctag ? [ctag, ""] : [""]) {
       if (tag === "" && ctag && (out.length || page > 1)) break;   // 국가 결과가 있으면(또는 다음 쪽이면) 전 세계 재검색은 하지 않는다
       await politely();
       const url = `https://world.openfoodfacts.org/cgi/search.pl?search_terms=${encodeURIComponent(term)}&search_simple=1&action=process&json=1&page_size=25&page=${page || 1}&fields=${OFF_FIELDS}${tag ? `&tagtype_0=countries&tag_contains_0=contains&tag_0=${tag}` : ""}`;
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 10000);
-      let data = null;
-      try { const res = await fetch(url, { signal: controller.signal }); if (res.ok) data = await res.json(); } catch (_) { data = null; } finally { clearTimeout(timer); }
-      if (!data) { fail += 1; continue; }
+      const r = await getJson(url, 10000), data = r.data, before = out.length;
+      if (!data) { fail += 1; lastErr = r.err; logReq({ url, status: r.status, err: r.err, want: "검색", country }); continue; }
       ok += 1;
       for (const p of data.products || []) { const it = productToItem(p, country, seen); if (it) out.push(it); }
+      logReq({ url, status: r.status, raw: (data.products || []).length, kept: out.length - before, want: "검색", country });
     }
-    if (!ok && fail) throw new Error(T("오픈푸드DB에 연결하지 못했습니다. 잠시 뒤 다시 시도해 주세요."));
+    if (!ok && fail) { const e = new Error(`${T("오픈푸드DB에 연결하지 못했습니다. 잠시 뒤 다시 시도해 주세요.")} (${lastErr})`); e.reason = lastErr; throw e; }
     out.failed = fail;
     return out;
   }
@@ -197,19 +214,25 @@
     const n = p.nutriments || {};
     const name = (p.product_name_ko || p.product_name || p.generic_name || "").trim();
     const brand = String(p.brands || "").split(",")[0].trim();
+    const cats = Array.isArray(p.categories_tags) ? p.categories_tags.slice(0, 40) : [];
+    const cat = Cat() ? Cat().classify({ name: `${name} ${p.quantity || ""}`, brand, tags: cats, text: "" }) : "ramen";
     const serving = Number(p.serving_quantity) || 0;
     const quantity = Number(p.product_quantity) || 0;
     // 라면은 보통 1봉지가 1개 총량이다. 1회 제공량이 포장 총량보다 많이 작으면(예: 1/2봉지) 총량을 쓴다.
     // 묶음 상품(600g 같은)은 1회 제공량을 쓰고, 둘 다 없으면 무게를 비워 사용자가 고치게 한다.
     const single = quantity > 0 && quantity <= 300;
     const weight = serving && (!single || serving >= quantity * 0.8) ? serving : (single ? quantity : serving);
+    // 내용량(quantity)이 비어 있는 제품이 많다(특히 프랑스·유럽). 라면이 아닌 식품은 100g당 값을 그대로 쓰고(내용량 100g 가정) 껍데기로 버리지 않는다.
+    const has100 = ["energy-kcal", "energy", "sugars", "sodium", "salt", "proteins", "fat", "carbohydrates"].some((k) => n[`${k}_100g`] != null);
+    const assumed = !weight && cat !== "ramen" && has100;
+    const w100 = weight || (assumed ? 100 : 0);
     const pick = (key, toMg) => {
       const per = n[`${key}_serving`];
-      const per100 = n[`${key}_100g`];
+      const per100 = n[`${key}_100g`] != null ? n[`${key}_100g`] : (p.nutrition_data_per === "100g" ? n[key] : undefined);
       let value = null;
       // 100g 값이 기준(OFF 의 _serving 은 이 값에서 계산되거나 입력이 어긋난 경우가 있다). 총량을 알면 총량으로 환산한다.
-      if (per100 != null && weight) value = Number(per100) * weight / 100;
-      else if (per != null && serving && weight) value = Number(per) * weight / serving;
+      if (per100 != null && w100) value = Number(per100) * w100 / 100;
+      else if (per != null && serving && w100) value = Number(per) * w100 / serving;
       else if (per != null) value = Number(per);
       if (value == null || !Number.isFinite(value)) return null;
       return toMg ? Math.round(value * 1000) : round1(value);
@@ -225,7 +248,7 @@
       if (salt != null) na = Math.round(salt / 2.5);
     }
     const nutrition = {
-      weight: weight || null, kcal: kcal == null ? null : Math.round(kcal), na,
+      weight: w100 || null, kcal: kcal == null ? null : Math.round(kcal), na,
       carbo: pick("carbohydrates"), sugar: pick("sugars"), fat: pick("fat"), sat_fat: pick("saturated-fat"),
       trans: pick("trans-fat"), chol: pick("cholesterol", true), pro: pick("proteins"), fiber: pick("fiber"),
     };
@@ -236,15 +259,14 @@
     if (nutrition.kcal != null && (nutrition.kcal < 100 || nutrition.kcal > 1200)) warns.push(T("열량 {n}kcal", { n: nutrition.kcal }));
     const per100Raw = n["energy-kcal_100g"], perRaw = n["energy-kcal_serving"];
     if (weight && Math.abs(weight - 100) > 15 && per100Raw != null && perRaw != null && Math.abs(Number(per100Raw) - Number(perRaw)) < 1 && serving) warns.push(T("1회 제공량 값이 100g 값과 같음"));
-    if (!weight) warns.push(T("총 무게를 몰라 환산하지 못함"));
+    if (!w100) warns.push(T("총 무게를 몰라 환산하지 못함"));
     const warn = warns.length ? T("확인 필요 · {w} · 포장의 영양정보와 비교해 주세요", { w: warns.join(", ") }) : "";
     const basis = !hasNumbers ? (!weight && (n["energy-kcal_100g"] != null || n["sodium_100g"] != null) ? T("총 무게를 몰라 환산하지 못함") : T("영양성분이 등록되어 있지 않음"))
       : weight ? T("100g당 값을 내용량 {g}g으로 환산", { g: weight })
+      : assumed ? T("내용량 정보가 없어 100g당 값 그대로")
       : T("기준 무게를 몰라 100g/1회 값 그대로");
     // 제품 사진(앞면): 작은 것 우선, 없으면 큰 것. https 만 쓴다.
     // 카테고리(과자·죽·캔·주류·라면): OFF 분류 태그 + 제품명 키워드. 주류는 도수·용량도 함께 가져온다.
-    const cats = Array.isArray(p.categories_tags) ? p.categories_tags.slice(0, 40) : [];
-    const cat = Cat() ? Cat().classify({ name: `${name} ${p.quantity || ""}`, brand, tags: cats, text: "" }) : "ramen";
     const abvRaw = Number(n.alcohol_100g != null ? n.alcohol_100g : n.alcohol);
     const volMl = (() => { const m = String(p.quantity || "").match(/(\d+(?:[.,]\d+)?)\s*(ml|cl|l)\b/i); if (!m) return 0; const x = Number(m[1].replace(",", ".")); return /^cl$/i.test(m[2]) ? x * 10 : /^l$/i.test(m[2]) ? x * 1000 : x; })();
     const image = [p.image_front_small_url, p.image_front_url, p.image_small_url, p.image_url].find((u) => typeof u === "string" && /^https:\/\//.test(u)) || "";
@@ -842,5 +864,5 @@
     return Object.keys(learned.aliases || {}).length + suf + Object.keys(learned.decimal || {}).length;
   }
 
-  window.RamenSources = { lookupOFF, searchOFFCategory, searchOFFText, lookupItemByBarcode, worldPage, ownCountry, offToDraft, recognize, parseNutrition, normalize, loadTesseract, learnFromCorrection, learnedCount, emptyLearned, listRules, forgetRule, mergeLearned };
+  window.RamenSources = { lookupOFF, searchOFFCategory, searchOFFText, lookupItemByBarcode, worldPage, ownCountry, diag, offToDraft, recognize, parseNutrition, normalize, loadTesseract, learnFromCorrection, learnedCount, emptyLearned, listRules, forgetRule, mergeLearned };
 })();
