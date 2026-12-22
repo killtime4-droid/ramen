@@ -1108,3 +1108,9 @@ button.src.cat.mcat { display: inline-block; width: auto; min-height: 0; margin:
 .srcinfo span { white-space: normal; overflow-wrap: anywhere; }
 .wsync .kv b { font-weight: 400; text-align: right; max-width: 60%; overflow-wrap: anywhere; }
 .wsync .upd-st { overflow-wrap: anywhere; }
+
+/* ---------- 360px: 필터 칩 끝이 잘리지 않게(끝 여백) · 정렬 드롭다운 폭 ---------- */
+.qchips { padding-right: 18px; scroll-padding-right: 18px; }
+.qchips::after { content: ""; flex: none; width: 2px; }
+.filterbar { grid-template-columns: 0.95fr 0.8fr 1.25fr; }
+.filterbar select { text-overflow: clip; }

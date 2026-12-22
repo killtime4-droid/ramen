@@ -12,8 +12,8 @@
   const TAG_RE = {
     alcohol: T_("beers?|wines?|alcoholic-beverages|spirits|liquors?|sake|soju|whisk(?:e)?ys?|vodkas?|rums?|gins?|ciders?|hard-seltzers?|cocktails?"),
     ramen: T_("instant-noodles?|instant-ramen|noodle-soups?|cup-noodles?|ramen|ramyeon|pot-noodles?|noodles?|pastas?"),
-    dairy: T_("dairies|milks?|yogh?urts?|cheeses?|butters?|creams?|dairy-drinks?|fermented-milks?|ice-creams?"),
-    drink: T_("beverages|sodas?|soft-drinks?|carbonated-drinks?|energy-drinks?|coffees?|iced-coffees?|colas?|juices?|waters?|teas?|plant-based-beverages|sports-drinks?|smoothies"),
+    dairy: T_("dairies|milks?|yogh?urts?|cheeses?|butters?|creams?|dairy-drinks?|fermented-milks?|ice-creams?|plant-based-milks?|soy-milks?|soya-milks?|oat-milks?|almond-milks?|dairy-desserts?|flavou?red-milks?"),
+    drink: T_("beverages|sodas?|soft-drinks?|carbonated-drinks?|energy-drinks?|coffees?|iced-coffees?|coffee-drinks?|ready-to-drink-coffees?|lattes?|cappuccinos?|colas?|juices?|fruit-juices?|fruit-based-beverages|vegetable-juices?|nectars?|waters?|mineral-waters?|spring-waters?|sparkling-waters?|teas?|iced-teas?|green-teas?|tea-based-beverages|plant-based-beverages|sports-drinks?|isotonic-drinks?|smoothies|lemonades?|non-alcoholic-beverages|unsweetened-beverages|sweetened-beverages|artificially-sweetened-beverages|sodas-with-sugar|diet-sodas?|kombuchas?|cocoa-beverages"),
     canned: T_("canned-[a-z-]+|tunas?|luncheon-meats?|spam|sardines?|mackerels?|sausages?|hams?|processed-meats?|meat-based-products|canned-foods?"),
     porridge: T_("porridges?|congee|rice-porridges?|retort|ready-meals?|instant-rice|cooked-rice|instant-soups?|soups?|meals?|lunch-boxes|sandwiches|dumplings"),
     sauce: T_("sauces?|condiments?|ketchups?|mayonnaises?|soy-sauces?|pastes?|seasonings?|spices?|dressings?|vinegars?|gochujang|jams?|spreads?"),
@@ -23,15 +23,17 @@
   const WORD_RE = {
     alcohol: /맥주|소주|와인|막걸리|양주|위스키|보드카|하이볼|사케|청주|칵테일|럼(?![가-힣])|\bbeer\b|\bwine\b|\bsoju\b|whisk(?:e)?y|vodka|highball|\bsake\b|ビール|ワイン|酒|啤酒|葡萄酒/i,
     ramen: /라면|라멘|면류|짬뽕|우동|짜장면|짜파게티|국수|파스타|ramyun|ramyeon|ramen|instant noodle|cup noodle|noodles?\b|pasta|ラーメン|拉面|拉麵|方便面|mì\b|mie\b|mì gói/i,
-    dairy: /우유|요거트|요구르트|치즈|버터|크림|아이스크림|두유|\bmilk\b|yogh?urt|cheese|butter|ice cream|ヨーグルト|牛乳/i,
-    drink: /음료|녹차|홍차|보리차|탄산|콜라|사이다|커피|주스|에너지|이온|스무디|\bsoda\b|\bcola\b|coffee|juice|energy drink|beverage|\btea\b|drink|water\b|缶コーヒー|饮料/i,
+    dairy: /우유|요거트|요구르트|요플레|치즈|버터|크림|아이스크림|두유|케피어|연유|\bmilk\b|yogh?urt|kefir|cheese|butter|cream\b|ice cream|soy ?milk|oat ?milk|ヨーグルト|牛乳|酸奶/i,
+    drink: /음료|녹차|홍차|보리차|옥수수차|둥굴레차|헛개|탄산|콜라|사이다|환타|스프라이트|커피|라떼|아메리카노|카푸치노|모카|에스프레소|프라푸치노|주스|에이드|스무디|식혜|수정과|이온|에너지|박카스|탄산수|생수|\bsoda\b|\bcola\b|coffee|latte|americano|cappuccino|mocha|espresso|juice|lemonade|energy drink|beverage|\btea\b|drink|water\b|sparkling|smoothie|缶コーヒー|饮料|ジュース|お茶/i,
     canned: /통조림|참치|스팸|런천|꽁치|소시지|햄(?![가-힣])|\bcanned\b|\btuna\b|\bspam\b|sausage|\bham\b|sardine|缶詰|罐头/i,
     porridge: /죽(?![가-힣])|전복죽|호박죽|누룽지|즉석밥|햇반|레토르트|간편식|도시락|김밥|샌드위치|만두|덮밥|porridge|congee|retort|ready meal|lunch box|sandwich|dumpling|お粥|粥|弁当/i,
     sauce: /소스|양념|고추장|된장|간장|케첩|마요네즈|드레싱|식초|잼|\bsauce\b|ketchup|mayonnaise|dressing|seasoning|paste\b|vinegar|ソース|醤油|酱/i,
     bakery: /빵(?![가-힣])|케이크|파이|도넛|머핀|크루아상|베이글|bread|cake|croissant|donut|muffin|bagel|bakery|pastr|パン\b|面包/i,
     snack: /과자|스낵|칩(?![가-힣])|깡(?![가-힣])|과자|쿠키|비스킷|비스켓|초콜릿|초코|사탕|젤리|디저트|크래커|웨하스|견과|snack|chips?\b|cookie|biscuit|chocolate|candy|cracker|wafer|dessert|nuts?\b|スナック|お菓子|饼干|零食/i,
   };
+  // 태그는 '유제품'이 음료보다 먼저(우유에도 beverages 태그가 붙는다), 글자는 '음료'가 먼저(커피우유·라떼는 음료).
   const ORDER = ["alcohol", "ramen", "dairy", "drink", "canned", "porridge", "sauce", "bakery", "snack"];
+  const WORD_ORDER = ["alcohol", "ramen", "drink", "dairy", "canned", "porridge", "sauce", "bakery", "snack"];
   // fallback: 근거가 없을 때의 결과. 새 등록·불러오기는 "other", 옛 저장분(분류 없음)은 라면 앱 시절처럼 "ramen".
   function classify(input, fallback) {
     if (!input) return fallback || "other";
@@ -39,7 +41,7 @@
     const tags = (Array.isArray(input.tags) ? input.tags : []).map((x) => String(x).toLowerCase());
     for (const c of ORDER) if (tags.some((x) => TAG_RE[c].test(x))) return c;
     const text = `${input.name || ""} ${input.brand || ""} ${input.text || ""}`;
-    for (const c of ORDER) if (WORD_RE[c].test(text)) return c;
+    for (const c of WORD_ORDER) if (WORD_RE[c].test(text)) return c;
     return fallback || "other";
   }
   // 저장된 cat 값을 현재 식품군으로 풀어 준다(옛 "can" → 음료/통조림).
@@ -79,16 +81,16 @@
 
   /* ---------- 목록 화면 규칙 (식품군을 골랐을 때의 형태 필터·정렬·요약·열) ---------- */
   const LIST = {
-    ramen: { forms: [], sorts: [["na", "나트륨 낮은순"], ["kcal", "열량 낮은순"], ["name", "이름순"], ["score", "점수 높은순"]], low: "저나트륨", sum: ["na", "kcal"], cols: ["kcal", "na"] },
-    snack: { forms: [], sorts: [["sugar", "당류 낮은순"], ["kcal", "열량 낮은순"], ["name", "이름순"], ["score", "점수 높은순"]], low: "저당", sum: ["sugar", "kcal"], cols: ["sugar", "kcal"] },
-    bakery: { forms: [], sorts: [["sugar", "당류 낮은순"], ["kcal", "열량 낮은순"], ["name", "이름순"], ["score", "점수 높은순"]], low: "저당", sum: ["sugar", "kcal"], cols: ["sugar", "kcal"] },
-    drink: { forms: [], sorts: [["sugar", "당류 낮은순"], ["kcal", "열량 낮은순"], ["name", "이름순"], ["score", "점수 높은순"]], low: "저당", sum: ["sugar", "kcal"], cols: ["sugar", "kcal"] },
-    dairy: { forms: [], sorts: [["sugar", "당류 낮은순"], ["kcal", "열량 낮은순"], ["name", "이름순"], ["score", "점수 높은순"]], low: "저당", sum: ["sugar", "kcal"], cols: ["sugar", "kcal"] },
-    porridge: { forms: [["cup", "컵"], ["pouch", "파우치"]], sorts: [["na", "나트륨 낮은순"], ["kcal", "열량 낮은순"], ["name", "이름순"], ["score", "점수 높은순"]], low: "저나트륨", sum: ["na", "kcal"], cols: ["kcal", "na"] },
-    canned: { forms: [], sorts: [["na", "나트륨 낮은순"], ["kcal", "열량 낮은순"], ["name", "이름순"], ["score", "점수 높은순"]], low: "저나트륨", sum: ["na", "kcal"], cols: ["kcal", "na"] },
-    sauce: { forms: [], sorts: [["na", "나트륨 낮은순"], ["sugar", "당류 낮은순"], ["name", "이름순"], ["score", "점수 높은순"]], low: "저나트륨", sum: ["na", "sugar"], cols: ["na", "sugar"] },
-    alcohol: { forms: [], sorts: [["abv", "도수 낮은순"], ["vol", "용량 작은순"], ["name", "이름순"], ["score", "점수 높은순"]], low: "저도수", sum: ["abv", "count"], cols: ["abv", "vol"] },
-    other: { forms: [], sorts: [["kcal", "열량 낮은순"], ["na", "나트륨 낮은순"], ["name", "이름순"], ["score", "점수 높은순"]], low: "저나트륨", sum: ["kcal", "na"], cols: ["kcal", "na"] },
+    ramen: { forms: [], sorts: [["na", "나트륨순"], ["kcal", "열량순"], ["name", "이름순"], ["score", "점수순"]], low: "저나트륨", sum: ["na", "kcal"], cols: ["kcal", "na"] },
+    snack: { forms: [], sorts: [["sugar", "당류순"], ["kcal", "열량순"], ["name", "이름순"], ["score", "점수순"]], low: "저당", sum: ["sugar", "kcal"], cols: ["sugar", "kcal"] },
+    bakery: { forms: [], sorts: [["sugar", "당류순"], ["kcal", "열량순"], ["name", "이름순"], ["score", "점수순"]], low: "저당", sum: ["sugar", "kcal"], cols: ["sugar", "kcal"] },
+    drink: { forms: [], sorts: [["sugar", "당류순"], ["kcal", "열량순"], ["name", "이름순"], ["score", "점수순"]], low: "저당", sum: ["sugar", "kcal"], cols: ["sugar", "kcal"] },
+    dairy: { forms: [], sorts: [["sugar", "당류순"], ["kcal", "열량순"], ["name", "이름순"], ["score", "점수순"]], low: "저당", sum: ["sugar", "kcal"], cols: ["sugar", "kcal"] },
+    porridge: { forms: [["cup", "컵"], ["pouch", "파우치"]], sorts: [["na", "나트륨순"], ["kcal", "열량순"], ["name", "이름순"], ["score", "점수순"]], low: "저나트륨", sum: ["na", "kcal"], cols: ["kcal", "na"] },
+    canned: { forms: [], sorts: [["na", "나트륨순"], ["kcal", "열량순"], ["name", "이름순"], ["score", "점수순"]], low: "저나트륨", sum: ["na", "kcal"], cols: ["kcal", "na"] },
+    sauce: { forms: [], sorts: [["na", "나트륨순"], ["sugar", "당류순"], ["name", "이름순"], ["score", "점수순"]], low: "저나트륨", sum: ["na", "sugar"], cols: ["na", "sugar"] },
+    alcohol: { forms: [], sorts: [["abv", "도수순"], ["vol", "용량순"], ["name", "이름순"], ["score", "점수순"]], low: "저도수", sum: ["abv", "count"], cols: ["abv", "vol"] },
+    other: { forms: [], sorts: [["kcal", "열량순"], ["na", "나트륨순"], ["name", "이름순"], ["score", "점수순"]], low: "저나트륨", sum: ["kcal", "na"], cols: ["kcal", "na"] },
   };
   function subForm(item) {
     const c = of(item), txt = `${(item && item.name) || ""} ${((item && item.cats) || []).join(" ")}`;
@@ -97,13 +99,13 @@
   }
   // 오픈푸드DB '불러오기'용 검색 태그/검색어. 넓은 분류 태그는 무료 서버가 자주 503 을 돌려줘서 잘게 나눈 태그 + 한글/영문 검색어를 쓴다.
   const OFF_TAGS = {
-    snack: ["salty-snacks", "chips-and-fries", "biscuits", "chocolates", "sweet-snacks"], bakery: ["breads", "pastries", "cakes"],
-    drink: ["sodas", "coffees", "energy-drinks", "juices", "teas"], dairy: ["milks", "yogurts", "cheeses"],
-    porridge: ["rice-porridges", "porridges", "congee", "ready-meals"], canned: ["canned-foods", "tunas", "luncheon-meats", "sausages"],
+    snack: ["snacks", "salty-snacks", "biscuits", "chocolates", "sweet-snacks", "chips-and-fries"], bakery: ["breads", "pastries", "cakes", "biscuits-and-cakes"],
+    drink: ["beverages", "coffees", "teas", "sodas", "fruit-juices", "energy-drinks", "waters", "iced-teas", "plant-based-beverages"], dairy: ["milks", "yogurts", "cheeses", "dairy-drinks"],
+    porridge: ["meals", "ready-meals", "rice-porridges", "porridges", "congee", "lunch-boxes"], canned: ["canned-foods", "canned-fishes", "tunas", "luncheon-meats", "sausages"],
     sauce: ["sauces", "condiments", "soy-sauces"], alcohol: ["beers", "spirits", "wines", "soju"],
   };
   const OFF_WORDS = {
-    snack: ["과자", "스낵", "쿠키", "snack"], bakery: ["빵", "케이크", "bread"], drink: ["콜라", "커피", "주스", "음료"], dairy: ["우유", "요거트", "치즈", "milk"],
+    snack: ["과자", "스낵", "쿠키", "초콜릿", "snack"], bakery: ["빵", "케이크", "bread"], drink: ["커피", "라떼", "아메리카노", "주스", "콜라", "사이다", "차", "음료", "coffee", "juice"], dairy: ["우유", "두유", "요거트", "치즈", "milk"],
     porridge: ["죽", "도시락", "즉석밥"], canned: ["참치", "스팸", "통조림", "소시지"], sauce: ["소스", "고추장", "간장"], alcohol: ["맥주", "소주", "와인", "beer"],
   };
   const BROWSE = ["snack", "drink", "porridge", "canned", "dairy", "bakery", "sauce", "alcohol"];   // '더 불러오기'가 돌아가며 받는 식품군

@@ -18,9 +18,9 @@ const STORE = {
   aiUse: "ramen-ai-use",       // { day, count } 이 휴대폰의 하루 AI 호출 수
 };
 // 앱 버전: version.json 과 다르면 묵은 캐시를 버리고 새로 받는다. 배포할 때 version.json·sw.js 와 같이 올린다.
-const APP_VERSION = "2027.01.12-gen24";
+const APP_VERSION = "2027.01.13-gen25";
 // sw.js 의 CACHE 번호와 같게 올린다. 드로어 하단에 v4.0 처럼 보인다.
-const CACHE_NO = 52;
+const CACHE_NO = 53;
 const CFG = window.RAMEN_CONFIG || {};
 // 기기 지역: 첫 실행에서만 감지해 저장하고, 국가별 1일 나트륨 기준을 엔진에 연결한다(사용자가 바꾼 값이 항상 우선).
 const Region = window.RamenRegion || null;
@@ -178,7 +178,22 @@ function auditItem(raw) {
 function rebuildItems() {
   const custom = loadJSON(STORE.custom, []);
   const names = new Set(custom.map((item) => item.name));
-  const fetched = (state.fetched || []).filter((item) => !names.has(item.name) && !state.base.items.some((b) => b.name === item.name));
+  // 외부(오픈푸드DB) 데이터 거름망: ① 열량·나트륨·당류·단백질이 모두 빈 껍데기 제외 ② 내장·내 제품과 바코드/이름이 겹치면 제외(덮어쓰지 않음)
+  // ③ 같은 바코드가 여러 번이면 정보 완성도가 높고, 같으면 원본 수정 시각이 최신인 하나만 남김
+  const ownCodes = new Set([...state.base.items, ...custom].map((i) => String(i.barcode || "")).filter(Boolean));
+  const baseNames = new Set(state.base.items.map((b) => b.name));
+  const best = new Map(), noCode = [];
+  const comp = (i) => (i.complete != null ? i.complete : [i.kcal, i.na, i.sugar, i.fat, i.pro].filter((v) => v != null).length);
+  for (const item of state.fetched || []) {
+    if (names.has(item.name) || baseNames.has(item.name)) continue;
+    if (item.kcal == null && item.na == null && item.sugar == null && item.pro == null) continue;
+    const code = String(item.barcode || "");
+    if (!code) { noCode.push(item); continue; }
+    if (ownCodes.has(code)) continue;
+    const ex = best.get(code);
+    if (!ex || comp(item) > comp(ex) || (comp(item) === comp(ex) && (item.lmt || 0) > (ex.lmt || 0))) best.set(code, item);
+  }
+  const fetched = [...best.values(), ...noCode];
   state.items = [...state.base.items.filter((item) => !names.has(item.name)), ...custom, ...fetched].map(auditItem);
   const order = state.base.countries;
   state.items.sort((a, b) => {
@@ -272,13 +287,13 @@ function renderTop() {
 }
 
 /* ---------- 목록: 조회 도구형 ---------- */
-const SORTS = [["na", "나트륨 낮은순"], ["kcal", "열량 낮은순"], ["name", "이름순"], ["score", "점수 높은순"], ["mine", "내 별점순"], ["again", "재구매만"]];  // 라벨은 t() 로 표시
+const SORTS = [["na", "나트륨순"], ["kcal", "열량순"], ["name", "이름순"], ["score", "점수순"], ["mine", "내 별점순"], ["again", "재구매만"]];  // 라벨은 t() 로 표시
 
 /* ---------- 모든 푸드: 식품군 자동 분류 · 동적 칩 · 오픈푸드DB 자동 연동 ---------- */
 const isAll = () => state.cat === "all";
 const ramenView = () => state.cat === "all" || state.cat === "ramen";   // 기본 열(열량·나트륨)·기본 요약을 쓰는 뷰
 const listRule = () => (window.RamenCategories && (window.RamenCategories.LIST[state.cat] || window.RamenCategories.LIST.other)) || null;
-const SORTS_ALL = [["na", "나트륨 낮은순"], ["kcal", "열량 낮은순"], ["sugar", "당류 낮은순"], ["name", "이름순"], ["score", "점수 높은순"]];
+const SORTS_ALL = [["na", "나트륨순"], ["kcal", "열량순"], ["sugar", "당류순"], ["name", "이름순"], ["score", "점수순"]];
 const sortList = () => (isAll() ? SORTS_ALL : listRule().sorts).concat([["mine", "내 별점순"], ["again", "재구매만"]]);
 const defaultSort = () => (isAll() ? "na" : listRule().sorts[0][0]);
 // '저당·저염' 탭: 제품의 식품군에 맞는 기준(당류 중심 식품은 당류, 주류는 도수, 나머지는 나트륨)
@@ -340,34 +355,39 @@ function mergeFetched(list) {
   rebuildItems();
   if (state.view === "list" && $("catchips")) $("catchips").innerHTML = catChips();
 }
-// 식품군(또는 순환) 불러오기: 카테고리+국가별 기록(offMeta)을 남겨 다음에는 네트워크 없이 바로 연다.
+// 식품군(또는 순환) 불러오기: 식품군 칩을 보고 있으면 그 식품군을 깊게(최대 60개), '모든 푸드'에서는 주요 식품군 8개를 돌아가며 고르게 받는다.
+// 식품군+국가별 기록(offMeta)을 남겨 다음에는 쪽수를 이어서 받고, 받은 것은 네트워크 없이 바로 열린다.
 async function loadFromOFF(opts) {
   opts = opts || {};
   const C2 = window.RamenCategories;
   if (state.offBusy) return;   // 같은 요청 중복 방지
-  if (navigator.onLine === false) return;   // 오프라인: 외부 호출 없이 저장된 DB 로만 동작(안내는 상단·결과 위에 표시)
+  if (navigator.onLine === false) return;   // 오프라인: 외부 호출 없이 저장된 DB 로만 동작
   if (!opts.auto && Date.now() - lastOff < 5000) { toast(t("잠시 뒤에 다시 눌러 주세요.")); return; }   // 무료 호출 제한(분당 10회) 보호
-  const country = offCountry(), group = nextGroup(), key = `${group}|${country}`;
+  const country = offCountry();
+  const groups = C2.BROWSE.includes(state.cat) ? [state.cat] : C2.BROWSE.slice();
+  const deep = groups.length === 1;
   state.offMeta = state.offMeta || {};
-  const meta = state.offMeta[key];
-  const page = opts.refresh ? 1 : (meta ? meta.page + 1 : 1);
-  state.offBusy = group;
   lastOff = Date.now();
-  if (state.view === "list" && $("results")) renderResults();
-  try {
-    const list = await window.RamenSources.searchOFFCategory(group, country, page, state.items.map((i) => i.name));
-    if (!list.length && list.failed) toast(t("오픈푸드DB 서버가 바쁩니다. 잠시 뒤 다시 눌러 주세요."));   // 기록하지 않아 다시 시도할 수 있다
-    else {
+  let total = 0, busyCount = 0;
+  for (const group of groups) {
+    if (navigator.onLine === false || busyCount >= 2) break;   // 서버가 계속 바쁘면 남은 식품군은 다음에
+    const key = `${group}|${country}`, meta = state.offMeta[key];
+    const page = opts.refresh ? 1 : (meta ? meta.page + 1 : 1);
+    state.offBusy = group;
+    if (state.view === "list" && $("results")) renderResults();
+    try {
+      const list = await window.RamenSources.searchOFFCategory(group, country, page, state.items.map((i) => i.name), null, deep ? { max: 60, reqs: 3, size: 60 } : { max: 25, reqs: 2, size: 50 });
+      if (!list.length && list.failed) { busyCount += 1; continue; }   // 기록하지 않아 다시 시도할 수 있다
       const next = { key, page: opts.refresh ? Math.max(1, (meta && meta.page) || 1) : page, n: ((meta && meta.n) || 0) + list.length };
       state.offMeta[key] = next;
       await C2.listPut(next);
-      if (list.length) { await C2.itemsPut(list); mergeFetched(list); toast(t("{n}개를 불러와 기기에 저장했습니다.", { n: list.length })); }
-      else toast(t("이 국가의 제품이 아직 오픈푸드DB에 많지 않습니다. 사진·바코드로 직접 등록해 보세요."));
-    }
-  } catch (error) {
-    toast(error.message || t("오픈푸드DB에 연결하지 못했습니다. 잠시 뒤 다시 시도해 주세요."));
+      if (list.length) { await C2.itemsPut(list); mergeFetched(list); total += list.length; }
+    } catch (error) { busyCount += 1; }
   }
   state.offBusy = "";
+  if (total) toast(t("{n}개를 불러와 기기에 저장했습니다.", { n: total }));
+  else if (busyCount) toast(t("오픈푸드DB 서버가 바쁩니다. 잠시 뒤 다시 눌러 주세요."));
+  else toast(t("이 국가의 제품이 아직 오픈푸드DB에 많지 않습니다. 사진·바코드로 직접 등록해 보세요."));
   if (state.view === "list" && $("results")) renderResults();
 }
 // 검색어/바코드: 로컬 결과가 부족하면 오픈푸드DB 이름 검색(또는 바코드 조회)으로 보강한다.
@@ -436,18 +456,18 @@ function worldMerge(added, updated) {
   if (state.view === "list" && $("catchips")) { $("catchips").innerHTML = catChips(); if ($("results")) renderResults(); }
 }
 // 처음 열었을 때(받은 기록이 하나도 없을 때) 한 번만: 모든 푸드가 비어 보이지 않게 1회 자동으로 받는다.
-const PRELOAD = ["snack", "drink", "canned", "alcohol"];   // 첫 실행 때 한 번 가볍게 받는 식품군(각 최대 12개)
+const PRELOAD = ["snack", "drink", "porridge", "dairy", "bakery", "canned", "sauce", "alcohol"];   // 첫 실행 때 한 번 받는 식품군(각 최대 20개, 요청 2번까지)
 async function maybeFirstLoad() {
   if (!window.RamenCategories || state.offBusy || navigator.onLine === false || state.view !== "list") return;
-  const C2 = window.RamenCategories, country = offCountry(), flag = `preload|${country}`;
+  const C2 = window.RamenCategories, country = offCountry(), flag = `preload2|${country}`;
   state.offMeta = state.offMeta || {};
-  if (state.offMeta[flag] || (state.fetched || []).some((i) => C2.of(i) !== "ramen")) return;   // 이미 받았으면 네트워크 요청 없이 캐시로 바로 시작
+  if (state.offMeta[flag]) return;   // 이미 받았으면 네트워크 요청 없이 캐시로 바로 시작
   state.offBusy = "preload";
   if (state.view === "list" && $("results")) renderResults();
   let got = 0;
   for (const g of PRELOAD) {
     try {
-      const list = await window.RamenSources.searchOFFCategory(g, country, 1, state.items.map((i) => i.name), null, { max: 12, reqs: 2 });
+      const list = await window.RamenSources.searchOFFCategory(g, country, 1, state.items.map((i) => i.name), null, { max: 20, reqs: 2, size: 50 });
       const next = { key: `${g}|${country}`, page: 1, n: list.length };
       if (list.length) { state.offMeta[next.key] = next; await C2.listPut(next); await C2.itemsPut(list); mergeFetched(list); got += list.length; }
     } catch (_) { /* 실패하면 로컬 DB만으로 그대로 동작하고, 다음에 다시 시도한다 */ }
@@ -589,6 +609,7 @@ function renderList() {
     </div>`;
   // 검색창은 다시 만들지 않는다. 다시 만들면 한글 조합이 끊긴다.
   bindQuick();
+  const onChip = document.querySelector("#catchips button.on"); if (onChip && state.cat !== "all") onChip.scrollIntoView({ inline: "center", block: "nearest" });   // 선택한 칩이 오른쪽에서 잘려 있으면 가운데로
   $("q").addEventListener("input", (event) => { state.query = event.target.value; if ($("qf")) $("qf").hidden = !!state.query; renderResults(); clearTimeout(searchTimer); searchTimer = setTimeout(maybeSearchOFF, 900); });
   $("catchips").onclick = (event) => {
     const chip = event.target.closest("[data-cat]");

@@ -584,3 +584,7 @@ Object.assign(window.RAMEN_EN = window.RAMEN_EN || {}, {
   "신규 {a}건 · 수정 {u}건 · 변경 없음 {s}건": "{a} new · {u} updated · {s} unchanged",
   "데이터 기준 국가": "Data country", "최종 수정일": "Last modified", "정보 완성도": "Data completeness", "높음": "High", "일부 누락": "Partly missing",
 });
+
+Object.assign(window.RAMEN_EN = window.RAMEN_EN || {}, {
+  "나트륨순": "Sodium", "열량순": "Calories", "당류순": "Sugar", "점수순": "Score", "도수순": "ABV", "용량순": "Volume",
+});

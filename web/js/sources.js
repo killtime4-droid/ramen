@@ -65,6 +65,8 @@
       await new Promise((r) => setTimeout(r, Math.min(5000, 60000 - (now - hits[0]) + 50)));
     }
   }
+  // 열량·나트륨·당류·단백질이 모두 비어 있는 껍데기 데이터는 받지 않는다
+  const hasData = (d) => d.kcal != null || d.na != null || d.sugar != null || d.pro != null;
   async function searchOFFCategory(want, country, page, known, onProgress, lim) {
     lim = lim || {};
     const C = Cat();
@@ -75,12 +77,12 @@
     let ok = 0, fail = 0, reqs = 0;
     const started = performance.now();
     for (const job of jobs) {
-      if (out.length >= (lim.max || 25) || reqs >= (lim.reqs || 4) || performance.now() - started > 40000) break;   // 한 번에 최대 4회 요청·약 25개
+      if (out.length >= (lim.max || 60) || reqs >= (lim.reqs || 4) || performance.now() - started > 40000) break;   // 한 번에 최대 4회 요청·약 25개
       if (onProgress) onProgress(out.length);
       const base = "https://world.openfoodfacts.org";
       const url = job.tag
-        ? `${base}/api/v2/search?categories_tags=en:${encodeURIComponent(job.tag)}${ctag ? `&countries_tags=en:${ctag}` : ""}&fields=${OFF_FIELDS}&page_size=30&page=${page || 1}`
-        : `${base}/cgi/search.pl?search_terms=${encodeURIComponent(job.word)}&search_simple=1&action=process&json=1&page_size=30&page=${page || 1}&fields=${OFF_FIELDS}${ctag ? `&tagtype_0=countries&tag_contains_0=contains&tag_0=${ctag}` : ""}`;
+        ? `${base}/api/v2/search?categories_tags=en:${encodeURIComponent(job.tag)}${ctag ? `&countries_tags=en:${ctag}` : ""}&fields=${OFF_FIELDS}&page_size=${lim.size || 60}&sort_by=unique_scans_n&page=${page || 1}`
+        : `${base}/cgi/search.pl?search_terms=${encodeURIComponent(job.word)}&search_simple=1&action=process&json=1&page_size=${lim.size || 50}&page=${page || 1}&fields=${OFF_FIELDS}${ctag ? `&tagtype_0=countries&tag_contains_0=contains&tag_0=${ctag}` : ""}`;
       await politely();
       reqs += 1;
       const controller = new AbortController();
@@ -94,9 +96,9 @@
       ok += 1;
       for (const p of data.products || []) {
         const conv = offToDraft(p), d = conv.draft;
-        if (!d.name || !(d.kcal != null || d.na != null || d.sugar != null)) continue;
-        // 태그 검색은 분류가 불확실(라면 기본값)해도 받고, 검색어 검색은 분류가 정확히 맞을 때만 받는다.
-        if (d.cat !== want && !(job.tag && d.cat === "other")) continue;
+        if (!d.name || !hasData(d)) continue;
+        // 태그 검색은 그 태그가 식품군을 정해 주므로 받되(술·라면으로 읽힌 것만 제외), 검색어 검색은 분류가 정확히 맞을 때만 받는다.
+        if (job.tag ? (d.cat === "alcohol" && want !== "alcohol") || (d.cat === "ramen" && want !== "ramen") : d.cat !== want) continue;
         let name = d.name;
         if (d.weight && !/\(\s*\d/.test(name)) name = `${name} (${Math.round(d.weight)}g)`;
         if (seen.has(name) && d.brand) name = `${name} · ${d.brand}`;
@@ -107,6 +109,9 @@
       await new Promise((r) => setTimeout(r, 400));   // 무료 서버 예의
     }
     if (!ok && fail) throw new Error(T("오픈푸드DB에 연결하지 못했습니다. 잠시 뒤 다시 시도해 주세요."));
+    // 같은 나라(바코드 앞자리·표기 국가)로 확인되는 제품을 먼저 둔다 → 상한을 넘으면 타국가 데이터부터 잘린다
+    out.sort((a, b) => (b.country === country) - (a.country === country));
+    if (out.length > (lim.max || 60)) out.length = lim.max || 60;
     out.failed = fail;   // 일부 요청이 실패(서버 혼잡)했는지: 결과가 비었어도 '진짜 없음'이 아닐 수 있다
     return out;
   }
@@ -123,7 +128,7 @@
   }
   function productToItem(p, country, seen) {
     const conv = offToDraft(p), d = conv.draft;
-    if (!d.name || !(d.kcal != null || d.na != null || d.sugar != null)) return null;
+    if (!d.name || !hasData(d)) return null;
     let name = d.name;
     if (d.weight && !/\(\s*\d/.test(name)) name = `${name} (${Math.round(d.weight)}g)`;
     if (seen.has(name) && d.brand) name = `${name} · ${d.brand}`;
@@ -176,7 +181,7 @@
     const it = productToItem({ code, product_name: r.draft.name }, country, seen) || null;
     // offToDraft 를 다시 거치지 않고 초안을 그대로 쓴다
     const d = r.draft;
-    if (!d.name || !(d.kcal != null || d.na != null || d.sugar != null)) return [];
+    if (!d.name || !hasData(d)) return [];
     let name = d.name;
     if (d.weight && !/\(\s*\d/.test(name)) name = `${name} (${Math.round(d.weight)}g)`;
     if (seen.has(name) && d.brand) name = `${name} · ${d.brand}`;
