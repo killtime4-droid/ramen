@@ -705,7 +705,7 @@ Object.assign(window.RAMEN_EN = window.RAMEN_EN || {}, {
 });
 /* v6.4 식약처 전체 자료 검색 */
 Object.assign(window.RAMEN_EN = window.RAMEN_EN || {}, {
-  "식약처 전체 자료에서 찾는 중… (첫 검색만 약 2MB)": "Searching all MFDS data… (about 2 MB, first time only)", "식약처 전체 자료에서 찾는 중…": "Searching all MFDS data…",
+  "식약처 전체 자료에서 찾는 중… (첫 검색만 약 3MB)": "Searching all MFDS data… (about 3 MB, first time only)", "식약처 전체 자료에서 찾는 중…": "Searching all MFDS data…",
   "식약처 전체 자료를 받지 못했습니다.": "Couldn't load the full MFDS data.", "식약처 전체 자료 {n}건 중 {m}건 불러옴": "Loaded {m} of {n} from all MFDS data",
   "다시 시도": "Retry", "식약처 전체 자료에 더 없음": "Nothing more in the full MFDS data", "식약처 전체 자료에서 찾기": "Search all MFDS data",
 });

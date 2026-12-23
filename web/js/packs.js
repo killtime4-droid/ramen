@@ -158,9 +158,24 @@
     } catch (e) { mfdsLast.err = String((e && e.message) || e); return null; }
   }
   /* ---------- 식약처 전체 자료 검색(data/mfds/) ----------
-     기본 5만 건에 없는 나머지 약 30만 건. 첫 검색 때 이름 색인만 1회 받아 저장하고, 영양값은 찾은 제품이 든 조각 파일만 받는다. */
-  const FULL = "data/mfds/", FULL_IDX = "MFDS_IDX", FOUND = "MFDS_FOUND", FOUND_MAX = 5000;
+     기본 5만 건에 없는 나머지 약 30만 건. 첫 검색 때 이름·업체명 색인만 1회 받아 저장하고, 영양값은 찾은 제품이 든 조각 파일만 받는다. */
+  const FULL = "data/mfds/", FULL_IDX = "MFDS_IDX", FULL_BRD = "MFDS_BRD", FOUND = "MFDS_FOUND", FOUND_MAX = 5000;
   const fullNorm = (s) => String(s || "").normalize("NFKC").toLowerCase().replace(/[\s_~]+/g, "");
+  // 업체명 비교용: 회사 형태 표시를 떼고, 한글로 적은 영문 약자를 하나로 맞춘다(씨제이 = CJ)
+  const ABBR = [["씨제이", "cj"], ["에스피씨", "spc"], ["지에스", "gs"], ["비지에프", "bgf"], ["에프앤비", "f&b"], ["에프엔비", "f&b"], ["에치와이", "hy"], ["에이치와이", "hy"], ["엘지", "lg"], ["오케이에프", "okf"]];
+  const brandNorm = (s) => { let x = fullNorm(s).replace(/주식회사|\(주\)|㈜|\(유\)|유한회사/g, ""); for (const [a, b] of ABBR) if (x.includes(a)) x = x.split(a).join(b); return x; };
+  const wordsOf = (q) => [...new Set(String(q).split(/\s+/).map(fullNorm).filter(Boolean))];
+  // 기본 목록 검색: 낱말마다 이름이나 업체명에 있으면 찾은 것으로 본다('농심 새우깡', 'CJ 만두')
+  const hayMemo = new WeakMap();
+  function matcher(query) {
+    const words = wordsOf(query).map((w) => [w, brandNorm(w)]);
+    if (!words.length) return () => false;
+    return (it) => {
+      let h = hayMemo.get(it);
+      if (h == null) { h = `${fullNorm(`${it.name} ${it.name_ko || ""}`)}\n${fullNorm(it.brand)} ${brandNorm(`${it.brand || ""} ${it.brand_ko || ""}`)}`; hayMemo.set(it, h); }
+      return words.every(([w, b]) => h.includes(w) || (b && h.indexOf(b, h.indexOf("\n")) >= 0));
+    };
+  }
   let full = null, fullWait = null;
   const chunks = new Map();
   async function getJson(url) { const r = await fetch(url); if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); }
@@ -190,20 +205,53 @@
     })().finally(() => { fullWait = null; });
     return fullWait;
   }
-  // 검색어의 낱말이 모두 이름에 든 제품 번호. 순서: 이름이 같음 → 검색어로 시작 → 짧은 이름, 업소용은 뒤로
+  // 업체명 색인(따로 저장). 못 받으면 이번에는 이름으로만 찾고 다음 검색 때 다시 받는다.
+  async function fullBrands() {
+    const f = await fullIndex(), C = window.RamenCategories;
+    if (f.brands) return f;
+    try {
+      const old = C && C.packGet ? await C.packGet(FULL_BRD) : null;
+      let text = old && old.ver === f.meta.v ? old.text : "";
+      if (!text) {
+        const r = await fetch(`${FULL}brand.txt?v=${f.meta.v}`);
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        text = await r.text();
+      }
+      const cut = text.indexOf("\n"), ids = text.slice(cut + 1).split(",");
+      if (ids.length !== f.meta.n) throw new Error("색인 오류");
+      f.brandOf = Uint16Array.from(ids, (x) => parseInt(x, 36));
+      f.brands = text.slice(0, cut).split("\t").map((b) => `${b} ${brandNorm(b)}`);
+      if (!(old && old.ver === f.meta.v) && C && C.packPut) await C.packPut({ key: FULL_BRD, ver: f.meta.v, text });
+    } catch (_) { /* 이름으로만 */ }
+    return f;
+  }
+  // 검색어의 낱말이 모두 이름이나 업체명에 든 제품 번호. 순서: 이름이 같음 → 검색어로 시작 → 짧은 이름, 업소용은 뒤로
   async function fullSearch(query) {
-    const { text, at, meta: m } = await fullIndex(), all = fullNorm(query);
-    const words = [...new Set(String(query).split(/\s+/).map(fullNorm).filter(Boolean))].sort((a, b) => b.length - a.length);
-    if (all.length < 2 || !words.length) return [];
+    const { text, at, meta: m, brands, brandOf } = await fullBrands(), words = wordsOf(query);
+    if (fullNorm(query).length < 2 || !words.length) return [];
+    // 낱말마다 표시: 1 = 이름에 있음, 2 = 업체명에 있음
+    const marks = words.map((w) => {
+      const mark = new Uint8Array(m.n);
+      let line = 0;
+      for (let p = text.indexOf(w); p >= 0; p = text.indexOf(w, at[line + 1])) {
+        let lo = line, hi = m.n - 1;
+        while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (at[mid] <= p) lo = mid; else hi = mid - 1; }
+        line = lo; mark[line] = 1;
+        if (line + 1 >= m.n) break;
+      }
+      const b = brandNorm(w);
+      if (brands && b.length >= 2) {
+        const ok = brands.map((x) => x.includes(w) || x.includes(b));
+        if (ok.includes(true)) for (let i = 0; i < m.n; i += 1) if (ok[brandOf[i]]) mark[i] |= 2;
+      }
+      return mark;
+    });
     const hits = [];
-    let line = 0;
-    for (let p = text.indexOf(words[0]); p >= 0;) {
-      let lo = line, hi = m.n - 1;
-      while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (at[mid] <= p) lo = mid; else hi = mid - 1; }
-      line = lo;
-      const s = text.slice(at[line], at[line + 1] - 1);
-      if (words.every((w) => s.includes(w))) { const big = s.endsWith("~"), nm = big ? s.slice(0, -1) : s; hits.push([(big ? 1000 : 0) + (nm === all ? 0 : nm.startsWith(all) ? 100 : nm.includes(all) ? 200 : 300) + Math.min(99, nm.length), line]); }
-      p = text.indexOf(words[0], at[line + 1]);
+    for (let i = 0; i < m.n; i += 1) {
+      if (!marks.every((k) => k[i])) continue;
+      const s = text.slice(at[i], at[i + 1] - 1), big = s.endsWith("~"), nm = big ? s.slice(0, -1) : s;
+      const all = words.filter((_, k) => marks[k][i] & 1).join("");   // 업체명으로 맞은 낱말은 빼고 이름과 견준다
+      hits.push([(big ? 1000 : 0) + (!all ? 400 : nm === all ? 0 : nm.startsWith(all) ? 100 : nm.includes(all) ? 200 : 300) + Math.min(99, nm.length), i]);
     }
     return hits.sort((a, b) => a[0] - b[0] || a[1] - b[1]).map((h) => h[1]);
   }
@@ -261,5 +309,5 @@
       return null;
     };
   }
-  window.RamenPacks = { fullNorm, fullSearch, fullItems, foundCached, foundPut, FOUND_MAX, fullReady: () => !!full, mfdsCached, mfdsRefresh, convertMfds, mfdsLast: () => mfdsLast, twinIndex, ensure, cached, has: (c) => !!FILE[c], FILE, last: () => last, convert, PACK_VER };
+  window.RamenPacks = { matcher, fullNorm, fullSearch, fullItems, foundCached, foundPut, FOUND_MAX, fullReady: () => !!full, mfdsCached, mfdsRefresh, convertMfds, mfdsLast: () => mfdsLast, twinIndex, ensure, cached, has: (c) => !!FILE[c], FILE, last: () => last, convert, PACK_VER };
 })();

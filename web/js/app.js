@@ -18,9 +18,9 @@ const STORE = {
   aiUse: "ramen-ai-use",       // { day, count } 이 휴대폰의 하루 AI 호출 수
 };
 // 앱 버전: version.json 과 다르면 묵은 캐시를 버리고 새로 받는다. 배포할 때 version.json·sw.js 와 같이 올린다.
-const APP_VERSION = "2027.01.25-gen36";
+const APP_VERSION = "2027.01.26-gen37";
 // sw.js 의 CACHE 번호와 같게 올린다. 드로어 하단에 v4.0 처럼 보인다.
-const CACHE_NO = 64;
+const CACHE_NO = 65;
 const CFG = window.RAMEN_CONFIG || {};
 // 기기 지역: 첫 실행에서만 감지해 저장하고, 국가별 1일 나트륨 기준을 엔진에 연결한다(사용자가 바꾼 값이 항상 우선).
 const Region = window.RamenRegion || null;
@@ -504,7 +504,7 @@ function maybeSearchOFF() {
   if (!q || !window.RamenCategories || state.offBusy || navigator.onLine === false) return;
   if ((state.offMeta || {})[`q|${offCountry()}|${q.toLowerCase()}`]) return;
   const ql = q.toLowerCase();
-  const local = state.items.filter((item) => `${item.name} ${item.brand} ${item.name_ko || ""} ${item.brand_ko || ""} ${item.barcode || ""}`.toLowerCase().includes(ql)).length;
+  const hit = wordHit(ql), local = state.items.filter((item) => `${item.name} ${item.brand} ${item.name_ko || ""} ${item.brand_ko || ""} ${item.barcode || ""}`.toLowerCase().includes(ql) || hit(item)).length;
   if (local >= 3) return;
   searchOFFQuery({ auto: true });
 }
@@ -544,7 +544,7 @@ async function searchMfdsFull(more) {
 function mfdsBar() {
   if (!mfdsFullOn()) return "";
   const m = state.mfdsFull && state.mfdsFull.q === mfdsQ() ? state.mfdsFull : null, n = (x) => x.toLocaleString("en-US");
-  const text = !m ? "" : m.busy ? t(m.first ? "식약처 전체 자료에서 찾는 중… (첫 검색만 약 2MB)" : "식약처 전체 자료에서 찾는 중…") : m.err ? t("식약처 전체 자료를 받지 못했습니다.") : m.ids.length ? t("식약처 전체 자료 {n}건 중 {m}건 불러옴", { n: n(m.ids.length), m: n(m.done) }) : t("식약처 전체 자료에 더 없음");
+  const text = !m ? "" : m.busy ? t(m.first ? "식약처 전체 자료에서 찾는 중… (첫 검색만 약 3MB)" : "식약처 전체 자료에서 찾는 중…") : m.err ? t("식약처 전체 자료를 받지 못했습니다.") : m.ids.length ? t("식약처 전체 자료 {n}건 중 {m}건 불러옴", { n: n(m.ids.length), m: n(m.done) }) : t("식약처 전체 자료에 더 없음");
   const label = !m ? t("식약처 전체 자료에서 찾기") : m.busy ? "" : m.err ? t("다시 시도") : m.done < m.ids.length ? t("더 불러오기") : "";
   return `<div class="off-bar"><span class="sub">${text}</span>${label ? `<button type="button" class="linkbtn" id="mfds-more">${label}</button>` : ""}</div>`;
 }
@@ -633,7 +633,9 @@ async function maybeFirstLoad() {
   if (state.view === "list" && $("results")) renderResults();
 }
 
+const wordHit = (q) => (window.RamenPacks && window.RamenPacks.matcher ? window.RamenPacks.matcher(q) : () => false);
 function filteredItems() {
+  const hit = state.query.trim() ? wordHit(state.query) : null;
   const q = state.query.trim().toLowerCase();
   const mine = new Set(state.profile.allergies || []);
   const qm = q.length >= 2 ? (state.offMeta || {})[`q|${offCountry()}|${q}`] : null;
@@ -647,7 +649,7 @@ function filteredItems() {
     if (state.lowNa && !lowTest(item)) return false;
     if (state.rated4 && !((N.reviews.get(item.name) || {}).stars >= 4)) return false;
     if (state.onlyAgain && !(N.reviews.get(item.name) || {}).again) return false;
-    if (q && !`${item.name} ${item.brand} ${item.name_ko || ""} ${item.brand_ko || ""} ${item.barcode || ""}`.toLowerCase().includes(q) && !(qNames && qNames.has(item.name))) return false;
+    if (q && !`${item.name} ${item.brand} ${item.name_ko || ""} ${item.brand_ko || ""} ${item.barcode || ""}`.toLowerCase().includes(q) && !hit(item) && !(qNames && qNames.has(item.name))) return false;
     if (state.hideAllergy && N.tags(item).some((name) => mine.has(name))) return false;
     if (state.sort === "mine" && !N.reviews.get(item.name)) return false;
     if (state.sort === "again" && !(N.reviews.get(item.name) || {}).again) return false;
