@@ -18,9 +18,9 @@ const STORE = {
   aiUse: "ramen-ai-use",       // { day, count } 이 휴대폰의 하루 AI 호출 수
 };
 // 앱 버전: version.json 과 다르면 묵은 캐시를 버리고 새로 받는다. 배포할 때 version.json·sw.js 와 같이 올린다.
-const APP_VERSION = "2027.01.26-gen37";
+const APP_VERSION = "2027.01.27-gen38";
 // sw.js 의 CACHE 번호와 같게 올린다. 드로어 하단에 v4.0 처럼 보인다.
-const CACHE_NO = 65;
+const CACHE_NO = 66;
 const CFG = window.RAMEN_CONFIG || {};
 // 기기 지역: 첫 실행에서만 감지해 저장하고, 국가별 1일 나트륨 기준을 엔진에 연결한다(사용자가 바꾼 값이 항상 우선).
 const Region = window.RamenRegion || null;
@@ -528,9 +528,11 @@ async function searchMfdsFull(more) {
       const have = new Map((state.mfdsFound || []).map((i) => [i.code, i]));
       const got = await P.fullItems(ids, new Set([...state.items, ...(state.mfds || []), ...(state.mfdsFound || [])].map((i) => i.name)), have);
       const now = new Set((state.mfdsFound || []).map((i) => i.code)), add = got.filter((i) => !now.has(i.code));   // 그사이 다른 검색이 먼저 넣었을 수 있다
+      const upd = new Map(got.filter((i) => now.has(i.code) && have.get(i.code) !== i).map((i) => [i.code, i]));   // 예전에 받은 제품에 수입·판매 업체가 새로 붙은 것
+      if (upd.size) state.mfdsFound = state.mfdsFound.map((i) => upd.get(i.code) || i);
       got.forEach((i) => m.names.add(i.name));
       m.done += ids.length;
-      if (add.length) {
+      if (add.length || upd.size) {
         state.mfdsFound = [...(state.mfdsFound || []), ...add].slice(-P.FOUND_MAX);
         rebuildItems();
         P.foundPut(state.mfdsFound).catch(() => 0);
@@ -649,7 +651,7 @@ function filteredItems() {
     if (state.lowNa && !lowTest(item)) return false;
     if (state.rated4 && !((N.reviews.get(item.name) || {}).stars >= 4)) return false;
     if (state.onlyAgain && !(N.reviews.get(item.name) || {}).again) return false;
-    if (q && !`${item.name} ${item.brand} ${item.name_ko || ""} ${item.brand_ko || ""} ${item.barcode || ""}`.toLowerCase().includes(q) && !hit(item) && !(qNames && qNames.has(item.name))) return false;
+    if (q && !(q !== "cu" && `${item.name} ${item.brand} ${item.name_ko || ""} ${item.brand_ko || ""} ${item.barcode || ""}`.toLowerCase().includes(q)) && !hit(item) && !(qNames && qNames.has(item.name))) return false;
     if (state.hideAllergy && N.tags(item).some((name) => mine.has(name))) return false;
     if (state.sort === "mine" && !N.reviews.get(item.name)) return false;
     if (state.sort === "again" && !(N.reviews.get(item.name) || {}).again) return false;
@@ -722,6 +724,7 @@ function auditBadges(item) {
   return `${a.converted ? `<span class="chk">${t("100g 환산")}</span>` : ""}${a.check ? `<span class="chk" title="${esc(a.reasons.join(" · "))}">${t((a.math || []).length ? "수치 오차 의심" : "확인 필요")}</span>` : ""}`;
 }
 
+const sellerText = (item) => t("수입·판매 {b}", { b: tv(item.seller) });
 function productRow(item) {
   const limit = state.refNa || 2000;
   const alt = !ramenView() && window.RamenCategories;
@@ -734,7 +737,7 @@ function productRow(item) {
     <button class="rowi${userThumbs.has(item.name) ? " has-th" : ""}" data-name="${esc(item.name)}">
       <span class="nm">${userThumbs.has(item.name) ? `<i class="rthumb" style="background-image:url('${userThumbs.get(item.name)}')"></i>` : ""}
         <b>${esc(dn(item).replace(/\s*\((?:[\d.]+g|100g당)\)\s*$/, ""))}</b>
-        <span class="sub2">${N.badge(N.itemScore(item))}${myMark(item.name)}${srcBadge(item)}${auditBadges(item)}<span>${esc(dbrand(item))}${weight ? ` · ${weight}` : ""} · <span class="ctry">${esc(tv(item.country))}</span>${item.form === "컵라면" ? ` · ${t("컵")}` : ""}</span>${allergy.length ? `<span class="flag">${esc(allergy.map(tv).join(","))}</span>` : ""}</span>
+        <span class="sub2">${N.badge(N.itemScore(item))}${myMark(item.name)}${srcBadge(item)}${auditBadges(item)}${state.view === "list" && item.seller && window.RamenPacks.sellerHit(item, state.query) ? `<span>${esc(sellerText(item))}</span>` : ""}<span>${esc(dbrand(item))}${weight ? ` · ${weight}` : ""} · <span class="ctry">${esc(tv(item.country))}</span>${item.form === "컵라면" ? ` · ${t("컵")}` : ""}</span>${allergy.length ? `<span class="flag">${esc(allergy.map(tv).join(","))}</span>` : ""}</span>
       </span>
       ${alt && cols ? `<span class="num">${fmtMetric(item, cols.cols[0])}</span><span class="num">${fmtMetric(item, cols.cols[1])}</span>` : `<span class="num">${item.kcal == null ? "-" : Math.round(item.kcal)}<small>kcal</small></span>
       <span class="num">${item.na == null ? "-" : Math.round(item.na).toLocaleString((window.RamenRegion ? window.RamenRegion.numLocale() : "en-US"))}<small>mg</small></span>`}
@@ -1477,7 +1480,7 @@ function renderDetail() {
       ${photoButtons()}
       <h2>${esc(dn(src.name ? src : report))}</h2>
       <div class="meta">
-        <span class="pill">${esc(report.brand && report.brand !== "-" ? dbrand(src.name ? src : report) : tv(report.country))}</span>
+        <span class="pill">${esc(report.brand && report.brand !== "-" ? dbrand(src.name ? src : report) : tv(report.country))}</span>${src.seller ? `<span class="pill">${esc(sellerText(src))}</span>` : ""}
         ${notRamen(src) ? "" : `<span class="pill">${esc(tv(report.cook))}</span>`}
         ${notRamen(src) ? "" : `<span class="pill">${esc(tv(report.spiciness))}</span>`}
         ${source ? `<span class="badge ok">${esc(source)}</span>` : ""}

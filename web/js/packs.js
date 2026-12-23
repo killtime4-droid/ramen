@@ -112,6 +112,7 @@
     const pack = amount(k("pack", "식품중량")), serv = amount(k("serving", "1회 섭취참고량", "1회섭취참고량"));
     const w = pack && pack.q <= 5000 ? pack.q : serv && serv.q <= 5000 ? serv.q : 100, ml = base.ml || !!(pack && pack.ml);
     const brand = String(k("brand", "제조사명", "업체명", "유통업체명", "수입업체명") || "").replace(/주식회사|\(주\)|㈜|\(유\)|해당없음/g, "").replace(/\s+/g, " ").trim();
+    const seller = String(k("seller", "수입업체명", "유통업체명") || "").replace(/주식회사|(?:^|(?<=\/ ))주\)|\(주\)|㈜|\(유\)|해당없음/g, "").replace(/\s+/g, " ").trim();
     const label = [k("category"), k("식품중분류명"), k("식품대분류명")].filter(Boolean).join(" "), hit = MG.find(([, re]) => re.test(String(k("category", "식품중분류명", "대표식품명") || ""))) || MG.find(([, re]) => re.test(label));
     const C = window.RamenCategories, group = C && C.LABEL && C.LABEL[r.category] ? r.category : hit ? hit[0] : C ? C.classify({ name: name0, brand, tags: [], text: "" }, "other") : "other";
     const size = (pack && pack.q <= 5000) || (serv && serv.q <= 5000) ? ` (${Math.round(w)}${ml ? "ml" : "g"})` : "";
@@ -124,7 +125,7 @@
     const date = Date.parse(String(k("updated", "데이터생성일자", "데이터기준일자") || ""));
     return Object.assign({ name, core: name0, brand, country: "한국", cat: group, cats: [], form: /컵|사발|용기/.test(name) ? "컵라면" : "봉지라면", weight: Math.round(w), unit: ml ? "ml" : "g" }, nut, {
       n100, pack_g: pack ? pack.q : null, serving_g: serv ? serv.q : null, serving: null, ingredients: "", allergy: [], abv: null, vol: null, caffeine: null, image: "", barcode: String(k("barcode") || "").replace(/\D/g, ""),
-      code, lmt: Number.isFinite(date) ? date / 1000 : null, complete: [nut.kcal, nut.na, nut.sugar, nut.fat, nut.pro].filter((v) => v != null).length,
+      code, seller: seller && seller !== brand ? seller : "", lmt: Number.isFinite(date) ? date / 1000 : null, complete: [nut.kcal, nut.na, nut.sugar, nut.fat, nut.pro].filter((v) => v != null).length,
       source: "mfds", mfds: true, fetched: true, basis: pack ? `100${ml ? "ml" : "g"}당 값을 총내용량 ${Math.round(w)}${ml ? "ml" : "g"}으로 환산 (식약처)` : "식약처 100g당 값" });
   }
   function convertMfds(data) {
@@ -159,23 +160,31 @@
   }
   /* ---------- 식약처 전체 자료 검색(data/mfds/) ----------
      기본 5만 건에 없는 나머지 약 30만 건. 첫 검색 때 이름·업체명 색인만 1회 받아 저장하고, 영양값은 찾은 제품이 든 조각 파일만 받는다. */
-  const FULL = "data/mfds/", FULL_IDX = "MFDS_IDX", FULL_BRD = "MFDS_BRD", FOUND = "MFDS_FOUND", FOUND_MAX = 5000;
+  const FULL = "data/mfds/", FULL_IDX = "MFDS_IDX", FULL_BRD = "MFDS_BRD", FULL_SEL = "MFDS_SEL", FOUND = "MFDS_FOUND", FOUND_MAX = 5000;
   const fullNorm = (s) => String(s || "").normalize("NFKC").toLowerCase().replace(/[\s_~]+/g, "");
   // 업체명 비교용: 회사 형태 표시를 떼고, 한글로 적은 영문 약자를 하나로 맞춘다(씨제이 = CJ)
   const ABBR = [["씨제이", "cj"], ["에스피씨", "spc"], ["지에스", "gs"], ["비지에프", "bgf"], ["에프앤비", "f&b"], ["에프엔비", "f&b"], ["에치와이", "hy"], ["에이치와이", "hy"], ["엘지", "lg"], ["오케이에프", "okf"]];
   const brandNorm = (s) => { let x = fullNorm(s).replace(/주식회사|\(주\)|㈜|\(유\)|유한회사/g, ""); for (const [a, b] of ABBR) if (x.includes(a)) x = x.split(a).join(b); return x; };
+  // 자료에 적힌 법인 이름이 흔히 부르는 이름과 다른 곳
+  const ALIAS = { "쿠팡": "씨피엘비", "세븐일레븐": "코리아세븐", "스타벅스": "에스씨케이컴퍼니", "gs25": "gs리테일", "cu": "bgf", "emart": "이마트", "costco": "코스트코", "homeplus": "홈플러스", "무지": "무인양품", "muji": "무인양품" };
+  const brandAlts = (w) => { const b = brandNorm(w); return [...new Set([w, b, ALIAS[w]].filter((x) => x && x.length >= 2))]; };
+  // 'CU' 는 cup·cucumber 같은 영어 낱말 속 글자와 구분한다(앞뒤가 영문자면 아님)
+  const alone = (s, w) => w !== "cu" || /(?:^|[^a-z])cu(?![a-z])/.test(s);
   const wordsOf = (q) => [...new Set(String(q).split(/\s+/).map(fullNorm).filter(Boolean))];
   // 기본 목록 검색: 낱말마다 이름이나 업체명에 있으면 찾은 것으로 본다('농심 새우깡', 'CJ 만두')
   const hayMemo = new WeakMap();
   function matcher(query) {
-    const words = wordsOf(query).map((w) => [w, brandNorm(w)]);
+    const words = wordsOf(query).map((w) => [w, brandAlts(w)]);
     if (!words.length) return () => false;
     return (it) => {
       let h = hayMemo.get(it);
-      if (h == null) { h = `${fullNorm(`${it.name} ${it.name_ko || ""}`)}\n${fullNorm(it.brand)} ${brandNorm(`${it.brand || ""} ${it.brand_ko || ""}`)}`; hayMemo.set(it, h); }
-      return words.every(([w, b]) => h.includes(w) || (b && h.indexOf(b, h.indexOf("\n")) >= 0));
+      if (h == null) { h = `${fullNorm(`${it.name} ${it.name_ko || ""}`)}\n${fullNorm(it.brand)} ${brandNorm(`${it.brand || ""} ${it.brand_ko || ""}`)} ${fullNorm(it.seller)} ${brandNorm(it.seller)}`; hayMemo.set(it, h); }
+      const cut = h.indexOf("\n");
+      return words.every(([w, alts]) => (h.includes(w) && alone(h, w)) || alts.some((b) => b !== "cu" && h.indexOf(b, cut) >= 0));
     };
   }
+  // 목록에 '수입·판매 이마트'를 붙일지: 검색어가 그 업체 때문에 맞았을 때만
+  const sellerHit = (it, query) => { if (!it.seller || !query) return false; const s = `${fullNorm(it.seller)} ${brandNorm(it.seller)}`; return wordsOf(query).some((w) => brandAlts(w).some((b) => b !== "cu" && s.includes(b))); };
   let full = null, fullWait = null;
   const chunks = new Map();
   async function getJson(url) { const r = await fetch(url); if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); }
@@ -205,29 +214,31 @@
     })().finally(() => { fullWait = null; });
     return fullWait;
   }
-  // 업체명 색인(따로 저장). 못 받으면 이번에는 이름으로만 찾고 다음 검색 때 다시 받는다.
-  async function fullBrands() {
-    const f = await fullIndex(), C = window.RamenCategories;
-    if (f.brands) return f;
-    try {
-      const old = C && C.packGet ? await C.packGet(FULL_BRD) : null;
-      let text = old && old.ver === f.meta.v ? old.text : "";
-      if (!text) {
-        const r = await fetch(`${FULL}brand.txt?v=${f.meta.v}`);
-        if (!r.ok) throw new Error(`HTTP ${r.status}`);
-        text = await r.text();
-      }
-      const cut = text.indexOf("\n"), ids = text.slice(cut + 1).split(",");
-      if (ids.length !== f.meta.n) throw new Error("색인 오류");
-      f.brandOf = Uint16Array.from(ids, (x) => parseInt(x, 36));
-      f.brands = text.slice(0, cut).split("\t").map((b) => `${b} ${brandNorm(b)}`);
-      if (!(old && old.ver === f.meta.v) && C && C.packPut) await C.packPut({ key: FULL_BRD, ver: f.meta.v, text });
-    } catch (_) { /* 이름으로만 */ }
+  // 업체명(제조, 수입·유통) 색인(따로 저장). 못 받으면 이번에는 이름으로만 찾고 다음 검색 때 다시 받는다.
+  async function nameList(file, key, m) {
+    const C = window.RamenCategories, old = C && C.packGet ? await C.packGet(key) : null, had = old && old.ver === m.v && old.text;
+    let text = had ? old.text : "";
+    if (!text) {
+      const r = await fetch(`${FULL}${file}?v=${m.v}`);
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      text = await r.text();
+    }
+    const cut = text.indexOf("\n"), ids = text.slice(cut + 1).split(",");
+    if (ids.length !== m.n) throw new Error("색인 오류");
+    if (!had && C && C.packPut) await C.packPut({ key, ver: m.v, text });
+    return { list: text.slice(0, cut).split("\t"), of: Uint16Array.from(ids, (x) => parseInt(x, 36)) };
+  }
+  async function fullNames() {
+    const f = await fullIndex(), keys = (list) => list.map((b) => (b ? `${fullNorm(b)} ${brandNorm(b)}` : ""));
+    await Promise.all([
+      f.brands ? 0 : nameList("brand.txt", FULL_BRD, f.meta).then((x) => { f.brandOf = x.of; f.brands = keys(x.list); }).catch(() => 0),
+      f.sellers ? 0 : nameList("seller.txt", FULL_SEL, f.meta).then((x) => { f.sellerOf = x.of; f.sellerKeys = keys(x.list); f.sellers = x.list; }).catch(() => 0),
+    ]);
     return f;
   }
   // 검색어의 낱말이 모두 이름이나 업체명에 든 제품 번호. 순서: 이름이 같음 → 검색어로 시작 → 짧은 이름, 업소용은 뒤로
   async function fullSearch(query) {
-    const { text, at, meta: m, brands, brandOf } = await fullBrands(), words = wordsOf(query);
+    const { text, at, meta: m, brands, brandOf, sellerKeys, sellerOf } = await fullNames(), words = wordsOf(query);
     if (fullNorm(query).length < 2 || !words.length) return [];
     // 낱말마다 표시: 1 = 이름에 있음, 2 = 업체명에 있음
     const marks = words.map((w) => {
@@ -236,13 +247,14 @@
       for (let p = text.indexOf(w); p >= 0; p = text.indexOf(w, at[line + 1])) {
         let lo = line, hi = m.n - 1;
         while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (at[mid] <= p) lo = mid; else hi = mid - 1; }
-        line = lo; mark[line] = 1;
+        line = lo; if (alone(text.slice(at[line], at[line + 1] - 1), w)) mark[line] = 1;
         if (line + 1 >= m.n) break;
       }
-      const b = brandNorm(w);
-      if (brands && b.length >= 2) {
-        const ok = brands.map((x) => x.includes(w) || x.includes(b));
-        if (ok.includes(true)) for (let i = 0; i < m.n; i += 1) if (ok[brandOf[i]]) mark[i] |= 2;
+      const alts = brandAlts(w).filter((b) => b !== "cu");
+      for (const [list, of] of [[brands, brandOf], [sellerKeys, sellerOf]]) {
+        if (!list || !alts.length) continue;
+        const ok = list.map((x) => alts.some((b) => x.includes(b)));
+        if (ok.includes(true)) for (let i = 0; i < m.n; i += 1) if (ok[of[i]]) mark[i] |= 2;
       }
       return mark;
     });
@@ -265,13 +277,14 @@
   }
   // 제품 번호들 → 앱 항목. used: 이미 쓰는 이름(겹치면 뒤에 업체명을 붙인다), have: 식품코드 → 이미 불러온 항목
   async function fullItems(ids, used, have) {
-    const { meta: m } = await fullIndex(), need = [...new Set(ids.map((i) => Math.floor(i / m.size)))], got = new Map();
+    const { meta: m, sellers, sellerOf } = await fullNames(), need = [...new Set(ids.map((i) => Math.floor(i / m.size)))], got = new Map();
     await Promise.all(Array.from({ length: Math.min(6, need.length) }, async () => { while (need.length) { const no = need.shift(); got.set(no, await chunk(no)); } }));
     const out = [];
     for (const i of ids) {
       const row = got.get(Math.floor(i / m.size))[i % m.size], r = {};
       m.keys.forEach((k, x) => { if (row[x] != null) r[k] = row[x]; });
-      const it = have.get(r.code) || mfdsItem(r, used) || mfdsItem(Object.assign({}, r, { name: `${r.name} #${String(r.code).slice(-4)}` }), used);
+      if (sellers) r.seller = sellers[sellerOf[i]];
+      const old = have.get(r.code), it = (old && r.seller && !old.seller ? Object.assign({}, old, { seller: (mfdsItem(r, new Set()) || {}).seller || "" }) : old) || mfdsItem(r, used) || mfdsItem(Object.assign({}, r, { name: `${r.name} #${String(r.code).slice(-4)}` }), used);
       if (it) out.push(it);
     }
     return out;
@@ -309,5 +322,5 @@
       return null;
     };
   }
-  window.RamenPacks = { matcher, fullNorm, fullSearch, fullItems, foundCached, foundPut, FOUND_MAX, fullReady: () => !!full, mfdsCached, mfdsRefresh, convertMfds, mfdsLast: () => mfdsLast, twinIndex, ensure, cached, has: (c) => !!FILE[c], FILE, last: () => last, convert, PACK_VER };
+  window.RamenPacks = { matcher, sellerHit, fullNorm, fullSearch, fullItems, foundCached, foundPut, FOUND_MAX, fullReady: () => !!full, mfdsCached, mfdsRefresh, convertMfds, mfdsLast: () => mfdsLast, twinIndex, ensure, cached, has: (c) => !!FILE[c], FILE, last: () => last, convert, PACK_VER };
 })();

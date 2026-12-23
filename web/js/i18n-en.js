@@ -709,3 +709,5 @@ Object.assign(window.RAMEN_EN = window.RAMEN_EN || {}, {
   "식약처 전체 자료를 받지 못했습니다.": "Couldn't load the full MFDS data.", "식약처 전체 자료 {n}건 중 {m}건 불러옴": "Loaded {m} of {n} from all MFDS data",
   "다시 시도": "Retry", "식약처 전체 자료에 더 없음": "Nothing more in the full MFDS data", "식약처 전체 자료에서 찾기": "Search all MFDS data",
 });
+/* v6.6 수입·판매 업체 */
+Object.assign(window.RAMEN_EN = window.RAMEN_EN || {}, { "수입·판매 {b}": "Imported/sold by {b}" });
