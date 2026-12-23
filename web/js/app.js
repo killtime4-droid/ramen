@@ -18,9 +18,9 @@ const STORE = {
   aiUse: "ramen-ai-use",       // { day, count } 이 휴대폰의 하루 AI 호출 수
 };
 // 앱 버전: version.json 과 다르면 묵은 캐시를 버리고 새로 받는다. 배포할 때 version.json·sw.js 와 같이 올린다.
-const APP_VERSION = "2027.01.20-gen32";
+const APP_VERSION = "2027.01.21-gen33";
 // sw.js 의 CACHE 번호와 같게 올린다. 드로어 하단에 v4.0 처럼 보인다.
-const CACHE_NO = 60;
+const CACHE_NO = 61;
 const CFG = window.RAMEN_CONFIG || {};
 // 기기 지역: 첫 실행에서만 감지해 저장하고, 국가별 1일 나트륨 기준을 엔진에 연결한다(사용자가 바꾼 값이 항상 우선).
 const Region = window.RamenRegion || null;
@@ -138,7 +138,10 @@ function rangeIssues(values) {
   return out;
 }
 // 검증 스크립트가 남긴 issues 코드 → 사람이 읽는 말 (열량/나트륨 없음은 아래에서 따로 붙인다)
-const VSRC_TEXT = { curated: "수록 제품 · 점검 통과", "off-check": "해외DB 값 · 점검 통과", "off-live": "오픈푸드DB 재확인 · 점검 통과", user: "내 기기 검증 완료 · 외부 데이터가 덮어쓰지 않음" };
+const VSRC_TEXT = { curated: "수록 제품 · 점검 통과", "off-check": "해외DB 값 · 점검 통과", "off-live": "오픈푸드DB 재확인 · 점검 통과", user: "내 기기 검증 완료 · 외부 데이터가 덮어쓰지 않음", ai: "AI 추정치 (실제 조리법·양에 따라 다를 수 있음)", "user-ai": "AI 추정치를 내가 수정한 값 (실제 조리법·양에 따라 다를 수 있음)" };
+// 면·라면류가 아니면 '봉지라면' 대신 식품군 이름을 보인다
+const formOrGroup = (rep) => { const K = window.RamenCategories, g = K ? K.of(findItem(rep.name) || rep) : "ramen"; return g === "ramen" ? tv(rep.form) : t(K.LABEL[g]); };
+const isAiEst = (it) => !!(it && (it.vsrc === "ai" || it.vsrc === "user-ai"));   // 사진만 보고 추정한 값: 검증 완료로 올리지 않고, 공용 DB 기여에도 넣지 않는다
 const isMine = (it) => !!(it && it.custom && it.verified === true && it.vsrc === "user");   // 내가 포장지로 확인·저장한 최상위 등급
 const ISSUE_TEXT = {
   basis100: "100g 기준 값 (1개 무게를 몰라 환산 못함)", kcal_low: "열량이 낮음 (200kcal 미만)", kcal_high: "열량이 높음 (800kcal 초과)",
@@ -290,7 +293,7 @@ function renderTop() {
     $("top").innerHTML = `
       <div class="brand">
         <button class="back" id="back">${A.icon("back")}${t({ rank: "랭킹", diary: "식단", settings: "기준" }[state.prev] || "목록")}</button>
-        <span class="top-right"><span class="badge">${esc(tv(state.report.country))} · ${esc(tv(state.report.form))}</span>${themeButton()}</span>
+        <span class="top-right"><span class="badge">${esc(tv(state.report.country))} · ${esc(formOrGroup(state.report))}</span>${themeButton()}</span>
       </div>`;
     $("back").onclick = () => { state.view = state.prev || "list"; render(); };
     bindTopButtons();
@@ -620,6 +623,7 @@ function srcBadge(item) {
 }
 function srcBadge0(item) {
   if (isMine(item)) return `<span class="src mine">${t("내 기기 검증 완료")}</span>`;
+  if (isAiEst(item)) return `<span class="src ai">${t("AI 추정치")}</span>`;
   if (item.source === "ai") return `<span class="src ai">${t("자동 판독")}</span>`;
   if (item.custom) return `<span class="src mine">${t("내 DB")}</span>`;
   if (item.source === "off") return `<span class="src off">${t("해외DB")}</span>`;
@@ -1393,7 +1397,7 @@ function renderDetail() {
       </div>
       ${src.source === "off" && !(src.fetched && src.country === offCountry()) ? `<div class="src-warn">${t("해외판 기준 · 국내 제품과 다를 수 있음")}</div>` : ""}
       ${src._audit && src._audit.check ? `<div class="warnbox" style="margin:8px 0 0">${(src._audit.math || []).length ? `<b class="mathbad">${t("수치 오차 의심 (포장지 확인 필요)")}</b><br>` : `${t("확인 필요")} · `}${esc(src._audit.reasons.join(" · "))}${src.verified === false || (src._audit.math || []).length ? `<br><button type="button" class="linkbtn" id="fix-values">${t("값 수정·제보 (저장하면 확인 완료)")}</button>` : ""}</div>` : ""}
-      ${src.verified === true && src.vsrc ? `<p class="vtag">${t(VSRC_TEXT[src.vsrc] || "검증됨")}</p>` : ""}
+      ${src.verified === true && src.vsrc ? `<p class="vtag${isAiEst(src) ? " aiest" : ""}">${t(VSRC_TEXT[src.vsrc] || "검증됨")}</p>` : ""}
       ${src._audit && src._audit.converted ? `<div class="tip" style="margin:8px 0 0">${t("100g 기준 값으로 보여 {w}g 1개 기준으로 환산했습니다.", { w: Math.round(src.weight) })}</div>` : ""}
       ${allergyHit.length ? `<div class="alert-bad">${A.icon("alert")}${t("알레르기 충돌")} · ${esc(allergyHit.map(tv).join(", "))}</div>` : ""}
       <div class="hero">
@@ -1439,7 +1443,7 @@ function renderDetail() {
   bindReview2(report.name);
   $("main").querySelectorAll(".alt[data-name]").forEach((b) => { b.onclick = () => openProduct(b.dataset.name); });
   // 확인 화면을 현재 값으로 채워 연다. 저장하면 내 값이 우선(내 기기 검증 완료)이 되고 외부 데이터가 덮어쓰지 않는다.
-  const fixNum = () => openReview(fixDraft(src, true), { source: "manual", barcode: src.barcode || "", basis: "", keepName: src.name });
+  const fixNum = () => openReview(fixDraft(src, true), { source: "manual", barcode: src.barcode || "", basis: "", keepName: src.name, est: isAiEst(src) ? src.vsrc : "" });
   if ($("fix-values")) $("fix-values").onclick = fixNum;
   if ($("fix-num")) $("fix-num").onclick = fixNum;
   if ($("fix-photo")) $("fix-photo").onclick = () => { state.photoFor = { barcode: src.barcode || "", draft: fixDraft(src, false), ref: refOf(src), keepName: src.name }; pickLabelPhoto(); };
@@ -2265,7 +2269,7 @@ function registerItem(item) {
   const custom = loadJSON(STORE.custom, []).filter((c) => c.name !== item.name);
   custom.push(item);
   saveJSON(STORE.custom, custom);
-  if (window.RamenGenesis) window.RamenGenesis.onRegister(item);   // 공용 DB 에 없는 새 라면이면 기여 큐에 자동 기록
+  if (window.RamenGenesis && !isAiEst(item)) window.RamenGenesis.onRegister(item);   // 공용 DB 에 없는 새 라면이면 기여 큐에 자동 기록
   rebuildItems();
   // 브라우저가 공간이 모자랄 때 지우지 않도록 영구 저장을 부탁한다.
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
@@ -2327,10 +2331,10 @@ async function analyzePhoto(file) {
     if (blob !== file) setPhotoUrl(URL.createObjectURL(blob));
     // 바로 인식하지 않고, 영양성분표 부분만 맞추는 가벼운 단계를 먼저 보여 준다(전체 인식도 고를 수 있다).
     stopCamera();
-    state.crop = { img, raw, pending: pendingBarcode, box: { x: 0.08, y: 0.22, w: 0.84, h: 0.56 } };
-    state.busy = false;
-    setPipe({ note: "" }, true);
-    render();
+    const crop = { img, raw, pending: pendingBarcode, box: { x: 0.08, y: 0.22, w: 0.84, h: 0.56 } };
+    // Gemini 키가 있으면 AI 가 먼저 본다(포장지 숫자 보정은 표를 직접 맞추는 화면이 먼저). 안 되면 이유와 함께 아래 기본 인식으로.
+    if (Vis && Vis.hasKey() && !pendingBarcode) { await runVision(crop, true); return; }
+    showCrop(crop, Vis && !Vis.hasKey() ? Vis.REASON.no_key : "");
   } catch (error) {
     photoFail((error && error.message) || t("사진을 분석하지 못했습니다."), pendingBarcode ? { barcode: pendingBarcode.barcode, draft: pendingBarcode.draft } : null);
   } finally {
@@ -2338,15 +2342,179 @@ async function analyzePhoto(file) {
   }
 }
 
+/* ---------- Vision AI(Gemini, 내 키가 있을 때만) ---------- */
+const Vis = window.RamenVision || null;
+let visionSeq = 0;
+if (Vis) Vis.onCall = () => aiCount();
+function showCrop(crop, note) {
+  if (state.view !== "camera") return;
+  state.busy = false;
+  state.cands = null; state.review = null; state.fail = null;
+  state.crop = Object.assign(crop, { note: note || "" });
+  setPipe({ note: "" }, true);
+  render();
+}
+// 순서: 바코드(있으면 DB·오픈푸드DB 값이 AI 보다 정확) → AI 인식 → 제품명으로 DB 대조 → 없으면 AI 추정치 확인 화면
+async function runVision(crop, withBarcode) {
+  const seq = (visionSeq += 1), live = () => seq === visionSeq && state.view === "camera", img = crop.img, pending = crop.pending;
+  state.crop = null; state.cands = null; state.review = null; state.fail = null;
+  state.busy = true;
+  setPipe({ barcode: withBarcode ? "run" : "skip", note: "바코드 찾는 중" }, true);
+  render();
+  try {
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    let code = (pending && pending.barcode) || "";
+    if (withBarcode && !code) {
+      const info = {};
+      code = window.RamenBarcode.readFrom(img, 1400, null, info) || (window.RamenBarcode.readDeep ? window.RamenBarcode.readDeep(img, info).code : "") || "";
+      if (code) {
+        if (resolveLocalBarcode(code)) { await analyzeImage(img, null); return; }   // DB 에 있는 바코드: AI 를 부르지 않는다
+        setScan(code, "조회 중");
+        try {
+          const off = await Promise.race([window.RamenSources.lookupOFF(code), new Promise((_, no) => setTimeout(() => no(new Error("timeout")), 6000))]);
+          if (!live()) return;
+          setScan(code, off.found ? "실시간 Open Food Facts" : "없음", { via: off.via && off.via.code });
+          if (off.found && off.hasNumbers) { openReview(off.draft, { source: "off", barcode: code, basis: off.basis, img, error: off.warn || "" }); return; }
+        } catch (error) { setScan(code, "오류", { err: `Open Food Facts · ${offErrText(error)}` }); }
+      }
+    }
+    if (!live()) return;
+    const cached = !pending && aiCacheGet(aiKeys("", img));
+    if (cached) { diagLog(t("AI 캐시: {name} (API 호출 없음)", { name: cached })); openKnownProduct(cached, { source: "photo" }, img); return; }
+    setPipe({ barcode: code ? "ok" : "miss", ocr: "skip", ai: "run", note: "AI가 사진을 보는 중" });
+    let ai;
+    try { ai = await Vis.analyze(imageToBase64(crop.raw || img, 1536), I.lang); }
+    catch (error) {
+      if (!live()) return;
+      const why = t(error && error.code ? error.message : Vis.REASON.busy);
+      diagLog(`Vision AI: ${why}`);
+      toast(why);
+      showCrop(crop, why);
+      return;
+    }
+    if (!live()) return;
+    diagLog(`Vision AI: ${ai.name || "-"} · ${t(`신뢰도 ${ai.confidence}`)}`);
+    setPipe({ ai: "ok", local: "run", note: "실제 DB와 대조하는 중" });
+    await visionMatch({ img, code, pending, ai, tier: 0, live });
+  } catch (error) {
+    if (live()) showCrop(crop, (error && error.message) || t("사진을 분석하지 못했습니다."));
+  } finally { if (seq === visionSeq && !state.crop) state.busy = false; }
+}
+// AI 가 말한 제품명을 ① 내장·내 DB ② 나라별 데이터 팩 ③ 오픈푸드DB 순서로 찾는다. 앞 단계에서 찾으면 뒤는 보지 않는다.
+async function visionMatch(ctx) {
+  const { ai, img, code, pending, live } = ctx;
+  const readLabel = ai.kind === "label";
+  if (ai.name && !pending) {
+    // 요리는 이름이 똑같을 때만(‘김치찌개’ 사진을 ‘김치찌개라면’ 으로 보지 않게), 시판 제품 DB 는 보지 않는다
+    const min = ai.kind === "dish" ? 0.99 : 0.66;
+    const TIERS = [
+      ["내장 DB", async () => state.items.filter((i) => !i.pack && !i.fetched && (ai.kind === "dish" || !isAiEst(i)))],
+      ["나라별 데이터", async () => {
+        const c = Vis.country(ai.code);
+        if (c && window.RamenPacks && window.RamenPacks.has(c)) await C.within(loadPack(c), 15000, 0).catch(() => 0);
+        return state.items.filter((i) => i.pack);
+      }],
+      ["오픈푸드DB", async () => {
+        const kept = state.items.filter((i) => i.fetched && !i.pack);
+        if (Vis.match(kept, ai, min).length) return kept;
+        setPipe({ off: "run" });
+        try {
+          const term = `${ai.brand && !ai.name.includes(ai.brand) ? `${ai.brand} ` : ""}${ai.name}`;
+          const got = await C.within(window.RamenSources.searchOFFText(term, Vis.country(ai.code), 1, []), 9000);
+          return kept.concat(got || []);
+        } catch (error) { diagLog(`Open Food Facts: ${offErrText(error)}`); return kept; }
+      }],
+    ];
+    TIERS.push(["내 DB", async () => state.items.filter(isAiEst)]);   // 내가 저장한 AI 추정치는 실제 DB 를 다 본 뒤에만
+    if (ai.kind === "dish") TIERS.length = 1;   // 접시에 담긴 요리를 시판 포장 제품과 잇지 않는다(내 DB·내장 DB 에 같은 이름이 있을 때만)
+    for (let k = ctx.tier; k < TIERS.length; k += 1) {
+      const [label, load] = TIERS[k];
+      const pool = await load();
+      if (!live()) return;
+      const hits = Vis.match(pool, ai, min).filter((h) => h.item.kcal != null || h.item.na != null);
+      diagLog(`Vision AI → ${t(label)}: ${hits.length ? hits.slice(0, 3).map((h) => `${dn(h.item)} ${Math.round(h.score * 100)}%`).join(", ") : t("없음")}`);
+      if (!hits.length) continue;
+      setPipe({ local: k < 2 ? "ok" : "miss", off: k === 2 ? "ok" : "skip", note: "실제 DB에서 찾음" });
+      const c2 = Object.assign({}, ctx, { tier: k + 1, src: hits[0].item.custom ? "내 DB" : label });
+      // 이름이 똑같고 후보가 하나뿐이면 바로, 봉지/컵·매운맛/순한맛처럼 갈리면 고르게 한다
+      if (!readLabel && ai.kind !== "dish" && ai.confidence === "높음" && hits[0].score >= 0.97 && hits[0].brandOk && !(hits[1] && hits[1].score >= 0.8)) { visionPick(hits[0].item, c2); return; }
+      showCandidates(hits, { img, code, ocrText: [ai.brand, ai.name].filter(Boolean).join(" "), vision: c2 });
+      return;
+    }
+  }
+  setPipe({ local: "miss", off: ctx.tier > 2 || ai.kind !== "dish" ? "miss" : "skip", note: "AI 결과 확인" });
+  visionReview(ctx);
+}
+// DB 제품을 골랐을 때: 실제 DB 값으로 연다(AI 추정 숫자는 버린다)
+async function visionPick(item, ctx) {
+  state.cands = null; state.busy = false;
+  if (!findItem(item.name) && item.fetched) {
+    mergeFetched([item]);
+    try { await window.RamenCategories.itemsPut([item]); } catch (_) { /* 이번 실행 동안만 보관 */ }
+  }
+  if (!findItem(item.name)) { openReview(fixDraft(item, true), { source: "off", barcode: item.barcode || ctx.code || "", basis: "", img: ctx.img }); return; }
+  if (ctx.code && !barcodeLinks()[ctx.code]) linkBarcode(ctx.code, item.name);
+  aiCachePut(aiKeys(ctx.code, ctx.img), item.name);
+  toast(t("AI가 알아본 제품 · {db} 값으로 표시", { db: t(ctx.src) }));
+  openKnownProduct(item.name, { source: "photo" }, ctx.img);
+}
+function visionReview(ctx) {
+  const { ai, img, code, pending } = ctx, v = ai.values, base = (pending && pending.draft) || {};
+  const BASIS = { whole: ai.kind === "dish" ? "사진 속 음식 전체 기준" : "포장 1개 전체 기준", per100x: "100g당 값을 내용량으로 환산", per100: "100g당 값 그대로 (내용량을 못 읽음)", serving: "1회 제공량 기준" };
+  const draft = Object.assign({}, base, {
+    name: base.name || ai.name, brand: base.brand || ai.brand, country: base.country || Vis.country(ai.code) || undefined, cat: base.cat || ai.cat,
+    weight: ai.weight, n100: ai.n100, pack_g: ai.pack_g || (ai.basis === "whole" ? ai.weight : null), serving_g: ai.serving_g,
+  }, v);
+  openReview(draft, {
+    source: "ai", barcode: code, img, ai, ref: (pending && pending.ref) || null, keepName: (pending && pending.keepName) || "",
+    est: ai.kind === "label" ? "" : "ai", basis: BASIS[ai.basis],
+    error: ai.confidence === "낮음" ? t("AI 신뢰도가 낮습니다. 이름과 숫자를 꼭 확인해 주세요.") : "",
+  });
+}
+// 확인·후보 화면 위에 보이는 AI 인식 요약
+function aiCard(ai, est) {
+  const bits = [ai.brand, Vis.country(ai.code) ? tv(Vis.country(ai.code)) : "", window.RamenCategories ? t(window.RamenCategories.LABEL[ai.cat]) : "", ai.serving].filter(Boolean);
+  return `<div class="aicard"><div class="cmp-h"><b>${t("AI 인식")} · ${esc(ai.name || t("이름 없음"))}</b><span class="badge ${ai.confidence === "높음" ? "ok" : ai.confidence === "낮음" ? "warn" : ""}">${t(`신뢰도 ${ai.confidence}`)}</span></div>
+    ${bits.length ? `<p>${esc(bits.join(" · "))}</p>` : ""}
+    ${est === "ai" ? `<span class="aiest">${t("AI 추정치 (실제 조리법·양에 따라 다를 수 있음)")}</span>` : ai.kind === "label" && est === "" ? `<span class="aiest read">${t("AI가 영양표에서 읽은 값 · 포장지와 맞는지 확인")}</span>` : ""}</div>`;
+}
+// ≡ 메뉴의 키 칸. 저장된 키는 끝 4자리만 보인다.
+function aiKeyPanel() {
+  if (!Vis) return "";
+  const on = Vis.hasKey();
+  return `<div class="aikey">
+    <label for="gk-in">${t("AI 이미지 인식 API 키(Gemini)")}</label>
+    <p class="upd-st" id="gk-st">${on ? `${t("저장됨")} ${esc(Vis.masked())} · ${t("오늘 {n}회 사용", { n: aiUsage() })}` : t("키가 없으면 바코드·글자 인식만 사용합니다.")}</p>
+    <input class="input" id="gk-in" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="${esc(on ? t("새 키로 바꾸기") : t("API 키 붙여넣기"))}">
+    <div class="actions"><button type="button" class="ghost" id="gk-save">${t("키 저장")}</button><button type="button" class="ghost" id="gk-del" ${on ? "" : "disabled"}>${t("키 삭제")}</button></div>
+    <p class="upd-st">${t("키는 이 브라우저에만 저장되고 백업·동기화에 들어가지 않습니다. 켜 두면 고른 사진이 구글 Gemini로 전송되며, 무료 등급에서는 구글의 제품 개선에 쓰일 수 있으니 얼굴·개인정보가 있는 사진은 피하세요. 결제가 연결된 키는 요금이 나올 수 있습니다.")}</p>
+    <a class="linkbtn" href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">${t("무료 키 만들기 (Google AI Studio)")}</a>
+  </div>`;
+}
+function aiKeyBind(repaint) {
+  if (!Vis || !$("gk-save")) return;
+  $("gk-save").onclick = async () => {
+    const v = $("gk-in").value;
+    if (!Vis.setKey(v)) { toast(t("API 키 형식이 아닙니다. 다시 붙여 넣어 주세요.")); return; }
+    repaint();
+    toast(t("키를 이 기기에 저장했습니다. 확인하는 중…"));
+    const r = await Vis.check();
+    toast(t(r === "ok" ? "Gemini 연결 확인 · 이제 사진을 AI가 먼저 봅니다" : r === "bad_key" ? "구글이 이 키를 거절했습니다. 키를 확인해 주세요." : "키는 저장했지만 연결은 확인하지 못했습니다."));
+  };
+  $("gk-del").onclick = () => { Vis.removeKey(); repaint(); toast(t("이 기기에서 키를 지웠습니다.")); };
+}
+
 /* ---------- 영양성분표 자르기 ---------- */
 function cropBody() {
   const b = state.crop.box, pc = (v) => `${(v * 100).toFixed(2)}%`;
   return `<div class="crop">
+    ${state.crop.note ? `<div class="tip crop-note" role="status">${esc(t(state.crop.note))}</div>` : ""}
     <b>${t("영양성분표에 네모를 맞춰 주세요")}</b>
     <p>${t("표만 잘라 읽으면 훨씬 정확합니다. 제품명이나 바코드 사진이면 전체 인식을 누르세요.")}</p>
     <div class="crop-wrap"><div class="crop-stage" id="crop-stage"><img src="${esc(state.photoUrl)}" alt="${esc(t("찍은 사진"))}" draggable="false">
       <div class="crop-box" id="crop-box" tabindex="0" role="group" aria-label="${esc(t("자를 영역 · 끌어서 옮기기"))}" style="left:${pc(b.x)};top:${pc(b.y)};width:${pc(b.w)};height:${pc(b.h)}"><i data-h="nw"></i><i data-h="ne"></i><i data-h="sw"></i><i data-h="se"></i></div></div></div>
     <button class="primary block" id="crop-ok">${A.icon("scan")}${t("이 영역 인식")}</button>
+    ${Vis && Vis.hasKey() ? `<button class="ghost block" id="crop-ai">${A.icon("agent")}${t("AI로 인식")}</button>` : ""}
     <div class="actions"><button class="ghost" id="crop-all">${t("전체 인식")}</button><button class="ghost" id="crop-again">${A.icon("camera")}${t("다시 찍기")}</button></div>
   </div>`;
 }
@@ -2391,6 +2559,7 @@ function bindCrop() {
   };
   $("crop-ok").onclick = go(() => analyzeTable(c));
   $("crop-all").onclick = go(() => analyzeImage(c.img, c.pending));
+  if ($("crop-ai")) $("crop-ai").onclick = () => runVision(c, false);
   $("crop-again").onclick = () => { state.photoFor = c.pending || null; $("file-cam").click(); };
 }
 // 원본 해상도에서 고른 네모만 잘라 낸다(글자 인식기가 다시 가로 1300px 로 맞춘다).
@@ -2492,12 +2661,12 @@ function pickCands(hits, min) {
   const top = hits && hits[0] ? hits[0].score : 0;
   return (hits || []).filter((h) => h.score >= (min || 0.5) && h.score >= top - 0.25).slice(0, 3);
 }
-function candCards(list) {
+function candCards(list, vision) {
   return list.map((h, i) => {
     const it = h.item;
     return `<button type="button" class="cand" data-i="${i}">
       <span class="cd-nm"><b>${esc(dn(it).replace(/\s*\((?:[\d.]+g|100g당)\)\s*$/, ""))}</b>
-        <small>${esc(dbrand(it))}${it.weight ? ` · ${Math.round(it.weight)}g` : ""} · ${esc(tv(it.country))}${it.form === "컵라면" ? ` · ${t("컵")}` : ""}${h.learned ? ` · ${t("학습한 글자")}` : ""}</small></span>
+        <small>${esc(dbrand(it))}${it.weight ? ` · ${Math.round(it.weight)}g` : ""} · ${esc(tv(it.country))}${it.form === "컵라면" ? ` · ${t("컵")}` : ""}${h.learned ? ` · ${t("학습한 글자")}` : ""}${vision ? `<br>${it.kcal == null ? "-" : Math.round(it.kcal)} kcal · Na ${it.na == null ? "-" : Math.round(it.na).toLocaleString("en-US")} mg` : ""}</small></span>
       <span class="cd-pct">${t("일치 {n}%", { n: Math.round(h.score * 100) })}</span>
     </button>`;
   }).join("");
@@ -2535,6 +2704,10 @@ function showCandidates(hits, ctx) {
 }
 // 후보를 눌렀을 때: 글자 학습 → (바코드가 있었다면 연결) → 제품 열기(사진 등록 질문은 openKnownProduct 가 한다)
 function chooseCandidate(name, text, ctx) {
+  if (ctx && ctx.vision) {
+    const h = ((state.cands && state.cands.list) || []).find((x) => x.name === name);
+    if (h) { visionPick(h.item, ctx.vision); return; }
+  }
   learnFrom(text, name);
   if (ctx && ctx.code && !barcodeLinks()[ctx.code]) linkBarcode(ctx.code, name);
   state.cands = null;
@@ -2793,15 +2966,15 @@ function saveReview() {
   const item = {
     name,
     brand: d.brand || t("직접 등록"),
-    country: state.base.countries.includes(d.country) ? d.country : "한국",
+    country: state.base.countries.includes(d.country) || (state.countries || []).includes(d.country) ? d.country : "한국",
     form: d.form === "컵라면" ? "컵라면" : "봉지라면",
     broth: !/볶음|비빔|짜장|짜파/.test(name),
     spiciness: d.spiciness || "보통맛",
     note: `${t(SOURCE_LABEL[r.source] || "직접 입력")} · ${t("확인 후 저장")} ${todayStr()}`,
     ingredients: d.ingredients || "",
     allergy: d.allergy || [],
-    weight: num(d.weight), kcal: num(d.kcal), na: num(d.na), carbo: num(d.carbo), sugar: num(d.sugar),
-    fat: num(d.fat), sat_fat: num(d.sat_fat), trans: num(d.trans), chol: num(d.chol), pro: num(d.pro), fiber: num(d.fiber),
+    // 못 읽은 칸은 0 이 아니라 '모름'으로 남긴다
+    ...Object.fromEntries(["weight", ...NUTRI_KEYS].map((k) => [k, present(d[k]) ? num(d[k]) : null])),
     source: r.source, barcode: r.barcode || "", saved_at: new Date().toISOString(),
     custom: true,
     cat: window.RamenCategories ? window.RamenCategories.classify({ name, brand: d.brand, tags: (r.orig || {}).cats, text: d.ingredients, cat: d.cat || (r.orig || {}).cat }) : "ramen",
@@ -2810,6 +2983,8 @@ function saveReview() {
   };
   // 100g·총내용량 환산과, 대조했던 원래 DB 값을 함께 남긴다(내 기기 검증 완료 제품의 상세 화면에서 다시 볼 수 있게).
   const o = r.orig || {}, edited = ["weight", ...N100_KEYS].some((k) => num(o[k]) !== num(d[k]));
+  if (r.est) item.vsrc = edited ? "user-ai" : r.est;   // 사진만 본 추정치는 고쳐도 '내 기기 검증 완료'가 아니다(영양표를 읽은 값만 승격)
+  if (r.est) item.source = "ai";
   item.n100 = (!edited && d.n100) || per100Of(d) || undefined;
   item.pack_g = (num(o.weight) !== num(d.weight) && num(o.weight) === num(d.pack_g) ? d.weight : d.pack_g) || d.weight || undefined;
   item.serving_g = d.serving_g || undefined;
@@ -2823,7 +2998,7 @@ function saveReview() {
     if (flagged.length) { Evo.anomalyOutcome(r.orig, d, { basis: r.basis }); item.confirmed = true; }
   }
   // 창세: 사용자가 고친 값은 기여 큐에 '보정값'으로 남긴다(바코드가 있는 제품만 공용 DB 보정에 쓸 수 있다).
-  if (window.RamenGenesis && r.barcode) window.RamenGenesis.onFix(r.orig, d, { name: item.name, barcode: r.barcode });
+  if (window.RamenGenesis && r.barcode && !r.est) window.RamenGenesis.onFix(r.orig, d, { name: item.name, barcode: r.barcode });
   const wantThumb = !!(r.img && $("rv-thumb") && $("rv-thumb").checked);
   if (d.image && /^https:\/\//.test(d.image)) item.image = d.image;
   if (wantThumb) item.thumb = true;
@@ -2843,8 +3018,9 @@ function saveReview() {
     learnedNotes.forEach((note) => diagLog(`${t("학습")}: ${note}`));
   }
   state.review = null;
-  toast(learnedNotes.length ? t("내 기기 검증 완료 · OCR 보정 {n}건 학습", { n: learnedNotes.length }) : t("내 기기 검증 완료로 저장했습니다"));
+  toast(learnedNotes.length ? t("내 기기 검증 완료 · OCR 보정 {n}건 학습", { n: learnedNotes.length }) : t(r.est ? "AI 추정치로 저장했습니다" : "내 기기 검증 완료로 저장했습니다"));
   openProduct(item.name, { source: r.source, created: true, barcode: r.barcode });
+  return true;
 }
 
 async function reviewWithAI() {
@@ -2909,7 +3085,7 @@ function reviewBody() {
   anomalies.forEach((a) => doubtful.add(a.key));
   const matches = reviewMatches(d.name, d.form);
   const val = (v) => (v == null ? "" : esc(v));
-  const countries = state.base.countries;
+  const countries = [...new Set([...state.base.countries, ...(state.countries || []), ...(d.country ? [d.country] : [])])];
   return `
     <div class="card">
       <div class="brand"><b>${t("확인 후 저장")}</b><span class="badge ok">${esc(t(SOURCE_LABEL[r.source] || ""))}</span></div>
@@ -2920,6 +3096,7 @@ function reviewBody() {
         ${(r.passes || []).length > 1 ? `<span class="badge">${esc(r.passes[r.passes.length - 1].ok ? `${t("{n}회 재시도", { n: r.passes.length - 1 })} · ${t(r.passes.find((x) => x.ok)?.label || "")}` : t("재시도 {n}회", { n: r.passes.length - 1 }))} · ${Math.round(r.passes.reduce((s, x) => s + x.ms, 0))}ms</span>` : ""}
       </div>
     </div>
+    ${r.ai ? aiCard(r.ai, r.est || "") : r.est ? `<p class="vtag aiest">${t(VSRC_TEXT[r.est])}</p>` : ""}
     ${r.error ? `<div class="warnbox">${esc(r.error)}</div>` : ""}
     ${anomalies.length ? `<div class="warnbox">${esc(t("확인 필요"))} · ${esc([...new Set(anomalies.map((a) => a.text))].join(" · "))}</div>` : ""}
     ${r.busy ? `<div class="tip">${esc(r.busy)}</div>` : ""}
@@ -2962,6 +3139,7 @@ function reviewBody() {
       <label class="opt-row"><input type="checkbox" id="rv-thumb" ${thumbPref() && !r.cropUrl ? "checked" : ""}>
         <span><b>${t("깔끔한 제품 썸네일로 만들기")}</b><em>${thumbEndpoint() ? t("AI 스튜디오 이미지 · 실패하면 기기에서 정사각형 크롭·보정") : t("기기에서 정사각형 크롭·대비 보정")}</em></span></label>` : ""}
     <button class="primary block" id="rv-save" style="margin-top:12px" ${r.busy ? "disabled" : ""}>${A.icon("save")}${t("저장 · 분석")}</button>
+    ${r.ai ? `<button class="ghost block" id="rv-log" style="margin-top:8px">${A.icon("check")}${t("저장하고 식단에 기록")}</button>` : ""}
     <div class="actions" style="margin-top:8px">
       <button class="ghost" id="rv-retake">${A.icon("camera")}${t("다시 찍기")}</button>
       <button class="ghost" id="rv-cancel">${t("취소")}</button>
@@ -2994,7 +3172,8 @@ function bindReview() {
   for (const [key] of REVIEW_FIELDS) if ($(`rv-${key}`)) $(`rv-${key}`).addEventListener("input", liveCheck);
   for (const id of ["rv-abv", "rv-vol"]) if ($(id)) $(id).addEventListener("input", liveCheck);
   if ($("rv-photo")) $("rv-photo").onclick = () => { const d = readReviewForm(); state.photoFor = { barcode: r.barcode, draft: fixDraft(d, false), ref: r.ref || refOf(Object.assign({ source: r.source }, r.orig)), keepName: r.keepName || "" }; $("file").click(); };
-  $("rv-save").onclick = saveReview;
+  $("rv-save").onclick = () => saveReview();
+  if ($("rv-log")) $("rv-log").onclick = () => { if (saveReview() && $("save-meal")) $("save-meal").click(); };
   if ($("rv-thumb")) $("rv-thumb").onchange = (e) => localStorage.setItem(THUMB_PREF, e.target.checked ? "on" : "off");
   $("rv-cancel").onclick = () => { state.review = null; renderCamera(); };
   $("rv-retake").onclick = () => {
@@ -3051,12 +3230,13 @@ function renderCamera() {
       <div class="photo-fail photo-cands">
         ${state.photoUrl ? `<img src="${esc(state.photoUrl)}" alt="">` : ""}
         <b>${t("이 제품이 맞나요?")}</b>
+        ${c.ctx && c.ctx.vision ? `${aiCard(c.ctx.vision.ai)}<p>${c.ctx.vision.src === "내 DB" ? t("내가 전에 저장한 값입니다. 고르면 저장한 값으로 열립니다.") : t("{db}에서 찾은 실제 제품입니다. 고르면 AI 추정 대신 DB 값을 보여 줍니다.", { db: t(c.ctx.vision.src) })}</p>` : ""}
         ${c.ctx && c.ctx.krNote ? `<p>${t("해외판(수출용) 값이 검색되었습니다. 국내에서 파는 제품이라면 아래 국내판을 선택해 주세요.")}</p>` : ""}
         ${c.low ? `<p>${t("글자가 짧거나 흐려 확신이 낮습니다. 맞는 제품이 없으면 제품명이 보이게 다시 촬영하거나 직접 검색해 주세요.")}</p>` : ""}
-        <div class="cand-list">${candCards(c.list)}</div>
+        <div class="cand-list">${candCards(c.list, !!(c.ctx && c.ctx.vision))}</div>
         <button class="ghost block" id="cd-none">${t("이 중에 없어요")}</button>
         <button class="ghost block" id="cd-find">${A.icon("list")}${t("직접 검색하기")}</button>
-        ${ocrTextBox(c.text, c.ctx && c.ctx.code)}
+        ${c.ctx && c.ctx.vision ? "" : ocrTextBox(c.text, c.ctx && c.ctx.code)}
       </div>`;
   } else if (state.fail) {
     const f = state.fail;
@@ -3180,6 +3360,14 @@ function renderCamera() {
       b.onclick = () => { const h = c.list[Number(b.dataset.i)]; if (h) chooseCandidate(h.name, c.text, c.ctx); };
     });
     if ($("cd-none")) $("cd-none").onclick = async () => {
+      if (c.ctx.vision) {   // 이 단계에 없으면 다음 DB → 끝까지 없으면 AI 추정치
+        const v = c.ctx.vision, seq = visionSeq;
+        state.cands = null; state.busy = true; setPipe({ note: "실제 DB와 대조하는 중" }); renderCamera();
+        try { await visionMatch(Object.assign({}, v, { live: () => seq === visionSeq && state.view === "camera" })); }
+        catch (_) { visionReview(v); }
+        finally { state.busy = false; }
+        return;
+      }
       if (c.ctx.linked) { state.cands = null; openKnownProduct(c.ctx.linked, { source: "barcode", barcode: c.ctx.code }, c.ctx.img); return; }
       state.cands = null; state.busy = true; setPipe({ note: "계속 찾는 중" }); renderCamera();
       try { await analyzeRest(Object.assign({}, c.ctx, { hits: c.hits })); }
@@ -3719,6 +3907,8 @@ window.RamenUI.bind({
   today: () => todayStr(),
   lang: () => I.lang,
   cameraOk: () => cameraSupported(),
+  aiPanel: () => aiKeyPanel(),
+  aiBind: (repaint) => aiKeyBind(repaint),
   dataPanel: () => dataPanel("sd-dm"),
   dataBind: () => dataBind("sd-dm"),
   backup: () => backupMine().catch(() => toast(t("처리하지 못했습니다. 다시 시도해 주세요."))),
@@ -3833,7 +4023,7 @@ boot().catch((error) => {
 /* ---------- 배포 갱신 ----------
    1) 서비스 워커는 HTTP 캐시를 거치지 않고(updateViaCache: none) 확인하고, 새 워커가 자리 잡으면 한 번 새로고침.
    2) version.json 을 캐시 없이 받아 APP_VERSION 과 다르면 앱 파일을 강제로 다시 받고 새로고침. */
-const APP_FILES = ["./", "index.html", "app.css", "js/config.js", "js/i18n-en.js", "js/region.js", "js/i18n.js", "js/ko-data.js", "js/ko.js", "js/thumbs.js", "js/engine.js", "js/enhance.js", "js/barcode.js", "js/sources.js", "js/agent.js", "js/evolution.js", "js/genesis.js", "js/charts.js", "js/acc.js", "js/ui.js", "js/fuzzy.js", "js/autoupdate.js", "js/categories.js", "js/worldsync.js", "js/packs.js", "js/insight.js", "js/coach.js", "js/vault.js", "js/app.js", "data/ramen.json", "data/db-version.json"];
+const APP_FILES = ["./", "index.html", "app.css", "js/config.js", "js/i18n-en.js", "js/region.js", "js/i18n.js", "js/ko-data.js", "js/ko.js", "js/thumbs.js", "js/engine.js", "js/enhance.js", "js/barcode.js", "js/sources.js", "js/agent.js", "js/evolution.js", "js/genesis.js", "js/charts.js", "js/acc.js", "js/ui.js", "js/fuzzy.js", "js/autoupdate.js", "js/categories.js", "js/worldsync.js", "js/packs.js", "js/vision.js", "js/insight.js", "js/coach.js", "js/vault.js", "js/app.js", "data/ramen.json", "data/db-version.json"];
 let waitingWorker = null;
 function registerWorker() {
   if (!("serviceWorker" in navigator)) return;

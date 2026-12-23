@@ -1143,3 +1143,17 @@ button.src.cat.mcat { display: inline-block; width: auto; min-height: 0; margin:
 .cmp-t td:first-child { text-align: left; } .cmp-t td small { color: var(--faint); }
 .cmp-t tr.bad td { color: var(--red); }
 .cmp-n { margin-top: 4px; font-size: 11.5px; color: var(--muted); }
+
+/* ===== Vision AI (vision1) ===== */
+.aikey { display: flex; flex-direction: column; gap: 8px; padding: 0 18px 12px; box-sizing: border-box; }
+.aikey label { font-size: 14px; }
+.aikey .input { width: 100%; box-sizing: border-box; min-width: 0; }
+.aikey .linkbtn { align-self: flex-start; min-height: 32px; display: inline-flex; align-items: center; font-size: 13px; }
+.aikey button:disabled { opacity: .4; }
+.aicard { margin: 8px 0; padding: 10px; border: 1px solid var(--line); border-radius: 10px; }
+.aicard .cmp-h b { min-width: 0; font-size: 14px; overflow-wrap: anywhere; }
+.aicard .cmp-h .badge { flex: none; }
+.aicard p { margin: 0 0 6px; font-size: 12.5px; color: var(--muted); overflow-wrap: anywhere; }
+.aiest, .vtag.aiest { display: inline-block; padding: 3px 8px; border: 1px solid var(--amber); border-radius: 8px; color: var(--ink); font-size: 12px; line-height: 1.45; }
+.aiest.read { border-color: var(--line-strong); }
+.crop .crop-note { margin: 0; }

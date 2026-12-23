@@ -105,6 +105,7 @@
       ${row("sd-sync", "sync", T("통합 동기화"), "")}
       ${H.backup ? row("sd-backup", "share", T("데이터 백업(내보내기)"), "") : ""}
       ${H.restore ? row("sd-restore", "sync", T("데이터 복원(불러오기)"), "") : ""}
+      ${H.aiPanel ? `<div class="sd-sec">${esc(T("AI 이미지 인식"))}</div>${H.aiPanel()}` : ""}
       <div class="sd-sec">${esc(T("DB 자동 업데이트"))}</div>
       ${H.updPanel ? H.updPanel() : ""}
       ${H.worldPanel ? `<div class="sd-sec">${esc(T("영속 DB 자동 진화 현황"))}</div>${H.worldPanel()}` : ""}
@@ -131,6 +132,7 @@
     if ($("sd-restore")) $("sd-restore").onclick = () => { closeAll(); H.restore(); };
     if (H.worldBind) H.worldBind((r) => { if (r && r.state === "done") paintSide(); });
     if (H.dataBind) H.dataBind();
+    if (H.aiBind) H.aiBind(paintSide);
     $("sd-health").onclick = () => { closeAll(); H.health(); };
     if (H.updBind) H.updBind((r) => { if (!r) paintSide(); });
   }
