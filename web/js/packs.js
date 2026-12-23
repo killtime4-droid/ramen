@@ -2,7 +2,7 @@
    - 내장 라면 DB·내가 등록/수정한 제품은 건드리지 않는다(앱의 rebuildItems 가 이름·바코드가 겹치면 팩 쪽을 버린다).
    - 앱 파일 캐시(서비스 워커)에는 넣지 않는다: 용량이 커서 IndexedDB 한 곳에만 둔다. */
 (function () {
-  const PACK_VER = "2027.01.20";   // 팩 파일을 새로 만들었을 때만 올린다(올리면 사용자 기기에서 1회 다시 받는다)
+  const PACK_VER = "2027.01.23";   // 팩 파일을 새로 만들었을 때만 올린다(올리면 사용자 기기에서 1회 다시 받는다)
   const FILE = { 한국: "kr", 일본: "jp", 미국: "us", 프랑스: "fr", 베트남: "vn", 태국: "th", 중국: "cn" };
   const KO = { KR: "한국", JP: "일본", US: "미국", FR: "프랑스", VN: "베트남", TH: "태국", CN: "중국" };
   const GROUP = { "면·라면류": "ramen", "스낵·과자": "snack", "빵·베이커리": "bakery", "음료·커피": "drink", "유제품": "dairy", "주류": "alcohol" };
@@ -24,7 +24,10 @@
   function toItem(r, ko, seen) {
     const name0 = String(r.name || "").replace(/\s+/g, " ").trim();
     if (!name0) return null;
-    const kcal = num(r.kcal), na = num(r.sodium_mg), sugar = num(r.sugars_g), pro = num(r.protein_g), fat = num(r.fat_g);
+    const kj = num(r.energy_kj), salt = num(r.salt_g);
+    let kcal = num(r.kcal) != null ? num(r.kcal) : kj != null ? kj / 4.184 : null;
+    if (kcal > 900 && window.RamenSources && window.RamenSources.kjSlip) kcal *= window.RamenSources.kjSlip(kcal, num(r.carbs_g), num(r.protein_g), num(r.fat_g));
+    const na = num(r.sodium_mg) != null ? num(r.sodium_mg) : salt != null ? salt * 400 : null, sugar = num(r.sugars_g), pro = num(r.protein_g), fat = num(r.fat_g);
     if (kcal == null && na == null && sugar == null && pro == null) return null;   // 껍데기 제외
     const m = String(r.serving || "").match(/(\d+(?:[.,]\d+)?)\s*(g|ml|cl|l)\b/i);
     let w = 0;
@@ -43,11 +46,12 @@
     const nut = { weight: known ? Math.round(w) : 100, kcal: sc(kcal, true), na: sc(na, true), carbo: sc(num(r.carbs_g)), sugar: sc(sugar), fat: sc(fat), sat_fat: sc(num(r.sat_fat_g)), pro: sc(pro) };
     return Object.assign({
       name, brand: String(r.brand || "").split(",")[0].trim(), image, cat: group, cats: [],
-      n100, pack_g: known ? Math.round(w) : null, serving_g: null,
+      n100, pack_g: num(r.pack_g) > 0 ? num(r.pack_g) : null, serving_g: known && String(r.serving).trim() !== "100g" ? Math.round(w) : null,   // serving 은 1회 제공량이다. 총내용량은 따로 있을 때만 쓴다
+      unit: m && /l$/i.test(m[2]) ? "ml" : "g",
       lmt: num(r.updated_at), complete: [nut.kcal, nut.na, nut.sugar, nut.fat, nut.pro].filter((v) => v != null).length,
       serving: null, form: /컵|사발|cup|bowl/i.test(name) ? "컵라면" : "봉지라면", ingredients: "", allergy: [], abv: null, vol: null, caffeine: null,
     }, nut, { country: ko, source: "off", barcode: String(r.barcode || "").replace(/\D/g, ""), fetched: true, pack: true, saved_at: new Date().toISOString(),
-      basis: known ? `100g당 값을 내용량 ${Math.round(w)}g으로 환산 (데이터 팩)` : "내용량 정보가 없어 100g당 값 그대로 (데이터 팩)" });
+      basis: known ? `100g당 값을 1회 제공량 ${Math.round(w)}g으로 환산 (데이터 팩)` : "내용량 정보가 없어 100g당 값 그대로 (데이터 팩)" });
   }
   function convert(rows, ko) {
     const seen = new Set(), out = [];
@@ -86,5 +90,91 @@
     for (const rec of await C.packsAll()) if (rec && rec.ver === PACK_VER && KO[rec.key]) out[KO[rec.key]] = rec.items || [];
     return out;
   }
-  window.RamenPacks = { ensure, cached, has: (c) => !!FILE[c], FILE, last: () => last, convert, PACK_VER };
+  /* ---------- 식약처(K-FIND) 공식 DB: data/foods_kr_mfds.json ----------
+     파일이 있으면 앱을 열 때 읽어 IndexedDB(packs 의 KR_MFDS)에 저장한다. 파일이 바뀌면(ETag/수정 시각) 자동으로 다시 받는다.
+     줄 형식은 build_mfds_foods.py 가 만든 것과, 공공데이터포털 표준데이터의 한글 열 이름을 그대로 둔 것 둘 다 읽는다. */
+  const MFDS_URL = "data/foods_kr_mfds.json", MFDS_KEY = "KR_MFDS", MFDS_FMT = 1, MFDS_MAX = 30000;
+  const mfdsLast = { n: 0, from: "", err: "", cut: 0 };
+  const val = (v) => { const x = String(v == null ? "" : v).replace(/,/g, "").trim(); return /^\d+(?:\.\d+)?$/.test(x) ? Number(x) : null; };   // 빈칸·'-'·'미량' 등은 0 이 아니라 null
+  const amount = (v) => { const m = String(v == null ? "" : v).replace(/,/g, "").match(/(\d+(?:\.\d+)?)\s*(kg|mg|g|ml|l|㎖|ℓ)?/i); if (!m || !(Number(m[1]) > 0)) return null; const u = (m[2] || "g").toLowerCase(); return u === "mg" ? null : { q: Number(m[1]) * (/^(kg|l|ℓ)$/.test(u) ? 1000 : 1), ml: /^(ml|l|㎖|ℓ)$/.test(u) }; };
+  const MG = [["ramen", /면류|라면|국수|파스타/], ["alcohol", /주류|맥주|소주|와인|과실주|탁주|약주|리큐르|위스키/], ["bakery", /빵|떡|케이크/], ["dairy", /유가공|우유|발효유|치즈|버터|아이스크림|빙과/], ["drink", /음료|다류|커피|주스|두유|생수/], ["snack", /과자|캔디|초콜릿|코코아|껌|견과|시리얼/], ["sauce", /장류|조미|소스|드레싱|식초|식용유|유지|당류|잼/], ["porridge", /즉석|죽|밥|도시락|만두|국|탕|찌개/], ["canned", /통조림|식육|햄|소시지|수산|어육|절임|김치|두부|농산|알가공/]];
+  function mfdsItem(r, seen) {
+    const k = (...names) => { for (const n of names) if (r[n] != null && r[n] !== "") return r[n]; return null; };
+    const raw = String(k("name", "식품명") || "").replace(/\s+/g, " ").trim();
+    const name0 = raw.replace(/^[^_]{1,20}_(?=\S)/, "").replace(/_/g, " ").trim();   // '과자_새우깡' 처럼 분류가 앞에 붙은 이름
+    if (!name0) return null;
+    const base = amount(k("basis", "영양성분함량기준량", "영양성분함량 기준량")) || { q: 100, ml: false };
+    const per = (...n) => { const v = val(k(...n)); return v == null ? null : v * 100 / base.q; };
+    const c = { kcal: per("kcal", "에너지(kcal)"), na: per("sodium_mg", "나트륨(mg)"), carbo: per("carbs_g", "탄수화물(g)"), sugar: per("sugars_g", "당류(g)"), fat: per("fat_g", "지방(g)"), sat_fat: per("sat_fat_g", "포화지방산(g)"), trans: per("trans_g", "트랜스지방산(g)"), chol: per("chol_mg", "콜레스테롤(mg)"), pro: per("protein_g", "단백질(g)"), fiber: per("fiber_g", "식이섬유(g)") };
+    if (c.kcal == null && c.na == null && c.sugar == null && c.pro == null) return null;
+    const pack = amount(k("pack", "식품중량")), serv = amount(k("serving", "1회 섭취참고량", "1회섭취참고량"));
+    const w = pack && pack.q <= 5000 ? pack.q : serv && serv.q <= 5000 ? serv.q : 100, ml = base.ml || !!(pack && pack.ml);
+    const brand = String(k("brand", "제조사명", "유통업체명", "수입업체명") || "").replace(/주식회사|\(주\)|㈜|\(유\)|해당없음/g, "").replace(/\s+/g, " ").trim();
+    const label = [k("category"), k("식품중분류명"), k("식품대분류명")].filter(Boolean).join(" "), hit = MG.find(([, re]) => re.test(String(k("category", "식품중분류명", "대표식품명") || ""))) || MG.find(([, re]) => re.test(label));
+    const C = window.RamenCategories, group = hit ? hit[0] : C ? C.classify({ name: name0, brand, tags: [], text: "" }, "other") : "other";
+    const size = pack || serv ? ` (${Math.round(w)}${ml ? "ml" : "g"})` : "";
+    let name = /\(\s*\d/.test(name0) ? name0 : name0 + size;
+    if (seen.has(name) && brand) name = `${name} · ${brand}`;
+    if (seen.has(name)) return null;
+    seen.add(name);
+    const whole = (x) => x === "kcal" || x === "na" || x === "chol", n100 = {}, nut = {};
+    for (const x of Object.keys(c)) { n100[x] = c[x] == null ? null : whole(x) ? Math.round(c[x]) : r1(c[x]); nut[x] = c[x] == null ? null : whole(x) ? Math.round(c[x] * w / 100) : r1(c[x] * w / 100); }
+    const date = Date.parse(String(k("updated", "데이터생성일자", "데이터기준일자") || ""));
+    return Object.assign({ name, core: name0, brand, country: "한국", cat: group, cats: [], form: /컵|사발|용기/.test(name) ? "컵라면" : "봉지라면", weight: Math.round(w), unit: ml ? "ml" : "g" }, nut, {
+      n100, pack_g: pack ? pack.q : null, serving_g: serv ? serv.q : null, serving: null, ingredients: "", allergy: [], abv: null, vol: null, caffeine: null, image: "", barcode: String(k("barcode") || "").replace(/\D/g, ""),
+      code: String(k("code", "식품코드") || ""), lmt: Number.isFinite(date) ? date / 1000 : null, complete: [nut.kcal, nut.na, nut.sugar, nut.fat, nut.pro].filter((v) => v != null).length,
+      source: "mfds", mfds: true, fetched: true, basis: pack ? `100${ml ? "ml" : "g"}당 값을 총내용량 ${Math.round(w)}${ml ? "ml" : "g"}으로 환산 (식약처)` : "식약처 100g당 값" });
+  }
+  function convertMfds(data) {
+    const rows = Array.isArray(data) ? data : (data && (data.records || data.items || data.data)) || null;
+    if (!Array.isArray(rows)) throw new Error("형식 오류");
+    const seen = new Set(), out = [];
+    for (const r of rows) { if (out.length >= MFDS_MAX) break; const it = r && typeof r === "object" ? mfdsItem(r, seen) : null; if (it) out.push(it); }
+    mfdsLast.cut = Math.max(0, rows.length - MFDS_MAX);
+    return out;
+  }
+  async function mfdsCached() {
+    const C = window.RamenCategories, rec = C && C.packGet ? await C.packGet(MFDS_KEY) : null;
+    if (!rec || rec.fmt !== MFDS_FMT || !Array.isArray(rec.items)) return null;
+    Object.assign(mfdsLast, { n: rec.items.length, from: "저장본", err: "" });
+    return rec;
+  }
+  // 바뀐 것이 없으면 null, 새로 받았으면 항목 배열. 오프라인·오류면 저장본을 그대로 쓴다.
+  async function mfdsRefresh() {
+    const C = window.RamenCategories, old = await mfdsCached();
+    try {
+      const head = await fetch(MFDS_URL, { method: "HEAD", cache: "no-cache" });
+      if (!head.ok) { Object.assign(mfdsLast, { err: head.status === 404 ? "파일 없음" : `HTTP ${head.status}` }); return null; }
+      const tag = head.headers.get("etag") || head.headers.get("last-modified") || "";
+      if (old && tag && old.ver === tag) return null;
+      const res = await fetch(MFDS_URL, { cache: "no-cache" });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const items = convertMfds(await res.json());
+      if (C && C.packPut) await C.packPut({ key: MFDS_KEY, ver: tag, fmt: MFDS_FMT, n: items.length, items });
+      Object.assign(mfdsLast, { n: items.length, from: "다운로드", err: "" });
+      return items;
+    } catch (e) { mfdsLast.err = String((e && e.message) || e); return null; }
+  }
+  // 같은 제품인지: 식약처 자료에는 바코드가 없어 '이름이 같고 + 제조사가 같고 + 용량이 크게 다르지 않을 때'만 같은 제품으로 본다.
+  const nz = (s) => String(s || "").normalize("NFKC").toLowerCase().replace(/\(?\d+(?:\.\d+)?\s*(?:kg|g|ml|l)\)?/g, "").replace(/[^0-9a-z가-힣]/g, "");
+  const bz = (s) => { const F = window.RamenFuzzy, out = new Set(); for (const p of [String(s || ""), ...String(s || "").split(/[()/,]/)]) { const a = nz(p.replace(/주식회사|㈜|\(주\)|식품$|제\d공장|공장$/g, "")); if (a.length >= 2) out.add(a); const b = F && F.brandKo ? nz(F.brandKo(p)) : ""; if (b.length >= 2) out.add(b); } return [...out]; };
+  const sameBrand = (a, b) => a.some((x) => b.some((y) => x === y || (Math.min(x.length, y.length) >= 2 && (x.startsWith(y) || y.startsWith(x)))));
+  function cores(it) {
+    const brands = bz(it.brand), out = new Set(), s = String(it.core || it.name || "").split(" · ")[0];
+    for (const p of [s, s.replace(/\([^)]*\)/g, " "), ...(s.match(/\(([^)]*)\)/g) || [])]) { let v = nz(p); if (v.length >= 3) out.add(v); for (const b of brands) if (v.startsWith(b) && v.length >= b.length + 2) { v = v.slice(b.length); break; } if (v.length >= 2) out.add(v); }
+    return { list: [...out], brands };
+  }
+  function twinIndex(items) {
+    const map = new Map();
+    for (const it of items) { const c = cores(it); for (const k of c.list) { if (!map.has(k)) map.set(k, []); map.get(k).push({ it, brands: c.brands }); } }
+    return (x) => {
+      const c = cores(x), wx = x.pack_g || (x.n100 ? null : x.weight) || null;
+      for (const k of c.list) for (const h of map.get(k) || []) {
+        const wh = h.it.pack_g || (h.it.n100 ? null : h.it.weight) || null;
+        if (sameBrand(c.brands, h.brands) && !(wx && wh && Math.abs(wx - wh) > Math.max(5, wh * 0.1))) return h.it;
+      }
+      return null;
+    };
+  }
+  window.RamenPacks = { mfdsCached, mfdsRefresh, convertMfds, mfdsLast: () => mfdsLast, twinIndex, ensure, cached, has: (c) => !!FILE[c], FILE, last: () => last, convert, PACK_VER };
 })();

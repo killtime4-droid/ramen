@@ -224,6 +224,7 @@
       row("세계 푸드 자동 진화", window.RamenWorld ? window.RamenWorld.statusText() : "-"),
       row("국가별 보유", window.RamenWorld && window.RamenWorld.countLine ? window.RamenWorld.countLine() : "-"),
       row("국가 데이터 팩", (() => { const L = window.RamenPacks && window.RamenPacks.last(); return !L ? "-" : L.err ? `${L.country} · ${L.err}` : L.country ? `${L.country} ${L.n}건 (${L.from})` : "-"; })()),
+      row("식약처 공식 DB", (() => { const L = window.RamenPacks && window.RamenPacks.mfdsLast && window.RamenPacks.mfdsLast(); return !L ? "-" : L.n ? `${L.n.toLocaleString("en-US")} (${T(L.from)})${L.cut ? ` · +${L.cut}` : ""}` : T("데이터 없음"); })()),
       row("세계 푸드 수집 로그", (window.RamenSources && window.RamenSources.diag && window.RamenSources.diag[0]) ? (() => { const e = window.RamenSources.diag[0]; return `${e.country || ""} ${e.want || ""} · ${e.err ? e.err : `HTTP ${e.status} · ${e.raw} → ${e.kept}`}`; })() : "-"),
       row("최근 7일 오류", T("{n}건", { n: s.errors }), s.errors > 0),
     ].join("");

@@ -18,9 +18,9 @@ const STORE = {
   aiUse: "ramen-ai-use",       // { day, count } 이 휴대폰의 하루 AI 호출 수
 };
 // 앱 버전: version.json 과 다르면 묵은 캐시를 버리고 새로 받는다. 배포할 때 version.json·sw.js 와 같이 올린다.
-const APP_VERSION = "2027.01.21-gen33";
+const APP_VERSION = "2027.01.22-gen34";
 // sw.js 의 CACHE 번호와 같게 올린다. 드로어 하단에 v4.0 처럼 보인다.
-const CACHE_NO = 61;
+const CACHE_NO = 62;
 const CFG = window.RAMEN_CONFIG || {};
 // 기기 지역: 첫 실행에서만 감지해 저장하고, 국가별 1일 나트륨 기준을 엔진에 연결한다(사용자가 바꾼 값이 항상 우선).
 const Region = window.RamenRegion || null;
@@ -188,6 +188,7 @@ function auditItem(raw) {
   return item;
 }
 
+const koCmp = new Intl.Collator("ko").compare;   // localeCompare 를 매번 부르는 것보다 훨씬 빠르다(제품이 1만 건을 넘을 수 있음)
 function rebuildItems() {
   const custom = loadJSON(STORE.custom, []);
   const names = new Set(custom.map((item) => item.name));
@@ -203,24 +204,37 @@ function rebuildItems() {
   const nz = (s) => String(s || "").toLowerCase().replace(/\(?\d+(?:\.\d+)?\s*(?:g|ml)\)?/g, "").replace(/[^0-9a-z가-힣]/g, "");
   const ownBlob = packItems.length ? `|${[...state.base.items, ...custom].map((i) => nz(i.name)).join("|")}|` : "";
   const ramenTwin = (item) => item.pack && item.cat === "ramen" && String(item.name).split(/[()]/).concat(item.name).map(nz).some((tk) => tk.length >= 3 && /[가-힣]/.test(tk) && ownBlob.includes(tk));
-  for (const item of [...(state.fetched || []), ...packItems]) {
+  // 식약처 공식 DB(3순위): 내 제품·내장 1,224개와 같은 제품은 버리고, 오픈푸드DB(4·5순위)에 같은 제품이 있으면 그쪽을 버리되 바코드·사진만 물려받는다(식약처 자료에는 바코드가 없다)
+  const Pk = window.RamenPacks, mfds = [];
+  let mfdsTwin = null;
+  if (Pk && Pk.twinIndex && (state.mfds || []).length) {
+    const ownTwin = Pk.twinIndex([...custom, ...state.base.items]);
+    for (const it of state.mfds) if (!names.has(it.name) && !baseNames.has(it.name) && !(it.barcode && ownCodes.has(bcKey(it.barcode))) && !ownTwin(it)) { mfds.push(Object.assign({}, it)); usedNames.add(it.name); }
+    mfdsTwin = Pk.twinIndex(mfds);
+  }
+  state.mfdsTwin = mfdsTwin;
+  for (const item of [...packItems, ...(state.fetched || [])]) {
     if (names.has(item.name) || baseNames.has(item.name) || (item.pack && item.cat === "ramen" && ramenTwin(item))) continue;
     if (item.kcal == null && item.na == null && item.sugar == null && item.pro == null) continue;
     const code = bcKey(item.barcode);
+    if (mfdsTwin && item.country === "한국" && !(code && ownCodes.has(code))) {
+      const tw = mfdsTwin(item);
+      if (tw) { if (!tw.barcode && code) { tw.barcode = item.barcode; tw.bc_from = "off"; } if (!tw.image && item.image) tw.image = item.image; continue; }
+    }
     if (!code) { noCode.push(item); continue; }
     if (ownCodes.has(code)) continue;
     const ex = best.get(code);
-    // 같은 바코드: 데이터 팩(3순위)이 실시간 API 캐시(4순위)보다 앞서고, 같은 순위끼리는 완성도 → 최신 수정 시각 순
+    // 같은 바코드: 데이터 팩(4순위)이 실시간 API 캐시(5순위)보다 앞서고, 같은 순위끼리는 완성도 → 최신 수정 시각 순
     const rk = (i) => (i.pack ? 1 : 0);
     if (!ex || rk(item) > rk(ex) || (rk(item) === rk(ex) && (comp(item) > comp(ex) || (comp(item) === comp(ex) && (item.lmt || 0) > (ex.lmt || 0))))) best.set(code, item);
   }
   const fetched = [...best.values(), ...noCode].filter((i) => (usedNames.has(i.name) ? false : (usedNames.add(i.name), true)));   // 같은 이름은 하나만(식사 기록이 이름으로 찾으므로)
-  state.items = [...state.base.items.filter((item) => !names.has(item.name)), ...custom, ...fetched].map(auditItem);
+  state.items = [...state.base.items.filter((item) => !names.has(item.name)), ...custom, ...mfds, ...fetched].map(auditItem);
   const order = state.base.countries;
   state.items.sort((a, b) => {
     const ca = order.indexOf(a.country) < 0 ? 99 : order.indexOf(a.country);
     const cb = order.indexOf(b.country) < 0 ? 99 : order.indexOf(b.country);
-    return ca - cb || a.name.localeCompare(b.name, "ko");
+    return ca - cb || koCmp(a.name, b.name);
   });
   const present = new Set(state.items.map((item) => item.country));
   // 국가 드롭다운: 주요 세계 국가를 항상 보여 주고(데이터가 없으면 선택 즉시 자동 수급), 그 밖에 내장 DB에만 있는 나라는 뒤에 붙인다.
@@ -492,7 +506,8 @@ function bgRefresh() {
 async function cleanFetched() {
   const keepNames = new Set(state.items.filter((i) => i.fetched).map((i) => i.name));
   const ownCodes = new Set(state.items.filter((i) => !i.fetched || i.custom).map((i) => String(i.barcode || "")).filter(Boolean));
-  const drop = (state.fetched || []).filter((f) => !keepNames.has(f.name) && (f.kcal == null && f.na == null && f.sugar == null && f.pro == null || (f.barcode && (ownCodes.has(String(f.barcode)) || state.items.some((i) => i.fetched && String(i.barcode) === String(f.barcode))))));
+  // 식약처 제품에 바코드를 물려준 원본(bc_from)은 지우지 않는다. 지우면 바코드 연결이 끊긴다.
+  const drop = (state.fetched || []).filter((f) => !keepNames.has(f.name) && (f.kcal == null && f.na == null && f.sugar == null && f.pro == null || (f.barcode && (ownCodes.has(String(f.barcode)) || state.items.some((i) => i.fetched && i.bc_from !== "off" && String(i.barcode) === String(f.barcode))))));
   if (!drop.length || !window.RamenCategories || !window.RamenCategories.itemsDelete) return;
   const gone = new Set(drop.map((f) => f.name));
   state.fetched = state.fetched.filter((f) => !gone.has(f.name));
@@ -625,9 +640,10 @@ function srcBadge0(item) {
   if (isMine(item)) return `<span class="src mine">${t("내 기기 검증 완료")}</span>`;
   if (isAiEst(item)) return `<span class="src ai">${t("AI 추정치")}</span>`;
   if (item.source === "ai") return `<span class="src ai">${t("자동 판독")}</span>`;
+  if (item.custom && item.userEdited) return `<span class="src mine">${t("내 DB")}</span>`;
+  if (item.source === "off") return `<span class="src off">Open Food Facts</span>`;   // 식단에 기록하느라 내 기기에 복사된 제품도 출처는 그대로 보인다
+  if (item.source === "mfds") return `<span class="src mfds">${t("식약처 공식 DB")}</span>`;
   if (item.custom) return `<span class="src mine">${t("내 DB")}</span>`;
-  if (item.source === "off") return `<span class="src off">${t("해외DB")}</span>`;
-  if (item.source === "mfds") return `<span class="src mfds">${t("식약처")}</span>`;
   return `<span class="src manual">${t("수동검증")}</span>`;
 }
 
@@ -774,6 +790,7 @@ function renderResults(more) {
 }
 /* ---------- 상세 분석 ---------- */
 function metric(label, value, unit, percent, level) {
+  if (value == null) { value = "-"; unit = ""; percent = ""; level = t("정보 없음"); }   // 0g 과 '정보 없음'을 구분
   return `
     <div class="card metric">
       <div class="k">${esc(t(label))}</div>
@@ -880,7 +897,7 @@ function noteText(note, item) {
   const out = parts.join(" · ");
   if (!/[가-힣]/.test(out)) return out;
   const src = (item && item.source) || "";
-  return src === "off" ? t("오픈푸드DB") : src === "mfds" ? "MFDS" : src === "ai" ? t("보조 판독") : src ? t("직접 입력") : t("수동 검증 자료");
+  return src === "off" ? t("오픈푸드DB") : src === "mfds" ? t("식약처 공식 DB") : src === "ai" ? t("보조 판독") : src ? t("직접 입력") : t("수동 검증 자료");
 }
 
 /* ---------- 제품 이미지 ---------- */
@@ -1128,7 +1145,7 @@ function bindPhotoButtons(name) {
 function gaugeRows(report, noNa, noKcal) {
   const v = report.values, pc = report.percents;
   const row = (label, key, unit, missing) => {
-    const pct = Number(pc[key]);
+    const pct = pc[key] == null ? NaN : Number(pc[key]);
     const ok = !missing && Number.isFinite(pct);
     return { label, unit, value: ok ? v[key] : null, pct: ok ? pct : 0, ref: ok && pct > 0 ? (Number(v[key]) / pct) * 100 : null };
   };
@@ -1331,6 +1348,7 @@ function renderDetail() {
   const diseaseSum = nBad || nWarn ? [nWarn ? t("주의 {n}", { n: nWarn }) : "", nBad ? t("위험 {n}", { n: nBad }) : ""].filter(Boolean).join(" · ") : t("모두 양호");
   const nutriSum = noNa ? t("나트륨 정보 없음") : `${t("나트륨")} ${nf(report.values.na)}mg · ${tv(report.levels.na)}`;
   const nutriBody = `
+    ${basisBlock(src)}
     <div class="metrics">
       ${noKcal ? metric("열량", "-", "kcal", "", t("정보 없음")) : metric("열량", report.values.kcal, "kcal", report.percents.kcal, report.levels.kcal)}
       ${metric("탄수화물", report.values.carbo, "g", report.percents.carbo, report.levels.carbo)}
@@ -1424,7 +1442,6 @@ function renderDetail() {
     ${accTips}
     ${accAlt}
     ${accReview}
-    ${basisBlock(src)}
     ${src.name ? `<div class="actions fixrow"><button type="button" class="ghost" id="fix-photo">${A.icon("camera")}${t("포장지 사진으로 보정")}</button><button type="button" class="ghost" id="fix-num">${t("숫자 직접 수정")}</button></div>` : ""}
     ${srcInfoHtml(src)}
     <h3>${t("기록")}</h3>
@@ -1443,7 +1460,7 @@ function renderDetail() {
   bindReview2(report.name);
   $("main").querySelectorAll(".alt[data-name]").forEach((b) => { b.onclick = () => openProduct(b.dataset.name); });
   // 확인 화면을 현재 값으로 채워 연다. 저장하면 내 값이 우선(내 기기 검증 완료)이 되고 외부 데이터가 덮어쓰지 않는다.
-  const fixNum = () => openReview(fixDraft(src, true), { source: "manual", barcode: src.barcode || "", basis: "", keepName: src.name, est: isAiEst(src) ? src.vsrc : "" });
+  const fixNum = () => openReview(fixDraft(src, true), { source: "manual", barcode: src.barcode || "", basis: "", keepName: src.name, est: isAiEst(src) ? src.vsrc : "", pkg: !!src.ai_pkg });
   if ($("fix-values")) $("fix-values").onclick = fixNum;
   if ($("fix-num")) $("fix-num").onclick = fixNum;
   if ($("fix-photo")) $("fix-photo").onclick = () => { state.photoFor = { barcode: src.barcode || "", draft: fixDraft(src, false), ref: refOf(src), keepName: src.name }; pickLabelPhoto(); };
@@ -1518,7 +1535,7 @@ function saveAnalyzedMeal(report, meal) {
   const src0 = findItem(report.name);
   if (src0 && src0.fetched && !src0.custom) {
     const mine = loadJSON(STORE.custom, []);
-    if (!mine.some((c) => c.name === src0.name)) { mine.push(Object.assign({}, src0, { custom: true, fetched: false, note: `${t("오픈푸드DB")} · ${todayStr()}` })); saveJSON(STORE.custom, mine); rebuildItems(); }
+    if (!mine.some((c) => c.name === src0.name)) { mine.push(Object.assign({}, src0, { custom: true, fetched: false, note: `${t(src0.source === "mfds" ? "식약처 공식 DB" : "오픈푸드DB")} · ${todayStr()}` })); saveJSON(STORE.custom, mine); rebuildItems(); }
   }
   const v = report.values;
   const pc = report.percents;
@@ -1536,15 +1553,17 @@ function saveAnalyzedMeal(report, meal) {
     status: "완료",
     description: [
       "[섭취 영양 정보]",
-      `- 열량: ${v.kcal} kcal (일일 권장량의 ${pc.kcal}%)`,
-      `- 나트륨: ${v.na} mg (일일 권장량의 ${pc.na}%)`,
-      `- 포화지방: ${v.sat_fat} g (일일 권장량의 ${pc.sat_fat}%)`,
-      `- 탄수화물: ${v.carbo} g (일일 권장량의 ${pc.carbo}%)`,
-      `- 단백질: ${v.pro} g`,
+      v.kcal == null ? "- 열량: 정보 없음" : `- 열량: ${v.kcal} kcal (일일 권장량의 ${pc.kcal}%)`,
+      v.na == null ? "- 나트륨: 정보 없음" : `- 나트륨: ${v.na} mg (일일 권장량의 ${pc.na}%)`,
+      v.sat_fat == null ? "- 포화지방: 정보 없음" : `- 포화지방: ${v.sat_fat} g (일일 권장량의 ${pc.sat_fat}%)`,
+      v.carbo == null ? "- 탄수화물: 정보 없음" : `- 탄수화물: ${v.carbo} g (일일 권장량의 ${pc.carbo}%)`,
+      v.pro == null ? "- 단백질: 정보 없음" : `- 단백질: ${v.pro} g`,
     ].join("\n"),
-    kcal: v.kcal,
-    na: v.na,
+    kcal: v.kcal == null ? 0 : v.kcal,   // 하루 합계용 숫자. 모르는 값이었다는 사실은 unk 에 남겨 화면에서 '정보 없음'으로 보인다
+    na: v.na == null ? 0 : v.na,
   };
+  const unk = ["kcal", "na"].filter((k) => v[k] == null);
+  if (unk.length) entry.unk = unk;
   list.push(entry);
   saveMeals(list);
   if (window.RamenEvolution) window.RamenEvolution.refreshProfile();   // 식단이 늘 때마다 내 패턴 갱신
@@ -1569,7 +1588,7 @@ function mealCard(meal) {
     <article class="card meal">
       <div>
         <div class="t">${item ? mealCatBadge(item) : ""}${esc(dn(name))}${hit.length ? ` <span class="badge bad">${esc(hit.map(tv).join(", "))}</span>` : ""}</div>
-        <div class="m">${esc(meal.time)} · ${esc(tv(meal.category || ""))}${meal.kcal || meal.na ? ` · ${Math.round(meal.kcal)} kcal · Na ${Math.round(meal.na).toLocaleString((window.RamenRegion ? window.RamenRegion.numLocale() : "en-US"))}mg` : ""}</div>
+        <div class="m">${esc(meal.time)} · ${esc(tv(meal.category || ""))}${meal.kcal || meal.na || meal.unk ? ` · ${(meal.unk || []).includes("kcal") ? "-" : Math.round(meal.kcal)} kcal · Na ${(meal.unk || []).includes("na") ? t("정보 없음") : `${Math.round(meal.na).toLocaleString((window.RamenRegion ? window.RamenRegion.numLocale() : "en-US"))}mg`}` : ""}</div>
       </div>
       <div class="ops">
         <span class="badge ${done ? "ok" : ""}">${done ? t("먹음") : t("대기")}</span>
@@ -1924,7 +1943,7 @@ let bcIdx = null, bcRef = null;
 function barcodeIndex() {
   if (bcRef !== state.items) {
     bcRef = state.items; bcIdx = new Map();
-    const rank = (i) => (isMine(i) ? 3 : i.pack ? 1 : i.fetched ? 0 : 2);   // 내 기기 검증 완료 > 내 등록·내장 > 데이터 팩 > 실시간 조회 저장본
+    const rank = (i) => (isMine(i) ? 4 : i.mfds && !i.custom ? 2 : i.pack ? 1 : i.fetched ? 0 : 3);   // 내 기기 검증 완료 > 내 등록·내장 > 식약처 > 데이터 팩 > 실시간 조회 저장본
     for (const it of state.items) { const k = bcKey(it.barcode); if (k && (!bcIdx.has(k) || rank(it) > rank(bcIdx.get(k)))) bcIdx.set(k, it); }
   }
   return bcIdx;
@@ -1939,7 +1958,7 @@ function resolveLocalBarcode(code) {
   const hit = barcodeIndex().get(bcKey(code));
   if (!hit) return null;
   const P = window.RamenPacks;
-  return { item: hit, from: hit.pack ? `foods_${(P && P.FILE[hit.country]) || "xx"}.json` : hit.fetched ? "실시간 Open Food Facts (저장본)" : "로컬 DB" };
+  return { item: hit, from: hit.mfds && !hit.custom ? "식약처 공식 DB" : hit.pack ? `foods_${(P && P.FILE[hit.country]) || "xx"}.json` : hit.fetched ? "실시간 Open Food Facts (저장본)" : "로컬 DB" };
 }
 function scanInfoHtml() {
   const s = state.scan;
@@ -1971,7 +1990,7 @@ function per100Of(v) {   // 1개(포장·1회) 값 → 100g 값
   const w = Number(v && v.weight);
   if (!(w > 0)) return null;
   const o = {};
-  for (const k of N100_KEYS) { const x = num(v[k]); o[k] = x == null ? null : k === "kcal" || k === "na" ? Math.round(x * 100 / w) : Math.round(x * 1000 / w) / 10; }
+  for (const k of N100_KEYS) { const x = present(v[k]) ? num(v[k]) : null; o[k] = x == null ? null : k === "kcal" || k === "na" ? Math.round(x * 100 / w) : Math.round(x * 1000 / w) / 10; }
   return o;
 }
 // 교차 검증 상대(오픈푸드DB·데이터 팩·내장 DB 값). 이미 내가 검증한 제품이면 그때 남겨 둔 원래 DB 값을 쓴다.
@@ -1979,7 +1998,7 @@ function refOf(src) {
   if (!src) return null;
   if (isMine(src)) return src.ref100 ? { name: src.ref_name || "DB", n100: src.ref100 } : null;
   const n100 = src.n100 || per100Of(src);
-  return n100 ? { name: src.pack || src.source === "off" || src.fetched ? "오픈푸드DB" : "내장 DB", n100, pack_g: src.pack_g || null } : null;
+  return n100 ? { name: src.source === "mfds" ? "식약처 공식 DB" : src.pack || src.source === "off" || src.fetched ? "오픈푸드DB" : "내장 DB", n100, pack_g: src.pack_g || null } : null;
 }
 // 표 사진 고르기: 카메라 화면으로 옮긴 뒤(파일 입력이 거기 있다) 바로 촬영/앨범 선택창을 띄운다.
 function pickLabelPhoto() {
@@ -2009,28 +2028,28 @@ function compareBlock(mine100, ref, packG, on) {
 }
 function basisBlock(it) {
   if (it && isMine(it) && it.ref100) { const c = compareBlock(it.n100 || per100Of(it), refOf(it), it.pack_g || it.weight, 0); if (c) return c; }
-  const n = it && it.n100;
+  const n = it && (it.n100 || per100Of(it));   // 내장 1,224개처럼 1개 값만 있는 제품은 무게로 100g 값을 계산
   if (!n || !Object.values(n).some((v) => v != null)) return "";
-  const opts = [];
+  const u = it.unit === "ml" || /\d\s*ml\)/i.test(it.name || "") ? "ml" : "g", opts = [];
   const add = (g, label, app) => {
     g = Number(g);
-    if (!(g > 0)) return;
+    if (!(g > 0) || Math.abs(g - 100) < 0.5) return;
     const ex = opts.find((o) => Math.abs(o.g - g) < 0.5);
-    if (ex) { if (app) ex.label += ` · ${t("앱 표시")}`; ex.app = ex.app || app; } else opts.push({ g, label, app: !!app });
+    if (ex) { if (app) ex.app = true; } else opts.push({ g, label, app: !!app });
   };
-  add(100, t("100g 기준"));
-  add(it.pack_g, t("총내용량(1봉·1캔) {g}g", { g: Math.round(it.pack_g || 0) }));
-  add(it.serving_g, t("1회 {g}g", { g: Math.round(it.serving_g || 0) }));
-  add(it.weight, t("앱 환산 {g}g", { g: Math.round(it.weight || 0) }), true);
-  const def = (opts.find((o) => o.app) || opts[0]);
-  const rows = [["kcal", "열량", "kcal", 0], ["na", "나트륨", "mg", 0], ["carbo", "탄수화물", "g", 1], ["sugar", "당류", "g", 1], ["fat", "지방", "g", 1], ["pro", "단백질", "g", 1]];
-  const fmt = (v, d) => (v == null ? "-" : (d ? Math.round(v * 10) / 10 : Math.round(v)).toLocaleString("en-US"));
-  const tabs = opts.map((o, i) => `<table class="bsw-t" data-bsw-t="${i}" ${o === def ? "" : "hidden"} style="width:100%;border-collapse:collapse;font-size:12.5px">${rows.map(([k, label, unit, d]) => `<tr><td style="padding:3px 0;opacity:.75">${t(label)}</td><td style="text-align:right;padding:3px 0">${fmt(n[k] == null ? null : n[k] * o.g / 100, d)} ${unit}</td></tr>`).join("")}</table>`).join("");
-  return `<div class="bsw" style="margin:10px 0;padding:8px 10px;border:1px solid var(--line);border-radius:8px">
-    <div style="font-size:12.5px;margin-bottom:6px">${t("영양성분 기준 비교")}</div>
-    <div class="qchips" style="flex-wrap:wrap;padding:0">${opts.map((o, i) => `<button type="button" data-bsw="${i}" class="${o === def ? "on" : ""}" aria-pressed="${o === def}">${esc(o.label)}</button>`).join("")}</div>
-    ${tabs}
-    <div style="font-size:11.5px;opacity:.65;margin-top:4px">${t("포장지의 '100g당' 또는 '1회 제공량' 표시와 맞는 줄을 비교해 보세요.")}</div></div>`;
+  const pack = it.pack_g || (it.n100 ? null : it.weight);
+  add(pack, t("총내용량(1봉·1캔) {g}", { g: `${Math.round(pack || 0)}${u}` }));
+  add(it.serving_g, t("1회 {g}", { g: `${Math.round(it.serving_g || 0)}${u}` }));
+  add(it.weight, t("앱 표시량 {g}", { g: `${Math.round(it.weight || 0)}${u}` }), true);
+  if (!opts.length) opts.push({ g: 100, label: t("100{u} 기준", { u }), app: true });
+  const cur = Math.max(0, opts.findIndex((o) => o.app));
+  // 정보 없음(null)과 0 을 구분해 적는다. 앱에 저장된 1개 값이 있으면 환산 반올림 대신 그 값을 그대로 쓴다.
+  const f = (v, d, unit) => (v == null ? `<span class="nov">${t("정보 없음")}</span>` : `${(d ? Math.round(v * 10) / 10 : Math.round(v)).toLocaleString("en-US")} ${unit}`);
+  const at = (o, k) => (o.app && it[k] != null && Math.abs(Number(it.weight) - o.g) < 0.5 ? it[k] : n[k] == null ? null : n[k] * o.g / 100);
+  const tabs = opts.map((o, i) => `<table class="bsw-t cmp-t" data-bsw-t="${i}" ${i === cur ? "" : "hidden"}><tr><th></th><th>${t("100{u} 기준", { u })}</th>${o.g === 100 ? "" : `<th>${esc(o.label)}</th>`}</tr>${CMP_ROWS.map(([k, label, unit, d]) => `<tr><td>${t(label)}</td><td>${f(n[k], d, unit)}</td>${o.g === 100 ? "" : `<td>${f(at(o, k), d, unit)}</td>`}</tr>`).join("")}</table>`).join("");
+  return `<div class="bsw cmp basis"><div class="cmp-h"><b>${t("영양성분 기준 비교")}</b></div>
+    ${opts.length > 1 ? `<div class="qchips" style="flex-wrap:wrap;padding:0">${opts.map((o, i) => `<button type="button" data-bsw="${i}" class="${i === cur ? "on" : ""}" aria-pressed="${i === cur}">${esc(o.label)}</button>`).join("")}</div>` : ""}${tabs}
+    <div class="cmp-n">${pack ? "" : `${t("총내용량 미제공")} · `}${t("포장지의 '100g당' 또는 '1회 제공량' 표시와 맞는 줄을 비교해 보세요.")}</div></div>`;
 }
 document.addEventListener("click", (e) => {
   const b = e.target.closest && e.target.closest("[data-bsw]");
@@ -2249,6 +2268,7 @@ function num(value) {
   const n = Number(String(value).replace(/,/g, "").replace(/[^0-9.\-]/g, ""));
   return Number.isFinite(n) ? n : 0;
 }
+const nv = (v) => (present(v) ? num(v) : null);   // 0 과 정보 없음을 구분하는 비교용
 function present(value) {
   return value != null && !(typeof value === "string" && ["", "null", "none"].includes(value.trim().toLowerCase()));
 }
@@ -2408,14 +2428,15 @@ async function visionMatch(ctx) {
     // 요리는 이름이 똑같을 때만(‘김치찌개’ 사진을 ‘김치찌개라면’ 으로 보지 않게), 시판 제품 DB 는 보지 않는다
     const min = ai.kind === "dish" ? 0.99 : 0.66;
     const TIERS = [
-      ["내장 DB", async () => state.items.filter((i) => !i.pack && !i.fetched && (ai.kind === "dish" || !isAiEst(i)))],
+      ["내장 DB", async () => state.items.filter((i) => !i.pack && (!i.fetched || i.custom) && (ai.kind === "dish" || !isAiEst(i)))],
+      ["식약처 공식 DB", async () => state.items.filter((i) => i.mfds && !i.custom)],
       ["나라별 데이터", async () => {
         const c = Vis.country(ai.code);
         if (c && window.RamenPacks && window.RamenPacks.has(c)) await C.within(loadPack(c), 15000, 0).catch(() => 0);
         return state.items.filter((i) => i.pack);
       }],
       ["오픈푸드DB", async () => {
-        const kept = state.items.filter((i) => i.fetched && !i.pack);
+        const kept = state.items.filter((i) => i.fetched && !i.pack && !i.mfds);
         if (Vis.match(kept, ai, min).length) return kept;
         setPipe({ off: "run" });
         try {
@@ -2434,7 +2455,7 @@ async function visionMatch(ctx) {
       const hits = Vis.match(pool, ai, min).filter((h) => h.item.kcal != null || h.item.na != null);
       diagLog(`Vision AI → ${t(label)}: ${hits.length ? hits.slice(0, 3).map((h) => `${dn(h.item)} ${Math.round(h.score * 100)}%`).join(", ") : t("없음")}`);
       if (!hits.length) continue;
-      setPipe({ local: k < 2 ? "ok" : "miss", off: k === 2 ? "ok" : "skip", note: "실제 DB에서 찾음" });
+      setPipe({ local: label !== "오픈푸드DB" ? "ok" : "miss", off: label === "오픈푸드DB" ? "ok" : "skip", note: "실제 DB에서 찾음" });
       const c2 = Object.assign({}, ctx, { tier: k + 1, src: hits[0].item.custom ? "내 DB" : label });
       // 이름이 똑같고 후보가 하나뿐이면 바로, 봉지/컵·매운맛/순한맛처럼 갈리면 고르게 한다
       if (!readLabel && ai.kind !== "dish" && ai.confidence === "높음" && hits[0].score >= 0.97 && hits[0].brandOk && !(hits[1] && hits[1].score >= 0.8)) { visionPick(hits[0].item, c2); return; }
@@ -2442,7 +2463,7 @@ async function visionMatch(ctx) {
       return;
     }
   }
-  setPipe({ local: "miss", off: ctx.tier > 2 || ai.kind !== "dish" ? "miss" : "skip", note: "AI 결과 확인" });
+  setPipe({ local: "miss", off: ctx.tier > 3 || ai.kind !== "dish" ? "miss" : "skip", note: "AI 결과 확인" });
   visionReview(ctx);
 }
 // DB 제품을 골랐을 때: 실제 DB 값으로 연다(AI 추정 숫자는 버린다)
@@ -2467,7 +2488,7 @@ function visionReview(ctx) {
   }, v);
   openReview(draft, {
     source: "ai", barcode: code, img, ai, ref: (pending && pending.ref) || null, keepName: (pending && pending.keepName) || "",
-    est: ai.kind === "label" ? "" : "ai", basis: BASIS[ai.basis],
+    est: ai.kind === "label" ? "" : "ai", pkg: ai.kind === "package", basis: BASIS[ai.basis],
     error: ai.confidence === "낮음" ? t("AI 신뢰도가 낮습니다. 이름과 숫자를 꼭 확인해 주세요.") : "",
   });
 }
@@ -2899,6 +2920,7 @@ const REVIEW_FIELDS = [
 ];
 const SOURCE_LABEL = {
   off: "오픈푸드DB",
+  mfds: "식약처 공식 DB",
   ocr: "온디바이스 OCR",
   ai: "보조 판독",
   manual: "직접 입력",
@@ -2915,6 +2937,10 @@ function openReview(draft, meta) {
   state.keep = 1;
   if (window.RamenCategories && !draft.cat) draft = Object.assign({}, draft, { cat: window.RamenCategories.classify({ name: draft.name, brand: draft.brand, text: draft.ingredients, tags: draft.cats }) });   // 분류 자동 추천
   state.review = Object.assign({ draft: Object.assign({}, draft), orig: Object.assign({}, draft) }, meta);   // orig: 이상치 학습에서 '처음 값'과 비교
+  if (!state.review.ref && state.review.source !== "manual" && state.mfdsTwin && draft.name) {   // 식약처 공식 DB 에 같은 제품이 있으면 그 값과 대조
+    const tw = state.mfdsTwin(draft);
+    if (tw) state.review.ref = refOf(tw);
+  }
   state.cameraMsg = "";
   state.view = "camera";
   render();
@@ -2982,7 +3008,10 @@ function saveReview() {
     userEdited: true, verified: true, vsrc: "user",   // 내가 확인하고 저장한 값: 확인 필요 표시를 끄고 자동 업데이트가 건드리지 않는다
   };
   // 100g·총내용량 환산과, 대조했던 원래 DB 값을 함께 남긴다(내 기기 검증 완료 제품의 상세 화면에서 다시 볼 수 있게).
-  const o = r.orig || {}, edited = ["weight", ...N100_KEYS].some((k) => num(o[k]) !== num(d[k]));
+  const o = r.orig || {}, edited = ["weight", ...N100_KEYS].some((k) => nv(o[k]) !== nv(d[k]));
+  // 포장 제품은 포장지 숫자로 한 번 고치면 바로 검증 완료. 접시에 담긴 요리는 대조할 포장지가 없어 추정치로 남는다.
+  if (r.est && r.pkg && edited) r.est = "";
+  if (r.est) item.ai_pkg = !!r.pkg || undefined;
   if (r.est) item.vsrc = edited ? "user-ai" : r.est;   // 사진만 본 추정치는 고쳐도 '내 기기 검증 완료'가 아니다(영양표를 읽은 값만 승격)
   if (r.est) item.source = "ai";
   item.n100 = (!edited && d.n100) || per100Of(d) || undefined;
@@ -3057,7 +3086,7 @@ const refHint = (ref, key, w) => (ref && ref.n100 && ref.n100[key] != null && Nu
 // 확인 화면의 기준 비교: DB 값이 있으면 포장지↔DB 대조, 없으면 100g·총내용량 환산. 숫자를 고치면 고친 값으로 다시 계산한다.
 function reviewBasis(d, on) {
   const r = state.review, o = r.orig || {};
-  const same = ["weight", ...N100_KEYS].every((k) => (num(d[k]) == null ? null : num(d[k])) === (num(o[k]) == null ? null : num(o[k])));
+  const same = ["weight", ...N100_KEYS].every((k) => nv(d[k]) === nv(o[k]));
   const n100 = (same && d.n100) || per100Of(d) || d.n100;
   const pack = d.pack_g && !(num(o.weight) !== num(d.weight) && num(o.weight) === num(d.pack_g)) ? d.pack_g : d.weight;
   return (r.ref && compareBlock(n100, r.ref, pack, on)) || basisBlock(Object.assign({}, d, { n100, pack_g: pack }));
@@ -3970,6 +3999,7 @@ async function boot() {
   try { state.fetched = window.RamenCategories ? await C.within(window.RamenCategories.itemsAll(), 2500, []) : []; } catch (_) { state.fetched = []; }
   try { state.offMeta = Object.fromEntries((window.RamenCategories ? await C.within(window.RamenCategories.listsAll(), 2500, []) : []).map((m) => [m.key, m])); } catch (_) { state.offMeta = {}; }   // 불러오기로 받아 둔 제품(오프라인에서도 바로)
   try { state.packs = window.RamenPacks ? await C.within(window.RamenPacks.cached(), 3000, {}) : {}; } catch (_) { state.packs = {}; }   // 지난번에 고른 나라의 저장본(내려받기 없음)
+  try { const rec = window.RamenPacks && window.RamenPacks.mfdsCached ? await C.within(window.RamenPacks.mfdsCached(), 3000, null) : null; state.mfds = rec ? rec.items : []; } catch (_) { state.mfds = []; }   // 식약처 공식 DB 저장본
   rebuildItems();
   C.bind({ meals: () => meals(), mealName: (m) => A.itemNameOf(m), findItem: (name) => findItem(name), items: () => state.items, ref: () => E.adjustedRef(state.profile.sex, state.profile.age, state.profile.condition), mine: () => new Set(state.profile.allergies || []), dn: (item) => dn(item), brand: (item) => dbrand(item), open: (name) => openProduct(name), today: () => todayStr(), reviewCount: () => N.reviews.list().length });
   V.bind({ base: () => state.base, cacheNo: CACHE_NO, version: APP_VERSION, files: [...APP_FILES, "manifest.webmanifest", "icons/icon-192.png", "icons/icon-512.png", "icons/icon-192-maskable.png", "icons/icon-512-maskable.png"], toast: (m) => toast(m), reload: () => autoReload() });
@@ -3997,6 +4027,13 @@ async function boot() {
   // 오래된 외부(OFF) 캐시만 가볍게 정리한다. 내 기록·별점·메모·직접 등록 제품은 건드리지 않는다.
   setTimeout(() => { if (window.RamenCategories) window.RamenCategories.prune().catch(() => {}); }, 6000);
   loadPack("한국").catch(() => 0).then(() => { if (state.country && state.country !== "전체" && state.country !== "한국") return loadPack(state.country); }).catch(() => 0);   // 시작: 한국 팩(저장본이면 내려받기 없음) 우선, 저장된 다른 국가 필터가 있으면 그 나라도
+  if (window.RamenPacks && window.RamenPacks.mfdsRefresh) window.RamenPacks.mfdsRefresh().then((items) => {   // 파일이 새로 생겼거나 바뀌었을 때만 내려받는다
+    if (!items || (!items.length && !(state.mfds || []).length)) return;
+    state.mfds = items;
+    rebuildItems();
+    bgRefresh();
+    if (items.length) toast(t("식약처 공식 DB {n}건을 불러왔습니다.", { n: items.length.toLocaleString("en-US") }));
+  }).catch(() => 0);
   setTimeout(maybeFirstLoad, 1500);
   if (window.RamenWorld) {
     window.RamenWorld.bind({

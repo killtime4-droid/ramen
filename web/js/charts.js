@@ -64,10 +64,10 @@
       const y = top + i * rowH;
       const w = Math.min(p, scale) / scale * W;
       const over = p > 100;
-      const tip = `${T(r.label)} ${r.value == null ? "-" : fmt(r.value) + r.unit}${r.ref ? ` · ${T("기준 {n}", { n: fmt(r.ref) + r.unit })}` : ""} · ${Math.round(p)}%`;
+      const tip = `${T(r.label)} ${r.value == null ? "-" : fmt(r.value) + r.unit}${r.ref ? ` · ${T("기준 {n}", { n: fmt(r.ref) + r.unit })}` : ""} · ${r.value == null ? "" : `${Math.round(p)}%`}`;
       return `<g data-tip="${esc(tip)}"><rect x="0" y="${y}" width="${W}" height="${rowH}" fill="transparent"/>
         <text class="ch-t" x="0" y="${y + 12}">${esc(T(r.label))}</text>
-        <text class="ch-v${over ? " over" : ""}" x="${W}" y="${y + 12}" text-anchor="end">${r.value == null ? "-" : fmt(r.value)}<tspan class="ch-u">${esc(r.unit)}</tspan>  ${Math.round(p)}%</text>
+        <text class="ch-v${over ? " over" : ""}" x="${W}" y="${y + 12}" text-anchor="end">${r.value == null ? esc(T("정보 없음")) : fmt(r.value)}${r.value == null ? "" : `<tspan class="ch-u">${esc(r.unit)}</tspan>  ${Math.round(p)}%`}</text>
         <rect class="ch-track-r" x="0" y="${y + 19}" width="${W}" height="6" rx="3"/>
         ${w > 0 ? `<rect class="ch-fill${over ? " over" : ""}" x="0" y="${y + 19}" width="${Math.max(w, 3).toFixed(1)}" height="6" rx="3"/>` : ""}
         ${p > scale ? `<text class="ch-v over" x="${W}" y="${y + 36}" text-anchor="end">›</text>` : ""}

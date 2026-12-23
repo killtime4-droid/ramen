@@ -1157,3 +1157,10 @@ button.src.cat.mcat { display: inline-block; width: auto; min-height: 0; margin:
 .aiest, .vtag.aiest { display: inline-block; padding: 3px 8px; border: 1px solid var(--amber); border-radius: 8px; color: var(--ink); font-size: 12px; line-height: 1.45; }
 .aiest.read { border-color: var(--line-strong); }
 .crop .crop-note { margin: 0; }
+
+/* ===== 기준 전환표 (basis2) ===== */
+.basis .cmp-t { width: 100%; table-layout: fixed; }
+.basis .cmp-t th, .basis .cmp-t td { overflow-wrap: anywhere; }
+.nov { color: var(--faint); font-weight: 400; }
+.rowi .sub2 { flex-wrap: wrap; row-gap: 1px; }
+.rowi .sub2 > * { max-width: 100%; }

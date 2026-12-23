@@ -68,10 +68,12 @@
   }
 
   function pctOfRef(value, ref) {
+    if (value == null) return null;
     return ref > 0 ? pyRound((value / ref) * 100, 1) : 0;
   }
 
   function riskLabel(pct) {
+    if (pct == null) return "정보 없음";
     if (pct > 100) return "위험";
     if (pct > 50) return "주의";
     return "양호";
@@ -79,7 +81,7 @@
 
   function row(label, amount, reference, unit, desc) {
     const percent = pctOfRef(amount, reference);
-    return { label, amount, unit, percent, level: riskLabel(percent), desc };
+    return { label, amount: amount == null ? "" : amount, unit: amount == null ? "" : unit, percent: percent == null ? 0 : percent, level: riskLabel(percent), text: amount == null ? "정보 없음" : "", desc };
   }
 
   function buildTips(condition, item) {
@@ -108,17 +110,18 @@
   function analyze(item, portion, sex, age, condition, spiciness) {
     portion = Math.min(1.5, Math.max(0.3, Number(portion) || 1));
     const ref = adjustedRef(sex, age, condition);
+    const by = (k, digits) => (item[k] == null || item[k] === "" ? null : pyRound(item[k] * portion, digits));   // 정보 없음(null)은 0 으로 계산하지 않는다
     const v = {
-      kcal: pyRound(item.kcal * portion),
-      na: pyRound(item.na * portion),
-      carbo: pyRound(item.carbo * portion, 1),
-      sugar: pyRound(item.sugar * portion, 1),
-      fat: pyRound(item.fat * portion, 1),
-      sat_fat: pyRound(item.sat_fat * portion, 1),
-      trans: pyRound(item.trans * portion, 2),
-      chol: pyRound(item.chol * portion),
-      pro: pyRound(item.pro * portion, 1),
-      fiber: pyRound(item.fiber * portion, 1),
+      kcal: by("kcal"),
+      na: by("na"),
+      carbo: by("carbo", 1),
+      sugar: by("sugar", 1),
+      fat: by("fat", 1),
+      sat_fat: by("sat_fat", 1),
+      trans: by("trans", 2),
+      chol: by("chol"),
+      pro: by("pro", 1),
+      fiber: by("fiber", 1),
     };
     const percents = {};
     ["kcal", "na", "carbo", "sugar", "fat", "sat_fat", "chol", "fiber"].forEach((key) => {
@@ -148,9 +151,9 @@
         row("나트륨", v.na, ref.na, "mg", "나트륨은 혈압과 심장 부담을 올립니다."),
         row("포화지방", v.sat_fat, ref.sat_fat, "g", "동맥을 좁히는 방향의 지방입니다."),
         {
-          label: "트랜스지방", amount: v.trans, unit: "g",
-          percent: v.trans > 0 ? 100 : 0, level: v.trans > 0 ? "위험" : "양호",
-          text: v.trans > 0 ? "검출" : "없음", desc: "트랜스지방은 있는 것 자체가 불리합니다.",
+          label: "트랜스지방", amount: v.trans == null ? "" : v.trans, unit: v.trans == null ? "" : "g",
+          percent: v.trans > 0 ? 100 : 0, level: v.trans == null ? "정보 없음" : v.trans > 0 ? "위험" : "양호",
+          text: v.trans == null ? "정보 없음" : v.trans > 0 ? "검출" : "없음", desc: "트랜스지방은 있는 것 자체가 불리합니다.",
         },
       ], ["na", "sat_fat"]],
     ];
@@ -158,17 +161,17 @@
       title, rows, warnings: [...new Set(keys)].filter((key) => warnings[key]).map((key) => warnings[key]),
     }));
     const macros = [
-      { name: "탄수화물", kcal: pyRound(v.carbo * 4, 1) },
-      { name: "단백질", kcal: pyRound(v.pro * 4, 1) },
-      { name: "지방", kcal: pyRound(v.fat * 9, 1) },
+      { name: "탄수화물", kcal: v.carbo == null ? null : pyRound(v.carbo * 4, 1) },
+      { name: "단백질", kcal: v.pro == null ? null : pyRound(v.pro * 4, 1) },
+      { name: "지방", kcal: v.fat == null ? null : pyRound(v.fat * 9, 1) },
     ];
     const TV = (x) => (window.I18N ? window.I18N.tv(x) : x);
     const share = [
       T("[{name}] 건강 분석", { name: item.name }),
       T("섭취량 x{p}배 · {spice}", { p: portion.toFixed(1), spice: TV(spice) }),
-      T("열량 {v}kcal ({p}%)", { v: v.kcal, p: percents.kcal }),
-      T("나트륨 {v}mg ({p}%)", { v: v.na, p: percents.na }),
-      T("포화지방 {v}g ({p}%)", { v: v.sat_fat, p: percents.sat_fat }),
+      v.kcal == null ? `${T("열량")} ${T("정보 없음")}` : T("열량 {v}kcal ({p}%)", { v: v.kcal, p: percents.kcal }),
+      v.na == null ? `${T("나트륨")} ${T("정보 없음")}` : T("나트륨 {v}mg ({p}%)", { v: v.na, p: percents.na }),
+      v.sat_fat == null ? `${T("포화지방")} ${T("정보 없음")}` : T("포화지방 {v}g ({p}%)", { v: v.sat_fat, p: percents.sat_fat }),
     ].join("\n");
     return {
       name: item.name,

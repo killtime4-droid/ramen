@@ -238,8 +238,15 @@
     return [Object.assign({}, d, { name, country: ownCountry({ code }) || country || "한국", form: "봉지라면", source: "off", barcode: String(code), fetched: true, saved_at: new Date().toISOString(), basis: r.basis })];
   }
 
+  // 100g 에 900kcal 넘게 들어갈 수는 없다(순수 지방이 900). 4.184 로 나눈 값이 탄·단·지 계산과 15% 안에서 맞으면 kJ 를 kcal 칸에 적은 것으로 보고 환산한다. 안 맞으면 그대로 두어 검산 경고가 뜨게 한다.
+  function kjSlip(k100, c, p, f) {
+    if (!(k100 > 900) || c == null || p == null || f == null) return 1;
+    const th = 4 * c + 4 * p + 9 * f;
+    return th > 0 && Math.abs(k100 / 4.184 - th) <= th * 0.15 ? 1 / 4.184 : 1;
+  }
   function offToDraft(p) {
-    const n = p.nutriments || {};
+    // 빈 문자열·숫자가 아닌 값·음수는 '없음'으로 본다(Number("") 이 0 이 되어 '0g' 으로 둔갑하는 것을 막는다)
+    const n = Object.fromEntries(Object.entries(p.nutriments || {}).filter(([k, v]) => v != null && (!/_(100g|serving)$/.test(k) || (String(v).trim() !== "" && Number(v) >= 0))));
     const name = (p.product_name_ko || p.product_name || p.generic_name || "").trim();
     const brand = String(p.brands || "").split(",")[0].trim();
     const cats = Array.isArray(p.categories_tags) ? p.categories_tags.slice(0, 40) : [];
@@ -281,9 +288,12 @@
     };
     let k100 = raw100("energy-kcal", false);
     if (k100 == null) { const kj = raw100("energy", false) != null ? raw100("energy", false) : raw100("energy-kj", false); if (kj != null) k100 = Math.round(kj / 4.184); }
+    const slip = kjSlip(k100, raw100("carbohydrates"), raw100("proteins"), raw100("fat"));
+    if (slip !== 1) { k100 = Math.round(k100 * slip); if (kcal != null) kcal = Math.round(kcal * slip); }
     let na100 = raw100("sodium", true);
     if (na100 == null) { const salt = raw100("salt", true); if (salt != null) na100 = Math.round(salt / 2.5); }
     const n100 = { kcal: k100 == null ? null : Math.round(k100), na: na100, carbo: raw100("carbohydrates"), sugar: raw100("sugars"), fat: raw100("fat"), sat_fat: raw100("saturated-fat"), pro: raw100("proteins") };
+    const unit = /\d\s*(?:ml|cl|dl|l)\b/i.test(`${p.quantity || ""} ${p.serving_size || ""}`) ? "ml" : "g";
     let na = pick("sodium", true);
     if (na == null) {
       const salt = pick("salt", true);
@@ -317,7 +327,7 @@
       basis,
       warn,
       draft: {
-        name, brand, image, cat, cats, n100, pack_g: quantity || null, serving_g: serving || null,
+        name, brand, image, cat, cats, n100, unit, pack_g: quantity || null, serving_g: serving || null,
         lmt: Number(p.last_modified_t) || null,   // 오픈푸드DB 원본의 최종 수정 시각(초) — 증분 동기화·'최종 수정일' 표시에 쓴다
         complete: [nutrition.kcal, nutrition.na, nutrition.sugar, nutrition.fat, nutrition.pro].filter((v) => v != null).length,   // 필수 영양성분 5개 중 채워진 수
         caffeine: n.caffeine_100g != null && weight ? Math.round(Number(n.caffeine_100g) * weight * 10) : null,
@@ -1046,13 +1056,14 @@
     let diff = null;
     const polyol = /무설탕|제로|껌|자일리톨|알룰로스|당알코올|말티톨|에리스리톨|sugar.?free|zero|\bgum\b|xylitol|erythritol|maltitol|sans sucres|ohne zucker|zuckerfrei/i.test(v.name || "");
     if (kcal != null && theory != null && !(opt && opt.alcohol && !alc)) {
+      // 이론 열량 = 탄수화물×4 + 단백질×4 + 지방×9. 차이는 '표기 열량' 대비로 잰다
       const lo = Math.max(0, theory + alc - fiber * 4 - (polyol ? 4 * Math.max(0, carbo - (g("sugar") || 0)) : 0)), hi = theory + alc + fiber * 2;
       const near = kcal < lo ? lo : kcal > hi ? hi : kcal, gap = Math.abs(kcal - near);
-      diff = Math.round((gap / Math.max(1, near, kcal)) * 100);
-      if (gap / Math.max(1, Math.max(near, kcal)) >= 0.25 && gap >= 25) issues.push({ code: "atwater", keys: ["kcal", "carbo", "pro", "fat"], text: T("표기 열량 {k}kcal ↔ 이론 열량 {a}kcal ({d}% 차이)", { k: Math.round(kcal), a: Math.round(theory + alc), d: diff }) });
+      diff = Math.round((gap / Math.max(1, kcal)) * 100);
+      if (gap / Math.max(1, kcal) >= 0.25 && gap >= 10) issues.push({ code: "atwater", keys: ["kcal", "carbo", "pro", "fat"], text: T("표기 열량 {k}kcal ↔ 이론 열량 {a}kcal ({d}% 차이)", { k: Math.round(kcal), a: Math.round(theory + alc), d: diff }) });
     }
-    if (g("sugar") != null && carbo != null && g("sugar") > carbo + 0.5) issues.push({ code: "sugar", keys: ["sugar", "carbo"], text: T("당류 {a}g이 탄수화물 {b}g보다 많음", { a: g("sugar"), b: carbo }) });
-    if (g("sat_fat") != null && fat != null && g("sat_fat") > fat + 0.5) issues.push({ code: "sat", keys: ["sat_fat", "fat"], text: T("포화지방 {a}g이 지방 {b}g보다 많음", { a: g("sat_fat"), b: fat }) });
+    if (g("sugar") != null && carbo != null && g("sugar") > carbo + 0.05) issues.push({ code: "sugar", keys: ["sugar", "carbo"], text: T("당류 {a}g이 탄수화물 {b}g보다 많음", { a: g("sugar"), b: carbo }) });
+    if (g("sat_fat") != null && fat != null && g("sat_fat") > fat + 0.05) issues.push({ code: "sat", keys: ["sat_fat", "fat"], text: T("포화지방 {a}g이 지방 {b}g보다 많음", { a: g("sat_fat"), b: fat }) });
     if (g("trans") != null && fat != null && g("trans") > fat + 0.5) issues.push({ code: "trans", keys: ["trans", "fat"], text: T("트랜스지방 {a}g이 지방 {b}g보다 많음", { a: g("trans"), b: fat }) });
     if (weight && (carbo || 0) + (pro || 0) + (fat || 0) > weight * 1.05 + 1) issues.push({ code: "mass", keys: ["weight", "carbo", "pro", "fat"], text: T("탄수화물·단백질·지방의 합이 내용량 {w}g보다 많음", { w: weight }) });
     if (weight && kcal != null && kcal > weight * 9.3 + 5) issues.push({ code: "dense", keys: ["kcal", "weight"], text: T("열량이 내용량에 비해 불가능하게 큼") });
@@ -1246,5 +1257,5 @@
     return Object.keys(learned.aliases || {}).length + suf + Object.keys(learned.decimal || {}).length;
   }
 
-  window.RamenSources = { recognizeTable, parseNutritionMulti, checkNutrition, barcodeVariants, ocrReady, warmOCR: (lang) => getWorker(null, lang).catch(() => null), lookupOFF, searchOFFCategory, searchOFFText, lookupItemByBarcode, worldPage, ownCountry, diag, offToDraft, recognize, parseNutrition, normalize, loadTesseract, learnFromCorrection, learnedCount, emptyLearned, listRules, forgetRule, mergeLearned };
+  window.RamenSources = { kjSlip, recognizeTable, parseNutritionMulti, checkNutrition, barcodeVariants, ocrReady, warmOCR: (lang) => getWorker(null, lang).catch(() => null), lookupOFF, searchOFFCategory, searchOFFText, lookupItemByBarcode, worldPage, ownCountry, diag, offToDraft, recognize, parseNutrition, normalize, loadTesseract, learnFromCorrection, learnedCount, emptyLearned, listRules, forgetRule, mergeLearned };
 })();

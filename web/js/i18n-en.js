@@ -696,3 +696,10 @@ Object.assign(window.RAMEN_EN = window.RAMEN_EN || {}, {
   "사진 속 음식 전체 기준": "For all the food in the photo", "100g당 값을 내용량으로 환산": "Per 100 g, converted to the package size", "1회 제공량 기준": "Per serving",
   "저장하고 식단에 기록": "Save and log meal", "AI 추정치로 저장했습니다": "Saved as an AI estimate",
 });
+/* v6.2 식약처 계층 · 기준 전환 */
+Object.assign(window.RAMEN_EN = window.RAMEN_EN || {}, {
+  "식약처 공식 DB": "MFDS official DB", "식품의약품안전처 식품영양성분 DB": "MFDS (Korea) Food Nutrition Database",
+  "식약처 공식 DB {n}건을 불러왔습니다.": "Loaded {n} items from the MFDS official DB.", "데이터 없음": "No data yet", "저장본": "saved copy", "다운로드": "downloaded",
+  "총내용량(1봉·1캔) {g}": "Whole pack {g}", "1회 {g}": "Serving {g}", "앱 표시량 {g}": "Shown in app {g}", "100{u} 기준": "Per 100{u}", "총내용량 미제공": "Pack size not listed",
+  "식약처 100g당 값": "MFDS value per 100g",
+});

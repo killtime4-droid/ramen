@@ -97,14 +97,14 @@
     }
 
     // 질환별
-    const pc = report.percents;
+    const pc = Object.fromEntries(Object.entries(report.percents).map(([k, v]) => [k, v == null ? "?" : v]));   // 모르는 값은 0% 가 아니라 ?
     const cond = ctx.profile.condition;
     if (cond === "당뇨") {
       out.push({ level: pc.carbo > 30 || pc.sugar > 30 ? "warn" : "ok", text: T("탄수화물 {c}% · 당류 {s}%. 면을 2/3로 줄이고 계란·채소를 먼저 먹으면 혈당 상승이 완만합니다.", { c: pc.carbo, s: pc.sugar }) });
     } else if (cond === "고지혈증") {
       out.push({ level: pc.sat_fat > 50 ? "warn" : "ok", text: T("포화지방 {p}% (기준 {g}g). 국물 위 기름을 걷어내면 줄어듭니다.", { p: pc.sat_fat, g: report.profile.sat_limit }) });
     } else if (cond === "간 질환") {
-      out.push({ level: pc.kcal > 30 ? "warn" : "ok", text: T("열량 {p}% · 지방 {g}g. 반 개만 먹고 채소로 양을 채우세요.", { p: pc.kcal, g: report.values.fat }) });
+      out.push({ level: pc.kcal > 30 ? "warn" : "ok", text: T("열량 {p}% · 지방 {g}g. 반 개만 먹고 채소로 양을 채우세요.", { p: pc.kcal, g: report.values.fat == null ? "?" : report.values.fat }) });
     } else if (cond === "고혈압") {
       out.push({ level: "warn", text: T("고혈압 기준 {n}mg으로 계산했습니다. 국물은 가능한 한 남기세요.", { n: fmt(limit) }) });
     }
