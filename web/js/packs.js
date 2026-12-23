@@ -86,8 +86,9 @@
   // 이미 저장된 팩 전부(지난번에 고른 나라들): 앱을 열 때 '전체 국가' 목록에도 합치려고 쓴다.
   async function cached() {
     const C = window.RamenCategories, out = {};
-    if (!C || !C.packsAll || !Object.keys(meta()).length) return out;
-    for (const rec of await C.packsAll()) if (rec && rec.ver === PACK_VER && KO[rec.key]) out[KO[rec.key]] = rec.items || [];
+    if (!C || !C.packGet) return out;
+    // 저장된 나라만 골라 읽는다(식약처 5만 건·검색 색인까지 통째로 읽으면 시작이 느려진다)
+    for (const rec of await Promise.all(Object.keys(meta()).map((f) => C.packGet(f.toUpperCase())))) if (rec && rec.ver === PACK_VER && KO[rec.key]) out[KO[rec.key]] = rec.items || [];
     return out;
   }
   /* ---------- 식약처(K-FIND) 공식 DB: data/foods_kr_mfds.json ----------
@@ -156,6 +157,79 @@
       return items;
     } catch (e) { mfdsLast.err = String((e && e.message) || e); return null; }
   }
+  /* ---------- 식약처 전체 자료 검색(data/mfds/) ----------
+     기본 5만 건에 없는 나머지 약 30만 건. 첫 검색 때 이름 색인만 1회 받아 저장하고, 영양값은 찾은 제품이 든 조각 파일만 받는다. */
+  const FULL = "data/mfds/", FULL_IDX = "MFDS_IDX", FOUND = "MFDS_FOUND", FOUND_MAX = 5000;
+  const fullNorm = (s) => String(s || "").normalize("NFKC").toLowerCase().replace(/[\s_~]+/g, "");
+  let full = null, fullWait = null;
+  const chunks = new Map();
+  async function getJson(url) { const r = await fetch(url); if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); }
+  function fullIndex() {
+    if (full) return Promise.resolve(full);
+    if (fullWait) return fullWait;
+    fullWait = (async () => {
+      const C = window.RamenCategories, old = C && C.packGet ? await C.packGet(FULL_IDX) : null;
+      let m = null;
+      try { const r = await fetch(`${FULL}meta.json`, { cache: "no-cache" }); if (r.ok) m = await r.json(); } catch (_) { /* 오프라인: 저장본 사용 */ }
+      let text = old && (!m || old.ver === m.v) ? old.text : "";
+      if (!m && old) m = old.meta;
+      if (!m) throw new Error("offline");
+      if (!text) {
+        const r = await fetch(`${FULL}index.txt?v=${m.v}`);
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        text = await r.text();
+        if (C && C.packPut) await C.packPut({ key: FULL_IDX, ver: m.v, meta: m, text });
+      }
+      const at = new Uint32Array(m.n + 1);
+      let n = 1;
+      for (let p = text.indexOf("\n"); p >= 0 && n < m.n; p = text.indexOf("\n", p + 1)) at[n++] = p + 1;
+      at[m.n] = text.length + 1;
+      if (n !== m.n) throw new Error("색인 오류");
+      full = { meta: m, text, at };
+      return full;
+    })().finally(() => { fullWait = null; });
+    return fullWait;
+  }
+  // 검색어의 낱말이 모두 이름에 든 제품 번호. 순서: 이름이 같음 → 검색어로 시작 → 짧은 이름, 업소용은 뒤로
+  async function fullSearch(query) {
+    const { text, at, meta: m } = await fullIndex(), all = fullNorm(query);
+    const words = [...new Set(String(query).split(/\s+/).map(fullNorm).filter(Boolean))].sort((a, b) => b.length - a.length);
+    if (all.length < 2 || !words.length) return [];
+    const hits = [];
+    let line = 0;
+    for (let p = text.indexOf(words[0]); p >= 0;) {
+      let lo = line, hi = m.n - 1;
+      while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (at[mid] <= p) lo = mid; else hi = mid - 1; }
+      line = lo;
+      const s = text.slice(at[line], at[line + 1] - 1);
+      if (words.every((w) => s.includes(w))) { const big = s.endsWith("~"), nm = big ? s.slice(0, -1) : s; hits.push([(big ? 1000 : 0) + (nm === all ? 0 : nm.startsWith(all) ? 100 : nm.includes(all) ? 200 : 300) + Math.min(99, nm.length), line]); }
+      p = text.indexOf(words[0], at[line + 1]);
+    }
+    return hits.sort((a, b) => a[0] - b[0] || a[1] - b[1]).map((h) => h[1]);
+  }
+  async function chunk(no) {
+    if (chunks.has(no)) return chunks.get(no);
+    const { meta: m } = await fullIndex(), d = await getJson(`${FULL}c/${no}.json?v=${m.v}`);
+    if (d.v !== m.v) { full = null; chunks.clear(); throw new Error("새 자료로 바뀌는 중"); }
+    if (chunks.size > 200) chunks.clear();
+    chunks.set(no, d.r);
+    return d.r;
+  }
+  // 제품 번호들 → 앱 항목. used: 이미 쓰는 이름(겹치면 뒤에 업체명을 붙인다), have: 식품코드 → 이미 불러온 항목
+  async function fullItems(ids, used, have) {
+    const { meta: m } = await fullIndex(), need = [...new Set(ids.map((i) => Math.floor(i / m.size)))], got = new Map();
+    await Promise.all(Array.from({ length: Math.min(6, need.length) }, async () => { while (need.length) { const no = need.shift(); got.set(no, await chunk(no)); } }));
+    const out = [];
+    for (const i of ids) {
+      const row = got.get(Math.floor(i / m.size))[i % m.size], r = {};
+      m.keys.forEach((k, x) => { if (row[x] != null) r[k] = row[x]; });
+      const it = have.get(r.code) || mfdsItem(r, used) || mfdsItem(Object.assign({}, r, { name: `${r.name} #${String(r.code).slice(-4)}` }), used);
+      if (it) out.push(it);
+    }
+    return out;
+  }
+  async function foundCached() { const C = window.RamenCategories, rec = C && C.packGet ? await C.packGet(FOUND) : null; return rec && rec.fmt === MFDS_FMT && Array.isArray(rec.items) ? rec.items : []; }
+  async function foundPut(items) { const C = window.RamenCategories; if (C && C.packPut) await C.packPut({ key: FOUND, fmt: MFDS_FMT, items }); }
   // 같은 제품인지: 식약처 자료에는 바코드가 없어 '이름이 같고 + 제조사가 같고 + 용량이 크게 다르지 않을 때'만 같은 제품으로 본다.
   const nz = (s) => String(s || "").normalize("NFKC").toLowerCase().replace(/\(?\d+(?:\.\d+)?\s*(?:kg|g|ml|l)\)?/g, "").replace(/[^0-9a-z가-힣]/g, "");
   const bz = (s) => { const F = window.RamenFuzzy, out = new Set(); for (const p of [String(s || ""), ...String(s || "").split(/[()/,]/)]) { const a = nz(p.replace(/주식회사|㈜|\(주\)|식품$|제\d공장|공장$/g, "")); if (a.length >= 2) out.add(a); const b = F && F.brandKo ? nz(F.brandKo(p)) : ""; if (b.length >= 2) out.add(b); } return [...out]; };
@@ -187,5 +261,5 @@
       return null;
     };
   }
-  window.RamenPacks = { mfdsCached, mfdsRefresh, convertMfds, mfdsLast: () => mfdsLast, twinIndex, ensure, cached, has: (c) => !!FILE[c], FILE, last: () => last, convert, PACK_VER };
+  window.RamenPacks = { fullNorm, fullSearch, fullItems, foundCached, foundPut, FOUND_MAX, fullReady: () => !!full, mfdsCached, mfdsRefresh, convertMfds, mfdsLast: () => mfdsLast, twinIndex, ensure, cached, has: (c) => !!FILE[c], FILE, last: () => last, convert, PACK_VER };
 })();

@@ -18,9 +18,9 @@ const STORE = {
   aiUse: "ramen-ai-use",       // { day, count } 이 휴대폰의 하루 AI 호출 수
 };
 // 앱 버전: version.json 과 다르면 묵은 캐시를 버리고 새로 받는다. 배포할 때 version.json·sw.js 와 같이 올린다.
-const APP_VERSION = "2027.01.24-gen35";
+const APP_VERSION = "2027.01.25-gen36";
 // sw.js 의 CACHE 번호와 같게 올린다. 드로어 하단에 v4.0 처럼 보인다.
-const CACHE_NO = 63;
+const CACHE_NO = 64;
 const CFG = window.RAMEN_CONFIG || {};
 // 기기 지역: 첫 실행에서만 감지해 저장하고, 국가별 1일 나트륨 기준을 엔진에 연결한다(사용자가 바꾼 값이 항상 우선).
 const Region = window.RamenRegion || null;
@@ -191,14 +191,15 @@ function auditItem(raw) {
 
 const koCmp = new Intl.Collator("ko").compare;   // localeCompare 를 매번 부르는 것보다 훨씬 빠르다(제품이 1만 건을 넘을 수 있음)
 // 식약처 항목은 수만 건이라 점검·정렬·짝 찾기 색인을 파일(또는 언어)이 바뀔 때만 새로 만든다. 저장할 때마다 다시 하면 휴대폰이 멈춘다.
-let mfdsMemo = null;
-function mfdsReady() {
-  const src = state.mfds || [], lang = document.documentElement.lang;
-  if (mfdsMemo && mfdsMemo.src === src && mfdsMemo.lang === lang) return mfdsMemo;
+// core = 기본 5만 건, found = 전체 자료에서 검색해 불러온 것(적어서 따로 계산한다)
+const mfdsMemo = {};
+const NO_ITEMS = [];
+function mfdsReady(slot, src) {
+  const lang = document.documentElement.lang, old = mfdsMemo[slot];
+  if (old && old.src === src && old.lang === lang) return old;
   const list = src.map((it) => Object.assign(auditItem(it), { _bc: it.barcode || "", _img: it.image || "" })).sort((a, b) => koCmp(a.name, b.name));
   const off = new Set();
-  mfdsMemo = { src, lang, list, off, twin: window.RamenPacks.twinIndex(list, (i) => off.has(i)) };
-  return mfdsMemo;
+  return (mfdsMemo[slot] = { src, lang, list, off, codes: new Set(src.map((i) => i.code)), twin: window.RamenPacks.twinIndex(list, (i) => off.has(i)) });
 }
 function rebuildItems() {
   const custom = loadJSON(STORE.custom, []);
@@ -218,16 +219,16 @@ function rebuildItems() {
   // 식약처 공식 DB(3순위): 내 제품·내장 1,224개와 같은 제품은 버리고, 오픈푸드DB(4·5순위)에 같은 제품이 있으면 그쪽을 버리되 바코드·사진만 물려받는다(식약처 자료에는 바코드가 없다)
   const Pk = window.RamenPacks, mfds = [];
   let mfdsTwin = null;
-  if (Pk && Pk.twinIndex && (state.mfds || []).length) {
+  if (Pk && Pk.twinIndex && ((state.mfds || []).length || (state.mfdsFound || []).length)) {
     const ownTwin = Pk.twinIndex([...custom, ...state.base.items]);
-    const M = mfdsReady();
-    M.off.clear();
-    for (const it of M.list) {
+    const M = mfdsReady("core", state.mfds || NO_ITEMS), F = mfdsReady("found", state.mfdsFound || NO_ITEMS);
+    for (const X of [M, F]) { X.off.clear(); for (const it of X.list) {
       it.barcode = it._bc; it.image = it._img; delete it.bc_from;   // 지난번에 물려받은 바코드·사진은 아래에서 다시 정한다
-      if (!names.has(it.name) && !baseNames.has(it.name) && !(it.barcode && ownCodes.has(bcKey(it.barcode))) && !ownTwin(it)) { mfds.push(it); usedNames.add(it.name); }
-      else M.off.add(it);
-    }
-    mfdsTwin = M.twin;
+      if (!names.has(it.name) && !baseNames.has(it.name) && !(it.barcode && ownCodes.has(bcKey(it.barcode))) && !(X === F && (M.codes.has(it.code) || usedNames.has(it.name))) && !ownTwin(it)) { mfds.push(it); usedNames.add(it.name); }
+      else X.off.add(it);
+    } }
+    if (F.list.length) mfds.sort((a, b) => koCmp(a.name, b.name));
+    mfdsTwin = (item) => M.twin(item) || F.twin(item);
   }
   state.mfdsTwin = mfdsTwin;
   for (const item of [...packItems, ...(state.fetched || [])]) {
@@ -507,6 +508,46 @@ function maybeSearchOFF() {
   if (local >= 3) return;
   searchOFFQuery({ auto: true });
 }
+/* 식약처 전체 자료 검색: 기본 5만 건에 없는 제품을 검색어로 찾아 필요한 만큼만 받고, 받은 제품은 기기에 저장한다(다음부터 오프라인에서도 열림). */
+const FULL_PAGE = 30;
+const mfdsQ = () => (window.RamenPacks && window.RamenPacks.fullNorm ? window.RamenPacks.fullNorm(state.query) : "");
+const mfdsFullOn = () => mfdsQ().length >= 2 && !/^\d+$/.test(mfdsQ()) && (state.country === "전체" || state.country === "한국");
+async function searchMfdsFull(more) {
+  const P = window.RamenPacks, q = mfdsQ(), query = state.query.trim();
+  if (!P || !P.fullSearch || !mfdsFullOn()) return;
+  let m = state.mfdsFull;
+  if (m && m.q === q && (m.busy || (m.ids && !more && !m.err))) return;
+  if (!m || m.q !== q) m = state.mfdsFull = { q, ids: null, done: 0, names: new Set() };
+  m.busy = true; m.err = false; m.first = !P.fullReady();
+  const draw = () => { if (state.mfdsFull === m && mfdsQ() === q && state.view === "list" && $("results")) { const n = state.listShown; renderResults(); if (n > state.listShown) { state.listShown = n - PAGE; renderResults(true); } } };
+  draw();
+  try {
+    if (!m.ids) m.ids = await P.fullSearch(query);
+    const ids = m.ids.slice(m.done, m.done + FULL_PAGE);
+    if (ids.length) {
+      const have = new Map((state.mfdsFound || []).map((i) => [i.code, i]));
+      const got = await P.fullItems(ids, new Set([...state.items, ...(state.mfds || []), ...(state.mfdsFound || [])].map((i) => i.name)), have);
+      const now = new Set((state.mfdsFound || []).map((i) => i.code)), add = got.filter((i) => !now.has(i.code));   // 그사이 다른 검색이 먼저 넣었을 수 있다
+      got.forEach((i) => m.names.add(i.name));
+      m.done += ids.length;
+      if (add.length) {
+        state.mfdsFound = [...(state.mfdsFound || []), ...add].slice(-P.FOUND_MAX);
+        rebuildItems();
+        P.foundPut(state.mfdsFound).catch(() => 0);
+        if (state.view === "list" && $("catchips")) $("catchips").innerHTML = catChips();
+      }
+    }
+  } catch (_) { m.err = true; }
+  m.busy = false;
+  draw();
+}
+function mfdsBar() {
+  if (!mfdsFullOn()) return "";
+  const m = state.mfdsFull && state.mfdsFull.q === mfdsQ() ? state.mfdsFull : null, n = (x) => x.toLocaleString("en-US");
+  const text = !m ? "" : m.busy ? t(m.first ? "식약처 전체 자료에서 찾는 중… (첫 검색만 약 2MB)" : "식약처 전체 자료에서 찾는 중…") : m.err ? t("식약처 전체 자료를 받지 못했습니다.") : m.ids.length ? t("식약처 전체 자료 {n}건 중 {m}건 불러옴", { n: n(m.ids.length), m: n(m.done) }) : t("식약처 전체 자료에 더 없음");
+  const label = !m ? t("식약처 전체 자료에서 찾기") : m.busy ? "" : m.err ? t("다시 시도") : m.done < m.ids.length ? t("더 불러오기") : "";
+  return `<div class="off-bar"><span class="sub">${text}</span>${label ? `<button type="button" class="linkbtn" id="mfds-more">${label}</button>` : ""}</div>`;
+}
 // 세계 푸드 증분 동기화 연결: 내장 DB·내가 등록/보정한 제품은 바코드나 이름이 겹치면 외부 데이터가 건드리지 못한다.
 function worldProtected(item) {
   const own = state.items.filter((i) => !i.fetched || i.custom);
@@ -596,7 +637,8 @@ function filteredItems() {
   const q = state.query.trim().toLowerCase();
   const mine = new Set(state.profile.allergies || []);
   const qm = q.length >= 2 ? (state.offMeta || {})[`q|${offCountry()}|${q}`] : null;
-  const qNames = qm && qm.names ? new Set(qm.names) : null;
+  const fm = q && state.mfdsFull && state.mfdsFull.q === mfdsQ() ? state.mfdsFull.names : null;   // 띄어쓰기가 달라도 전체 자료에서 찾은 제품은 보인다
+  const qNames = (qm && qm.names) || fm ? new Set([...((qm && qm.names) || []), ...(fm || [])]) : null;
   const list = state.items.filter((item) => {
     if (state.country !== "전체" && item.country !== state.country) return false;
     if (state.cat === "ramen" && state.form !== "전체" && item.form !== state.form) return false;
@@ -728,7 +770,7 @@ function renderList() {
   // 검색창은 다시 만들지 않는다. 다시 만들면 한글 조합이 끊긴다.
   bindQuick();
   const onChip = document.querySelector("#catchips button.on"); if (onChip && state.cat !== "all") onChip.scrollIntoView({ inline: "center", block: "nearest" });   // 선택한 칩이 오른쪽에서 잘려 있으면 가운데로
-  $("q").addEventListener("input", (event) => { state.query = event.target.value; if ($("qf")) $("qf").hidden = !!state.query; clearTimeout(window.__qDebounce); window.__qDebounce = setTimeout(() => renderResults(), 180); clearTimeout(searchTimer); searchTimer = setTimeout(maybeSearchOFF, 900); });
+  $("q").addEventListener("input", (event) => { state.query = event.target.value; if ($("qf")) $("qf").hidden = !!state.query; clearTimeout(window.__qDebounce); window.__qDebounce = setTimeout(() => renderResults(), 180); clearTimeout(searchTimer); searchTimer = setTimeout(() => { const save = navigator.connection && navigator.connection.saveData; (save ? Promise.resolve() : searchMfdsFull()).then(maybeSearchOFF); }, 700); });
   $("catchips").onclick = (event) => {
     const chip = event.target.closest("[data-cat]");
     if (!chip) return;
@@ -774,7 +816,7 @@ function renderResults(more) {
   const checks = items.filter((item) => item._audit && item._audit.check).length;
   const hasAllergy = (state.profile.allergies || []).length;
   $("results").innerHTML = `
-    ${offBar()}
+    ${offBar()}${mfdsBar()}
     <div class="summary">
       <span>${t("<b>{n}</b>개", { n: items.length.toLocaleString((window.RamenRegion ? window.RamenRegion.numLocale() : "en-US")) })}</span>
       ${state.cat === "ramen" ? `<span>${t("평균 Na <b>{n}</b>mg", { n: avgNa.toLocaleString((window.RamenRegion ? window.RamenRegion.numLocale() : "en-US")) })}</span>` : isAll() ? catSummaryHtml(items, ["kcal", "na"]) : catSummaryHtml(items)}
@@ -795,6 +837,7 @@ function renderResults(more) {
     button.onclick = () => openProduct(button.dataset.name);
   });
   if ($("more")) $("more").onclick = () => renderResults(true);
+  if ($("mfds-more")) $("mfds-more").onclick = () => searchMfdsFull(true);
   if ($("off-find")) $("off-find").onclick = () => searchOFFQuery();
   if ($("off-find2")) $("off-find2").onclick = () => searchOFFQuery();
   if ($("off-more")) $("off-more").onclick = () => loadFromOFF();
@@ -4025,7 +4068,7 @@ async function boot() {
   try { state.fetched = window.RamenCategories ? await C.within(window.RamenCategories.itemsAll(), 2500, []) : []; } catch (_) { state.fetched = []; }
   try { state.offMeta = Object.fromEntries((window.RamenCategories ? await C.within(window.RamenCategories.listsAll(), 2500, []) : []).map((m) => [m.key, m])); } catch (_) { state.offMeta = {}; }   // 불러오기로 받아 둔 제품(오프라인에서도 바로)
   try { state.packs = window.RamenPacks ? await C.within(window.RamenPacks.cached(), 3000, {}) : {}; } catch (_) { state.packs = {}; }   // 지난번에 고른 나라의 저장본(내려받기 없음)
-  try { const rec = window.RamenPacks && window.RamenPacks.mfdsCached ? await C.within(window.RamenPacks.mfdsCached(), 3000, null) : null; state.mfds = rec ? rec.items : []; } catch (_) { state.mfds = []; }   // 식약처 공식 DB 저장본
+  try { const rec = window.RamenPacks && window.RamenPacks.mfdsCached ? await C.within(window.RamenPacks.mfdsCached(), 3000, null) : null; state.mfds = rec ? rec.items : []; state.mfdsFound = window.RamenPacks && window.RamenPacks.foundCached ? await C.within(window.RamenPacks.foundCached(), 2000, []) : []; } catch (_) { state.mfds = state.mfds || []; }   // 식약처 공식 DB 저장본
   rebuildItems();
   C.bind({ meals: () => meals(), mealName: (m) => A.itemNameOf(m), findItem: (name) => findItem(name), items: () => state.items, ref: () => E.adjustedRef(state.profile.sex, state.profile.age, state.profile.condition), mine: () => new Set(state.profile.allergies || []), dn: (item) => dn(item), brand: (item) => dbrand(item), open: (name) => openProduct(name), today: () => todayStr(), reviewCount: () => N.reviews.list().length });
   V.bind({ base: () => state.base, cacheNo: CACHE_NO, version: APP_VERSION, files: [...APP_FILES, "manifest.webmanifest", "icons/icon-192.png", "icons/icon-512.png", "icons/icon-192-maskable.png", "icons/icon-512-maskable.png"], toast: (m) => toast(m), reload: () => autoReload() });
