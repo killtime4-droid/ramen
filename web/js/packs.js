@@ -93,7 +93,7 @@
   /* ---------- 식약처(K-FIND) 공식 DB: data/foods_kr_mfds.json ----------
      파일이 있으면 앱을 열 때 읽어 IndexedDB(packs 의 KR_MFDS)에 저장한다. 파일이 바뀌면(ETag/수정 시각) 자동으로 다시 받는다.
      줄 형식은 build_mfds_foods.py 가 만든 것과, 공공데이터포털 표준데이터의 한글 열 이름을 그대로 둔 것 둘 다 읽는다. */
-  const MFDS_URL = "data/foods_kr_mfds.json", MFDS_KEY = "KR_MFDS", MFDS_FMT = 1, MFDS_MAX = 30000;
+  const MFDS_URL = "data/foods_kr_mfds.json", MFDS_KEY = "KR_MFDS", MFDS_FMT = 2, MFDS_MAX = 80000;
   const mfdsLast = { n: 0, from: "", err: "", cut: 0 };
   const val = (v) => { const x = String(v == null ? "" : v).replace(/,/g, "").trim(); return /^\d+(?:\.\d+)?$/.test(x) ? Number(x) : null; };   // 빈칸·'-'·'미량' 등은 0 이 아니라 null
   const amount = (v) => { const m = String(v == null ? "" : v).replace(/,/g, "").match(/(\d+(?:\.\d+)?)\s*(kg|mg|g|ml|l|㎖|ℓ)?/i); if (!m || !(Number(m[1]) > 0)) return null; const u = (m[2] || "g").toLowerCase(); return u === "mg" ? null : { q: Number(m[1]) * (/^(kg|l|ℓ)$/.test(u) ? 1000 : 1), ml: /^(ml|l|㎖|ℓ)$/.test(u) }; };
@@ -101,7 +101,8 @@
   function mfdsItem(r, seen) {
     const k = (...names) => { for (const n of names) if (r[n] != null && r[n] !== "") return r[n]; return null; };
     const raw = String(k("name", "식품명") || "").replace(/\s+/g, " ").trim();
-    const name0 = raw.replace(/^[^_]{1,20}_(?=\S)/, "").replace(/_/g, " ").trim();   // '과자_새우깡' 처럼 분류가 앞에 붙은 이름
+    const code = String(k("code", "식품코드") || "");
+    const name0 = (/^D2/.test(code) ? raw.replace(/^[^_]{1,20}_(?=\S)/, "") : raw).replace(/_/g, " ").trim();   // 외식 업체 메뉴('피자_치즈캡')는 앞의 분류를 떼고, 일반 음식('김밥_돈가스')은 앞말이 음식 이름이라 남긴다
     if (!name0) return null;
     const base = amount(k("basis", "영양성분함량기준량", "영양성분함량 기준량")) || { q: 100, ml: false };
     const per = (...n) => { const v = val(k(...n)); return v == null ? null : v * 100 / base.q; };
@@ -109,11 +110,11 @@
     if (c.kcal == null && c.na == null && c.sugar == null && c.pro == null) return null;
     const pack = amount(k("pack", "식품중량")), serv = amount(k("serving", "1회 섭취참고량", "1회섭취참고량"));
     const w = pack && pack.q <= 5000 ? pack.q : serv && serv.q <= 5000 ? serv.q : 100, ml = base.ml || !!(pack && pack.ml);
-    const brand = String(k("brand", "제조사명", "유통업체명", "수입업체명") || "").replace(/주식회사|\(주\)|㈜|\(유\)|해당없음/g, "").replace(/\s+/g, " ").trim();
+    const brand = String(k("brand", "제조사명", "업체명", "유통업체명", "수입업체명") || "").replace(/주식회사|\(주\)|㈜|\(유\)|해당없음/g, "").replace(/\s+/g, " ").trim();
     const label = [k("category"), k("식품중분류명"), k("식품대분류명")].filter(Boolean).join(" "), hit = MG.find(([, re]) => re.test(String(k("category", "식품중분류명", "대표식품명") || ""))) || MG.find(([, re]) => re.test(label));
-    const C = window.RamenCategories, group = hit ? hit[0] : C ? C.classify({ name: name0, brand, tags: [], text: "" }, "other") : "other";
-    const size = pack || serv ? ` (${Math.round(w)}${ml ? "ml" : "g"})` : "";
-    let name = /\(\s*\d/.test(name0) ? name0 : name0 + size;
+    const C = window.RamenCategories, group = C && C.LABEL && C.LABEL[r.category] ? r.category : hit ? hit[0] : C ? C.classify({ name: name0, brand, tags: [], text: "" }, "other") : "other";
+    const size = (pack && pack.q <= 5000) || (serv && serv.q <= 5000) ? ` (${Math.round(w)}${ml ? "ml" : "g"})` : "";
+    let name = /\d\s*(?:kg|g|ml|l)\s*\)/i.test(name0) ? name0 : name0 + size;
     if (seen.has(name) && brand) name = `${name} · ${brand}`;
     if (seen.has(name)) return null;
     seen.add(name);
@@ -122,7 +123,7 @@
     const date = Date.parse(String(k("updated", "데이터생성일자", "데이터기준일자") || ""));
     return Object.assign({ name, core: name0, brand, country: "한국", cat: group, cats: [], form: /컵|사발|용기/.test(name) ? "컵라면" : "봉지라면", weight: Math.round(w), unit: ml ? "ml" : "g" }, nut, {
       n100, pack_g: pack ? pack.q : null, serving_g: serv ? serv.q : null, serving: null, ingredients: "", allergy: [], abv: null, vol: null, caffeine: null, image: "", barcode: String(k("barcode") || "").replace(/\D/g, ""),
-      code: String(k("code", "식품코드") || ""), lmt: Number.isFinite(date) ? date / 1000 : null, complete: [nut.kcal, nut.na, nut.sugar, nut.fat, nut.pro].filter((v) => v != null).length,
+      code, lmt: Number.isFinite(date) ? date / 1000 : null, complete: [nut.kcal, nut.na, nut.sugar, nut.fat, nut.pro].filter((v) => v != null).length,
       source: "mfds", mfds: true, fetched: true, basis: pack ? `100${ml ? "ml" : "g"}당 값을 총내용량 ${Math.round(w)}${ml ? "ml" : "g"}으로 환산 (식약처)` : "식약처 100g당 값" });
   }
   function convertMfds(data) {
@@ -159,17 +160,27 @@
   const nz = (s) => String(s || "").normalize("NFKC").toLowerCase().replace(/\(?\d+(?:\.\d+)?\s*(?:kg|g|ml|l)\)?/g, "").replace(/[^0-9a-z가-힣]/g, "");
   const bz = (s) => { const F = window.RamenFuzzy, out = new Set(); for (const p of [String(s || ""), ...String(s || "").split(/[()/,]/)]) { const a = nz(p.replace(/주식회사|㈜|\(주\)|식품$|제\d공장|공장$/g, "")); if (a.length >= 2) out.add(a); const b = F && F.brandKo ? nz(F.brandKo(p)) : ""; if (b.length >= 2) out.add(b); } return [...out]; };
   const sameBrand = (a, b) => a.some((x) => b.some((y) => x === y || (Math.min(x.length, y.length) >= 2 && (x.startsWith(y) || y.startsWith(x)))));
+  const coreMemo = new WeakMap();   // 제품 수만 건의 이름 분해를 저장할 때마다 되풀이하지 않는다
   function cores(it) {
+    const key = `${it.core || it.name}|${it.brand}`, m = coreMemo.get(it);
+    if (m && m.key === key) return m.v;
+    const v = coresOf(it);
+    coreMemo.set(it, { key, v });
+    return v;
+  }
+  function coresOf(it) {
     const brands = bz(it.brand), out = new Set(), s = String(it.core || it.name || "").split(" · ")[0];
     for (const p of [s, s.replace(/\([^)]*\)/g, " "), ...(s.match(/\(([^)]*)\)/g) || [])]) { let v = nz(p); if (v.length >= 3) out.add(v); for (const b of brands) if (v.startsWith(b) && v.length >= b.length + 2) { v = v.slice(b.length); break; } if (v.length >= 2) out.add(v); }
     return { list: [...out], brands };
   }
-  function twinIndex(items) {
+  // skip(제품): 색인은 그대로 두고 지금은 쓰지 않는 제품을 건너뛸 때
+  function twinIndex(items, skip) {
     const map = new Map();
     for (const it of items) { const c = cores(it); for (const k of c.list) { if (!map.has(k)) map.set(k, []); map.get(k).push({ it, brands: c.brands }); } }
     return (x) => {
       const c = cores(x), wx = x.pack_g || (x.n100 ? null : x.weight) || null;
       for (const k of c.list) for (const h of map.get(k) || []) {
+        if (skip && skip(h.it)) continue;
         const wh = h.it.pack_g || (h.it.n100 ? null : h.it.weight) || null;
         if (sameBrand(c.brands, h.brands) && !(wx && wh && Math.abs(wx - wh) > Math.max(5, wh * 0.1))) return h.it;
       }

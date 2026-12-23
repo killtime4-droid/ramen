@@ -18,9 +18,9 @@ const STORE = {
   aiUse: "ramen-ai-use",       // { day, count } 이 휴대폰의 하루 AI 호출 수
 };
 // 앱 버전: version.json 과 다르면 묵은 캐시를 버리고 새로 받는다. 배포할 때 version.json·sw.js 와 같이 올린다.
-const APP_VERSION = "2027.01.22-gen34";
+const APP_VERSION = "2027.01.24-gen35";
 // sw.js 의 CACHE 번호와 같게 올린다. 드로어 하단에 v4.0 처럼 보인다.
-const CACHE_NO = 62;
+const CACHE_NO = 63;
 const CFG = window.RAMEN_CONFIG || {};
 // 기기 지역: 첫 실행에서만 감지해 저장하고, 국가별 1일 나트륨 기준을 엔진에 연결한다(사용자가 바꾼 값이 항상 우선).
 const Region = window.RamenRegion || null;
@@ -163,7 +163,8 @@ function auditItem(raw) {
   const per100 = /\(100g당\)\s*$/.test(item.name);
   const wet = /우동|생면|냉면|숙면|쌀국수|면사리|볶음|야끼|udon|fresh|chilled|soba|wok|yakisoba|焼そば|cooked|ready/i.test(item.name);
   // 100g당 건면 값(300~550kcal)이 1개 무게(110g 이상)에 그대로 들어온 경우만 환산한다.
-  if (!audited && !verified && !per100 && !wet && item.weight >= 110 && item.kcal >= 300 && item.kcal <= 550 && item.kcal / item.weight < 3.2) {
+  // 100g 값(n100)에서 이미 환산해 온 제품(식약처·오픈푸드DB)은 다시 곱하지 않는다.
+  if (!audited && !verified && !item.n100 && !per100 && !wet && item.weight >= 110 && item.kcal >= 300 && item.kcal <= 550 && item.kcal / item.weight < 3.2) {
     const k = item.weight / 100;
     for (const key of NUTRI_KEYS) if (item[key] != null) item[key] = key === "kcal" || key === "na" || key === "chol" ? Math.round(item[key] * k) : Math.round(item[key] * k * 10) / 10;
     converted = true;
@@ -171,7 +172,7 @@ function auditItem(raw) {
   if (item.verified === false && Array.isArray(item.issues)) {
     for (const code of item.issues) if (ISSUE_TEXT[code] && !reasons.includes(t(ISSUE_TEXT[code]))) reasons.push(t(ISSUE_TEXT[code]));
   }
-  const other = window.RamenCategories && window.RamenCategories.of(item) !== "ramen";   // 과자·죽·캔·주류에는 라면용 범위 점검을 쓰지 않는다
+  const other = !!item.mfds || (window.RamenCategories && window.RamenCategories.of(item) !== "ramen");   // 과자·죽·캔·주류에는 라면용 범위 점검을 쓰지 않는다
   if (!other) reasons.push(...rangeIssues(item));
   // 스프를 뺀 면만의 값이거나 조리 후 100g 값일 때 흔한 패턴: 즉석면은 보통 100g당 나트륨 800mg 이상.
   if (!other && !verified && item.na != null && item.weight && item.na / item.weight * 100 < 400 && !reasons.length) reasons.push(t("나트륨이 낮음(100g당 {n}mg · 스프 제외 값 의심)", { n: Math.round(item.na / item.weight * 100) }));
@@ -189,6 +190,16 @@ function auditItem(raw) {
 }
 
 const koCmp = new Intl.Collator("ko").compare;   // localeCompare 를 매번 부르는 것보다 훨씬 빠르다(제품이 1만 건을 넘을 수 있음)
+// 식약처 항목은 수만 건이라 점검·정렬·짝 찾기 색인을 파일(또는 언어)이 바뀔 때만 새로 만든다. 저장할 때마다 다시 하면 휴대폰이 멈춘다.
+let mfdsMemo = null;
+function mfdsReady() {
+  const src = state.mfds || [], lang = document.documentElement.lang;
+  if (mfdsMemo && mfdsMemo.src === src && mfdsMemo.lang === lang) return mfdsMemo;
+  const list = src.map((it) => Object.assign(auditItem(it), { _bc: it.barcode || "", _img: it.image || "" })).sort((a, b) => koCmp(a.name, b.name));
+  const off = new Set();
+  mfdsMemo = { src, lang, list, off, twin: window.RamenPacks.twinIndex(list, (i) => off.has(i)) };
+  return mfdsMemo;
+}
 function rebuildItems() {
   const custom = loadJSON(STORE.custom, []);
   const names = new Set(custom.map((item) => item.name));
@@ -209,8 +220,14 @@ function rebuildItems() {
   let mfdsTwin = null;
   if (Pk && Pk.twinIndex && (state.mfds || []).length) {
     const ownTwin = Pk.twinIndex([...custom, ...state.base.items]);
-    for (const it of state.mfds) if (!names.has(it.name) && !baseNames.has(it.name) && !(it.barcode && ownCodes.has(bcKey(it.barcode))) && !ownTwin(it)) { mfds.push(Object.assign({}, it)); usedNames.add(it.name); }
-    mfdsTwin = Pk.twinIndex(mfds);
+    const M = mfdsReady();
+    M.off.clear();
+    for (const it of M.list) {
+      it.barcode = it._bc; it.image = it._img; delete it.bc_from;   // 지난번에 물려받은 바코드·사진은 아래에서 다시 정한다
+      if (!names.has(it.name) && !baseNames.has(it.name) && !(it.barcode && ownCodes.has(bcKey(it.barcode))) && !ownTwin(it)) { mfds.push(it); usedNames.add(it.name); }
+      else M.off.add(it);
+    }
+    mfdsTwin = M.twin;
   }
   state.mfdsTwin = mfdsTwin;
   for (const item of [...packItems, ...(state.fetched || [])]) {
@@ -229,13 +246,22 @@ function rebuildItems() {
     if (!ex || rk(item) > rk(ex) || (rk(item) === rk(ex) && (comp(item) > comp(ex) || (comp(item) === comp(ex) && (item.lmt || 0) > (ex.lmt || 0))))) best.set(code, item);
   }
   const fetched = [...best.values(), ...noCode].filter((i) => (usedNames.has(i.name) ? false : (usedNames.add(i.name), true)));   // 같은 이름은 하나만(식사 기록이 이름으로 찾으므로)
-  state.items = [...state.base.items.filter((item) => !names.has(item.name)), ...custom, ...mfds, ...fetched].map(auditItem);
+  state.items = [...state.base.items.filter((item) => !names.has(item.name)), ...custom, ...fetched].map(auditItem);
   const order = state.base.countries;
-  state.items.sort((a, b) => {
+  const byCountryName = (a, b) => {
     const ca = order.indexOf(a.country) < 0 ? 99 : order.indexOf(a.country);
     const cb = order.indexOf(b.country) < 0 ? 99 : order.indexOf(b.country);
     return ca - cb || koCmp(a.name, b.name);
-  });
+  };
+  state.items.sort(byCountryName);
+  if (mfds.length) {   // 식약처 목록은 이미 이름순(모두 한국)이라 두 줄을 차례로 합치기만 한다
+    const rest = state.items, all = [];
+    let i = 0, j = 0;
+    while (i < rest.length && j < mfds.length) all.push(byCountryName(rest[i], mfds[j]) <= 0 ? rest[i++] : mfds[j++]);
+    while (i < rest.length) all.push(rest[i++]);
+    while (j < mfds.length) all.push(mfds[j++]);
+    state.items = all;
+  }
   const present = new Set(state.items.map((item) => item.country));
   // 국가 드롭다운: 주요 세계 국가를 항상 보여 주고(데이터가 없으면 선택 즉시 자동 수급), 그 밖에 내장 DB에만 있는 나라는 뒤에 붙인다.
   const MAIN = window.RamenWorld ? window.RamenWorld.COUNTRIES : ["한국", "일본", "미국", "베트남", "태국", "중국", "프랑스", "독일", "영국"];
@@ -587,7 +613,7 @@ function filteredItems() {
   });
   // 값이 없는(null) 제품은 숫자 정렬에서 맨 뒤로 보낸다.
   const key = state.sort || "na";
-  if (key === "name") list.sort((a, b) => dn(a).localeCompare(dn(b), I.locale()));
+  if (key === "name") { const cmp = new Intl.Collator(I.locale()).compare, nm = new Map(list.map((i) => [i, dn(i)])); list.sort((a, b) => cmp(nm.get(a), nm.get(b))); }
   else if (key === "score") {
     // 점수가 없거나 '확인 필요'인 값은 뒤로
     const val = new Map(list.map((item) => { const r = N.itemScore(item); const low = (item._audit && item._audit.check) || (item.weight && item.weight < 60) || (r && r.missing > 1);   // 소용량·값 부족은 뒤로(랭킹과 같은 기준)
@@ -599,7 +625,7 @@ function filteredItems() {
   }
   else {
     const bad = (item) => (item[key] == null ? 2 : item._audit && item._audit.check ? 1 : 0);  // 확인 필요·빈 값은 뒤로
-    list.sort((a, b) => bad(a) - bad(b) || (a[key] || 0) - (b[key] || 0) || a.name.localeCompare(b.name, "ko"));
+    list.sort((a, b) => bad(a) - bad(b) || (a[key] || 0) - (b[key] || 0) || (state.country === "전체" ? koCmp(a.name, b.name) : 0));   // 한 나라만 볼 때는 이미 이름순이라 값이 같으면 그 순서를 그대로 둔다
   }
   // 검색할 때는 정확도 순서(검증·내 DB → 같은 나라의 충실한 최신 데이터 → 타국가 폴백)를 먼저 보이고, 그 안에서 고른 정렬을 따른다.
   if (q && window.RamenWorld && window.RamenCategories) { const home = offCountry(); list.sort((a, b) => window.RamenWorld.tier(a, home) - window.RamenWorld.tier(b, home)); }
@@ -659,7 +685,7 @@ function productRow(item) {
   const pct = alt && cols ? rowPct(item) : item.na == null ? null : Math.round((item.na / limit) * 100);
   const lv = pct == null ? "na" : pct > 100 ? "bad" : pct > 60 ? "warn" : "ok";
   const allergy = hitsAllergy(item);
-  const weight = item.weight ? `${Math.round(item.weight)}g` : "";
+  const weight = item.weight ? `${Math.round(item.weight)}${item.unit === "ml" ? "ml" : "g"}` : "";
   return `
     <button class="rowi${userThumbs.has(item.name) ? " has-th" : ""}" data-name="${esc(item.name)}">
       <span class="nm">${userThumbs.has(item.name) ? `<i class="rthumb" style="background-image:url('${userThumbs.get(item.name)}')"></i>` : ""}
