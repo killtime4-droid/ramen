@@ -1165,3 +1165,5 @@ button.src.cat.mcat { display: inline-block; width: auto; min-height: 0; margin:
 .rowi .sub2 { flex-wrap: wrap; row-gap: 1px; }
 .rowi .sub2 > * { max-width: 100%; }
 .rowi .sub2 > span:not([class]) { white-space: normal; overflow-wrap: anywhere; }   /* 업체명이 길면 줄을 바꿔 중량·국가가 잘리지 않게 */
+/* 정렬 칸: 네 글자 이름이 화살표에 가려 잘리지 않게 */
+@media (max-width: 480px) { .filterbar #f-sort { padding-left: 4px; padding-right: 0; letter-spacing: -.3px; } }

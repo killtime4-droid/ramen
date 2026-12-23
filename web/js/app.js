@@ -18,9 +18,9 @@ const STORE = {
   aiUse: "ramen-ai-use",       // { day, count } 이 휴대폰의 하루 AI 호출 수
 };
 // 앱 버전: version.json 과 다르면 묵은 캐시를 버리고 새로 받는다. 배포할 때 version.json·sw.js 와 같이 올린다.
-const APP_VERSION = "2027.01.27-gen38";
+const APP_VERSION = "2027.01.28-gen39";
 // sw.js 의 CACHE 번호와 같게 올린다. 드로어 하단에 v4.0 처럼 보인다.
-const CACHE_NO = 66;
+const CACHE_NO = 67;
 const CFG = window.RAMEN_CONFIG || {};
 // 기기 지역: 첫 실행에서만 감지해 저장하고, 국가별 1일 나트륨 기준을 엔진에 연결한다(사용자가 바꾼 값이 항상 우선).
 const Region = window.RamenRegion || null;
@@ -154,6 +154,7 @@ function mathIssues(v) {
   const alcohol = v.cat === "alcohol" || (v.cat == null && v.custom !== true && window.RamenCategories && v.name && window.RamenCategories.of(v) === "alcohol");
   return S.checkNutrition(v, { alcohol }).issues;
 }
+const WET_SNACK = /젤리|제리|쁘띠첼|데르뜨|밀감|감귤|한라봉|망고|판나코타|타코야끼|떡볶이|돌체구스토|멘토스|구미|푸딩|곤약|양갱|무스|젤로|한천|크림|앙금|시럽|껌|무설탕|제로|저당|슈가프리|알룰로스|jelly|gummy|pudding|konjac|zero/i;   // 물이 많거나 당알코올이라 원래 낮은 것
 function auditItem(raw) {
   const item = Object.assign({}, raw);
   const reasons = [];
@@ -183,6 +184,11 @@ function auditItem(raw) {
   // 자동 검산(모든 출처): 탄4·단4·지9 열량, 당류>탄수화물, 포화지방>지방. 내가 확인하고 저장한 값(confirmed)은 다시 묻지 않는다.
   const math = item.confirmed ? [] : mathIssues(item).map((x) => x.text);
   reasons.push(...math);
+  // 식약처 원본에는 1개(1회) 값을 100g 값으로 잘못 적은 과자·빵이 섞여 있다. 마른 식품인데 영양소 합이 100g 중 40g도 안 되면 값은 그대로 두고 경고만 한다.
+  if (item.mfds && !item.confirmed && item.n100 && (item.cat === "snack" || item.cat === "bakery") && /^P10[13]/.test(item.code || "") && !WET_SNACK.test(item.name)) {
+    const n = item.n100;
+    if (n.kcal != null && n.kcal < 150 && n.carbo != null && n.pro != null && n.fat != null && n.carbo + n.pro + n.fat < 40) { const m = t("100g당 값이 지나치게 낮음(1개·1회 값일 수 있음)"); math.push(m); reasons.push(m); }
+  }
   if (item.kcal == null) reasons.push(t("열량 정보 없음"));
   if (item.na == null && !other) reasons.push(t("나트륨 정보 없음"));
   Object.defineProperty(item, "_audit", { value: { converted, check: reasons.length > 0, reasons, math }, enumerable: false });
@@ -635,6 +641,7 @@ async function maybeFirstLoad() {
   if (state.view === "list" && $("results")) renderResults();
 }
 
+const relSort = () => !!(state.query.trim() && !state.sortPicked && window.RamenPacks && window.RamenPacks.relevance);   // 검색 중에는 정렬을 직접 고르기 전까지 정확도순
 const wordHit = (q) => (window.RamenPacks && window.RamenPacks.matcher ? window.RamenPacks.matcher(q) : () => false);
 function filteredItems() {
   const hit = state.query.trim() ? wordHit(state.query) : null;
@@ -674,7 +681,7 @@ function filteredItems() {
     list.sort((a, b) => bad(a) - bad(b) || (a[key] || 0) - (b[key] || 0) || (state.country === "전체" ? koCmp(a.name, b.name) : 0));   // 한 나라만 볼 때는 이미 이름순이라 값이 같으면 그 순서를 그대로 둔다
   }
   // 검색할 때는 정확도 순서(검증·내 DB → 같은 나라의 충실한 최신 데이터 → 타국가 폴백)를 먼저 보이고, 그 안에서 고른 정렬을 따른다.
-  if (q && window.RamenWorld && window.RamenCategories) { const home = offCountry(); list.sort((a, b) => window.RamenWorld.tier(a, home) - window.RamenWorld.tier(b, home)); }
+  if (q && window.RamenWorld && window.RamenCategories) { const home = offCountry(); const rel = relSort() ? window.RamenPacks.relevance(q) : () => 0, sc = new Map(list.map((i) => [i, window.RamenWorld.tier(i, home) * 10000 + rel(i)])); list.sort((a, b) => sc.get(a) - sc.get(b)); }
   return list;
 }
 
@@ -768,7 +775,7 @@ function renderList() {
         <select id="f-country" aria-label="${t("국가")}">${["전체", ...state.countries].map((c) => `<option value="${esc(c)}" ${state.country === c ? "selected" : ""}>${c === "전체" ? t("전체 국가") : esc(tv(c))}</option>`).join("")}</select>
         ${ramenView() ? "" : (listRule().forms && listRule().forms.length ? `<select id="f-sub" aria-label="${t("형태")}">${[["전체", "전체 형태"]].concat(listRule().forms).map(([v, l]) => `<option value="${v}" ${state.sub === v ? "selected" : ""}>${t(l)}</option>`).join("")}</select>` : "")}
         <select id="f-form" ${state.cat === "ramen" ? "" : "hidden"} aria-label="${t("종류")}">${[["전체", "봉지·컵"], ["봉지라면", "봉지"], ["컵라면", "컵"]].map(([v, l]) => `<option value="${v}" ${state.form === v ? "selected" : ""}>${t(l)}</option>`).join("")}</select>
-        <select id="f-sort" aria-label="${t("정렬")}">${sortList().map(([v, l]) => `<option value="${v}" ${(state.sort || "na") === v ? "selected" : ""}>${t(l)}</option>`).join("")}</select>
+        <select id="f-sort" aria-label="${t("정렬")}"><option value="rel" hidden>${t("정확도순")}</option>${sortList().map(([v, l]) => `<option value="${v}" ${(state.sort || "na") === v ? "selected" : ""}>${t(l)}</option>`).join("")}</select>
       </div>
       <div id="results"></div>
     </div>`;
@@ -803,15 +810,17 @@ function renderList() {
   $("f-country").onchange = (event) => { state.country = event.target.value; if (Region) Region.setFilter(state.country); renderList(); if (state.country !== "전체") { const c = state.country; loadPack(c).catch(() => 0).then(() => { if (window.RamenWorld && state.country === c) window.RamenWorld.prioritize(c).catch(() => {}); }); } };
   $("f-form").onchange = (event) => { state.form = event.target.value; renderResults(); };
   if ($("f-sub")) $("f-sub").onchange = (event) => { state.sub = event.target.value; renderResults(); };
-  $("f-sort").onchange = (event) => { state.sort = event.target.value; renderResults(); };
+  $("f-sort").onchange = (event) => { if (event.target.value === "rel") state.sortPicked = false; else { state.sort = event.target.value; state.sortPicked = true; } renderResults(); };
   renderResults();
 }
 
 // 수천 개도 가볍게: 60개씩 그리고 '더 보기'로 이어 붙인다. 필터·검색이 바뀌면 처음부터.
 const PAGE = 60;
 function renderResults(more) {
+  if (!state.query.trim()) state.sortPicked = false;
+  if ($("f-sort")) { $("f-sort").options[0].hidden = !state.query.trim(); $("f-sort").value = relSort() ? "rel" : state.sort || "na"; }
   const items = filteredItems();
-  const key = `${state.query}|${state.country}|${state.form}|${state.hideAllergy}|${state.sort}|${state.lowNa}|${state.rated4}|${state.onlyAgain}|${state.cat}|${state.sub}`;
+  const key = `${relSort()}|${state.query}|${state.country}|${state.form}|${state.hideAllergy}|${state.sort}|${state.lowNa}|${state.rated4}|${state.onlyAgain}|${state.cat}|${state.sub}`;
   if (!more || state.listKey !== key) { state.listKey = key; state.listShown = PAGE; }
   else state.listShown += PAGE;
   const shown = items.slice(0, state.listShown);
@@ -2023,6 +2032,28 @@ function barcodeIndex() {
   return bcIdx;
 }
 // 로컬에서 바코드 찾기: ① 연결표(내 연결·내장) ② 항목의 바코드(내장·내 DB·foods_*.json·실시간 조회 저장본). 12/13자리 표기 차이는 무시한다.
+const shopNames = new Map();   // 바코드 → 제품 이름(연결표로 찾아 둔 것)
+// 바코드를 찾기 전에 연결표를 본다. 기본 목록에 없는 제품은 조각 파일 하나만 받아 '찾은 제품'에 넣는다. 실패하면 하던 대로(오픈푸드DB) 진행한다.
+async function primeBarcode(code) {
+  const P = window.RamenPacks, k = bcKey(code);
+  if (!P || !P.shopItem || !k || shopNames.has(k)) return;
+  const old = barcodeIndex().get(k);
+  if (old && (!old.fetched || old.custom)) return;
+  const work = (async () => {
+    const all = [...(state.mfds || []), ...(state.mfdsFound || [])];
+    const it = await P.shopItem(code, (c) => all.find((i) => i.code === c) || null, new Set([...state.items, ...all].map((i) => i.name)));
+    if (!it) return;
+    const own = P.twinIndex(state.items.filter((i) => !i.fetched || i.custom))(it);   // 내장 라면·내 제품과 같은 제품이면 그쪽을 쓴다
+    if (own) { shopNames.set(k, own.name); return; }
+    if (!(state.mfds || []).some((i) => i.code === it.code) && !(state.mfdsFound || []).some((i) => i.code === it.code)) {
+      state.mfdsFound = [...(state.mfdsFound || []), it].slice(-P.FOUND_MAX);
+      rebuildItems();
+      P.foundPut(state.mfdsFound).catch(() => 0);
+    }
+    if (findItem(it.name)) shopNames.set(k, it.name);
+  })();
+  try { await Promise.race([work, new Promise((r) => setTimeout(r, 4000))]); } catch (_) { /* 연결 실패: 다음 순서로 */ }
+}
 function resolveLocalBarcode(code) {
   const S = window.RamenSources, vars = S && S.barcodeVariants ? S.barcodeVariants(code) : [String(code)];
   const mine = barcodeIndex().get(bcKey(code));
@@ -2030,6 +2061,9 @@ function resolveLocalBarcode(code) {
   const links = barcodeLinks();
   for (const v of vars) { const name = links[v]; const it = name && findItem(name); if (it) return { item: it, from: "로컬 DB" }; }
   const hit = barcodeIndex().get(bcKey(code));
+  // 이름·용량·제조사로 이은 식약처 제품: 내장·내 제품 다음, 오픈푸드DB 보다 먼저
+  const shop = !(hit && (!hit.fetched || hit.custom)) && shopNames.has(bcKey(code)) ? findItem(shopNames.get(bcKey(code))) : null;
+  if (shop) return { item: shop, from: shop.mfds ? "식약처 공식 DB" : "로컬 DB" };
   if (!hit) return null;
   const P = window.RamenPacks;
   return { item: hit, from: hit.mfds && !hit.custom ? "식약처 공식 DB" : hit.pack ? `foods_${(P && P.FILE[hit.country]) || "xx"}.json` : hit.fetched ? "실시간 Open Food Facts (저장본)" : "로컬 DB" };
@@ -2137,6 +2171,7 @@ function offErrText(error) { return error && error.status ? `HTTP ${error.status
 
 /* 바코드 순서: 이 휴대폰 DB → Open Food Facts(무료) → 성분표 사진 OCR(무료, 기기 안) → AI 서버리스 보조(없는 것만) */
 async function handleBarcode(code, snap) {
+  await primeBarcode(code);
   const local = resolveLocalBarcode(code);
   const name = local && local.item.name;
   setScan(code, local ? local.from : "조회 중");
@@ -2462,6 +2497,7 @@ async function runVision(crop, withBarcode) {
       const info = {};
       code = window.RamenBarcode.readFrom(img, 1400, null, info) || (window.RamenBarcode.readDeep ? window.RamenBarcode.readDeep(img, info).code : "") || "";
       if (code) {
+        await primeBarcode(code);
         if (resolveLocalBarcode(code)) { await analyzeImage(img, null); return; }   // DB 에 있는 바코드: AI 를 부르지 않는다
         setScan(code, "조회 중");
         try {
@@ -2677,6 +2713,7 @@ async function analyzeTable(c) {
   }
   let base = (pending && pending.draft) || null, ref = (pending && pending.ref) || null, keepName = (pending && pending.keepName) || "";
   if (code && !ref) {
+    await primeBarcode(code);
     const hit = resolveLocalBarcode(code);
     if (hit) { base = base || fixDraft(hit.item, false); ref = refOf(hit.item); keepName = keepName || hit.item.name; if (!pending) setScan(code, hit.from); }
     else if (!pending) {
@@ -2825,6 +2862,7 @@ async function analyzeImage(img, pendingBarcode) {
     diagLog(`${t("사진 바코드")}: ${t(photoInfo.reason || "판독 안 함")}`);
     if (photoInfo.passes) diagLog(`${t("바코드 전처리")}: ${window.RamenEnhance.summary(photoInfo.passes)}`);
   }
+  if (code) await primeBarcode(code);
   const localHit = code ? resolveLocalBarcode(code) : null;
   if (code && !pendingBarcode) setScan(code, localHit ? localHit.from : "조회 중");
   const cached = aiCacheGet(aiKeys(code, img));
@@ -4101,6 +4139,7 @@ async function boot() {
   // 오래된 외부(OFF) 캐시만 가볍게 정리한다. 내 기록·별점·메모·직접 등록 제품은 건드리지 않는다.
   setTimeout(() => { if (window.RamenCategories) window.RamenCategories.prune().catch(() => {}); }, 6000);
   loadPack("한국").catch(() => 0).then(() => { if (state.country && state.country !== "전체" && state.country !== "한국") return loadPack(state.country); }).catch(() => 0);   // 시작: 한국 팩(저장본이면 내려받기 없음) 우선, 저장된 다른 국가 필터가 있으면 그 나라도
+  if (window.RamenPacks && window.RamenPacks.shopBars) setTimeout(() => window.RamenPacks.shopBars().catch(() => 0), 6000);   // 바코드 연결표를 미리 받아 둔다(약 18KB)
   if (window.RamenPacks && window.RamenPacks.mfdsRefresh) window.RamenPacks.mfdsRefresh().then((items) => {   // 파일이 새로 생겼거나 바뀌었을 때만 내려받는다
     if (!items || (!items.length && !(state.mfds || []).length)) return;
     state.mfds = items;

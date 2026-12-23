@@ -711,3 +711,5 @@ Object.assign(window.RAMEN_EN = window.RAMEN_EN || {}, {
 });
 /* v6.6 수입·판매 업체 */
 Object.assign(window.RAMEN_EN = window.RAMEN_EN || {}, { "수입·판매 {b}": "Imported/sold by {b}" });
+/* v6.7 검색 정확도순 · 식약처 원본 오류 경고 */
+Object.assign(window.RAMEN_EN = window.RAMEN_EN || {}, { "정확도순": "Best match", "100g당 값이 지나치게 낮음(1개·1회 값일 수 있음)": "Per-100g value looks too low (may be per piece or serving)" });

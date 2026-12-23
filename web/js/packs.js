@@ -160,6 +160,7 @@
   }
   /* ---------- 식약처 전체 자료 검색(data/mfds/) ----------
      기본 5만 건에 없는 나머지 약 30만 건. 첫 검색 때 이름·업체명 색인만 1회 받아 저장하고, 영양값은 찾은 제품이 든 조각 파일만 받는다. */
+  const REST_KEYS = ["code", "name", "basis", "pack", "updated", "brand", "category", "kcal", "sodium_mg", "carbs_g", "sugars_g", "fat_g", "sat_fat_g", "trans_g", "chol_mg", "protein_g", "fiber_g"];   // build_mfds_foods.py 와 같은 순서
   const FULL = "data/mfds/", FULL_IDX = "MFDS_IDX", FULL_BRD = "MFDS_BRD", FULL_SEL = "MFDS_SEL", FOUND = "MFDS_FOUND", FOUND_MAX = 5000;
   const fullNorm = (s) => String(s || "").normalize("NFKC").toLowerCase().replace(/[\s_~]+/g, "");
   // 업체명 비교용: 회사 형태 표시를 떼고, 한글로 적은 영문 약자를 하나로 맞춘다(씨제이 = CJ)
@@ -181,6 +182,16 @@
       if (h == null) { h = `${fullNorm(`${it.name} ${it.name_ko || ""}`)}\n${fullNorm(it.brand)} ${brandNorm(`${it.brand || ""} ${it.brand_ko || ""}`)} ${fullNorm(it.seller)} ${brandNorm(it.seller)}`; hayMemo.set(it, h); }
       const cut = h.indexOf("\n");
       return words.every(([w, alts]) => (h.includes(w) && alone(h, w)) || alts.some((b) => b !== "cu" && h.indexOf(b, cut) >= 0));
+    };
+  }
+  // 검색 정확도 점수(작을수록 먼저): 이름이 같음 → 검색어로 시작 → 안에 있음 → 낱말이 흩어짐 → 업체명만 맞음. 같으면 짧은 이름이 먼저
+  function relevance(query) {
+    const words = wordsOf(query);
+    return (it) => {
+      let nm = fullNorm(String(it.name_ko || it.name || "").split(" · ")[0].replace(/\(\s*[\d.,]+\s*(?:kg|g|ml|l)\s*\)/gi, ""));
+      for (const b of [fullNorm(it.brand), brandNorm(it.brand)]) if (b.length >= 2 && nm.startsWith(b) && nm.length > b.length) { nm = nm.slice(b.length); break; }
+      const key = words.filter((w) => nm.includes(w)).join("");
+      return (!key ? 4 : nm === key ? 0 : nm.startsWith(key) ? 1 : nm.includes(key) ? 2 : 3) * 1000 + Math.min(400, nm.length) + (it._audit && it._audit.check ? 500 : 0);
     };
   }
   // 목록에 '수입·판매 이마트'를 붙일지: 검색어가 그 업체 때문에 맞았을 때만
@@ -289,6 +300,50 @@
     }
     return out;
   }
+  /* 바코드 연결표(data/mfds/barcodes.txt, 약 18KB): 코레일유통 공개 자료의 바코드를 이름·용량·제조사로 식약처 제품에 이은 것. 저장해 두어 인터넷 없이도 쓴다. */
+  const BAR_KEY = "MFDS_BAR", barKey = (c) => String(c || "").replace(/\D/g, "").replace(/^0+/, "");
+  let bars = null, barWait = null;
+  function shopBars() {
+    if (bars) return Promise.resolve(bars);
+    if (!barWait) barWait = (async () => {
+      const C = window.RamenCategories;
+      let text = "", fresh = false;
+      try { const r = await fetch(`${FULL}barcodes.txt`, { cache: "no-cache" }); if (r.ok) { text = await r.text(); fresh = /^[0-9a-f]{10}\n\d/.test(text); } } catch (_) { /* 오프라인: 저장본 */ }
+      if (fresh) { if (C && C.packPut) C.packPut({ key: BAR_KEY, text }).catch(() => 0); }
+      else { const rec = C && C.packGet ? await C.packGet(BAR_KEY) : null; text = (rec && rec.text) || ""; }
+      const lines = text.split("\n"), map = new Map();
+      for (const l of lines.slice(1)) { const [b, code, at, q] = l.split(","); if (code) map.set(barKey(b), { code, at: at ? Number(at) : -1, q: Number(q) || 0 }); }
+      if (map.size) bars = { v: lines[0], map };
+      return bars || { v: "", map };
+    })().finally(() => { barWait = null; });
+    return barWait;
+  }
+  // 같은 제품의 다른 용량: 100g(ml)당 값은 그대로 두고 총내용량만 바꿔 환산한다
+  function resized(it, q) {
+    const n = it.n100 || {}, out = Object.assign({}, it), w = Math.round(q), u = it.unit || "g";
+    for (const x of Object.keys(n)) out[x] = n[x] == null ? null : /^(?:kcal|na|chol)$/.test(x) ? Math.round(n[x] * q / 100) : r1(n[x] * q / 100);
+    for (const x of Object.keys(out)) if (x[0] === "_") delete out[x];
+    return Object.assign(out, { name: `${it.core} (${w}${u})`, code: `${it.code}@${w}`, weight: w, pack_g: q, serving_g: null, barcode: "", image: "", basis: `같은 제품 다른 용량의 100${u}당 값을 총내용량 ${w}${u}으로 환산 (식약처)` });
+  }
+  // 바코드 → 식약처 제품(없으면 null). find(식품코드): 이미 가진 항목, used: 쓰는 이름들
+  async function shopItem(barcode, find, used) {
+    const b = await shopBars(), hit = b.map.get(barKey(barcode));
+    if (!hit) return null;
+    const mine = hit.q ? find(`${hit.code}@${Math.round(hit.q)}`) : null;
+    if (mine) return mine;
+    let it = find(hit.code);
+    if (!it && hit.at >= 0) {
+      const size = 250, no = Math.floor(hit.at / size), d = await getJson(`${FULL}c/${no}.json?v=${b.v}`), row = d.v === b.v ? d.r[hit.at % size] : null, r = {};
+      if (!row || row[0] !== hit.code) return null;   // 자료가 바뀌는 중이면 엉뚱한 제품을 열지 않는다
+      REST_KEYS.forEach((k, x) => { if (row[x] != null) r[k] = row[x]; });
+      const names = hit.q ? new Set() : used;
+      it = mfdsItem(r, names) || mfdsItem(Object.assign({}, r, { name: `${r.name} #${String(r.code).slice(-4)}` }), names);
+    }
+    if (!it || !hit.q) return it;
+    const out = resized(it, hit.q);
+    if (used.has(out.name)) out.name += ` · ${it.brand || String(it.code).slice(-4)}`;
+    return out;
+  }
   async function foundCached() { const C = window.RamenCategories, rec = C && C.packGet ? await C.packGet(FOUND) : null; return rec && rec.fmt === MFDS_FMT && Array.isArray(rec.items) ? rec.items : []; }
   async function foundPut(items) { const C = window.RamenCategories; if (C && C.packPut) await C.packPut({ key: FOUND, fmt: MFDS_FMT, items }); }
   // 같은 제품인지: 식약처 자료에는 바코드가 없어 '이름이 같고 + 제조사가 같고 + 용량이 크게 다르지 않을 때'만 같은 제품으로 본다.
@@ -322,5 +377,5 @@
       return null;
     };
   }
-  window.RamenPacks = { matcher, sellerHit, fullNorm, fullSearch, fullItems, foundCached, foundPut, FOUND_MAX, fullReady: () => !!full, mfdsCached, mfdsRefresh, convertMfds, mfdsLast: () => mfdsLast, twinIndex, ensure, cached, has: (c) => !!FILE[c], FILE, last: () => last, convert, PACK_VER };
+  window.RamenPacks = { shopBars, shopItem, matcher, relevance, sellerHit, fullNorm, fullSearch, fullItems, foundCached, foundPut, FOUND_MAX, fullReady: () => !!full, mfdsCached, mfdsRefresh, convertMfds, mfdsLast: () => mfdsLast, twinIndex, ensure, cached, has: (c) => !!FILE[c], FILE, last: () => last, convert, PACK_VER };
 })();
