@@ -1114,3 +1114,32 @@ button.src.cat.mcat { display: inline-block; width: auto; min-height: 0; margin:
 .qchips::after { content: ""; flex: none; width: 2px; }
 .filterbar { grid-template-columns: 0.95fr 0.8fr 1.25fr; }
 .filterbar select { text-overflow: clip; }
+
+/* ===== 영양표 자르기 · 자동 검산 · 포장지 대조 (crop1) ===== */
+.crop { display: flex; flex-direction: column; gap: 10px; padding: 4px 0 8px; }
+.crop > b { font-size: 15px; }
+.crop p { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.5; }
+.crop-wrap { display: flex; justify-content: center; background: var(--raised); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+.crop-stage { position: relative; display: inline-block; max-width: 100%; line-height: 0; overflow: hidden; user-select: none; -webkit-user-select: none; }
+.crop-stage img { display: block; max-width: 100%; max-height: 40vh; -webkit-user-drag: none; }
+.crop-box { position: absolute; box-sizing: border-box; border: 2px solid var(--accent); box-shadow: 0 0 0 9999px rgba(0, 0, 0, .45); touch-action: none; cursor: move; }
+.crop-box:focus-visible { outline: 2px solid #fff; outline-offset: -5px; }
+.crop-box i { position: absolute; width: 40px; height: 40px; touch-action: none; }
+.crop-box i::after { content: ""; position: absolute; width: 14px; height: 14px; border-radius: 50%; background: var(--accent); border: 2px solid #fff; box-sizing: border-box; }
+.crop-box [data-h="nw"] { left: -8px; top: -8px; cursor: nwse-resize; } .crop-box [data-h="nw"]::after { left: 0; top: 0; }
+.crop-box [data-h="ne"] { right: -8px; top: -8px; cursor: nesw-resize; } .crop-box [data-h="ne"]::after { right: 0; top: 0; }
+.crop-box [data-h="sw"] { left: -8px; bottom: -8px; cursor: nesw-resize; } .crop-box [data-h="sw"]::after { left: 0; bottom: 0; }
+.crop-box [data-h="se"] { right: -8px; bottom: -8px; cursor: nwse-resize; } .crop-box [data-h="se"]::after { right: 0; bottom: 0; }
+.mathbad { color: var(--red); }
+.mathok { margin: 8px 0; font-size: 12px; color: var(--muted); }
+.input.bad { border-color: var(--red); box-shadow: inset 0 0 0 1px var(--red); }
+.rv-crop { display: block; width: 100%; max-height: 240px; object-fit: contain; margin: 8px 0; border: 1px solid var(--line); border-radius: 10px; background: var(--raised); }
+.fixrow { margin-top: 8px; }
+.bsw.cmp { margin: 10px 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; }
+.cmp-h { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; font-size: 12.5px; }
+.cmp-t { width: 100%; border-collapse: collapse; font-size: 12.5px; table-layout: fixed; }
+.cmp-t th { padding: 4px 0; color: var(--muted); font-weight: 400; font-size: 11.5px; text-align: right; }
+.cmp-t td { padding: 3px 0; text-align: right; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.cmp-t td:first-child { text-align: left; } .cmp-t td small { color: var(--faint); }
+.cmp-t tr.bad td { color: var(--red); }
+.cmp-n { margin-top: 4px; font-size: 11.5px; color: var(--muted); }

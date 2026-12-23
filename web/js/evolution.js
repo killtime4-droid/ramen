@@ -129,14 +129,11 @@
     } else if (ctx && /100g당 값 그대로|per 100g as is|as-is/i.test(ctx.basis || "")) {
       out.push({ key: "weight", code: "per100", text: T("내용량을 못 읽어 100g 기준 값일 수 있음") });
     }
-    // 열량 ≈ 4·탄수화물 + 4·단백질 + 9·지방 (35% 넘게 어긋나면 의심)
-    const c = n0(v.carbo), p = n0(v.pro), f = n0(v.fat);
-    if (kcal && c != null && p != null && f != null) {
-      const calc = 4 * c + 4 * p + 9 * f;
-      if (calc > 50 && Math.abs(kcal - calc) / calc > 0.35) out.push({ key: "kcal", code: "macro", text: T("열량이 탄수화물·단백질·지방 계산값({a}kcal)과 크게 다름", { a: Math.round(calc) }) });
+    // 열량 = 4·탄수화물 + 4·단백질 + 9·지방(25%), 당류≤탄수화물, 포화지방≤지방: 앱 전체가 같은 검산기를 쓴다(sources.js)
+    if (window.RamenSources && window.RamenSources.checkNutrition) {
+      const CODE = { atwater: "macro", sat: "fat", sugar: "sugar" };
+      for (const x of window.RamenSources.checkNutrition(v, { alcohol: v.cat === "alcohol" }).issues) out.push({ key: x.keys[0], code: CODE[x.code] || x.code, text: x.text, math: true });
     }
-    if (n0(v.sat_fat) != null && f != null && Number(v.sat_fat) > f + 0.5) out.push({ key: "sat_fat", code: "fat", text: T("포화지방이 지방보다 많음") });
-    if (n0(v.sugar) != null && c != null && Number(v.sugar) > c + 0.5) out.push({ key: "sugar", code: "sugar", text: T("당류가 탄수화물보다 많음") });
     if (na != null && weight && na / weight * 100 < 400 && na >= rg.na[0] && !out.some((a) => a.key === "na")) {
       out.push({ key: "na", code: "low_na", text: T("나트륨이 낮음(100g당 {n}mg · 스프 제외 값 의심)", { n: Math.round(na / weight * 100) }) });
     }

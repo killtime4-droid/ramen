@@ -355,7 +355,7 @@
   const workers = {};   // 언어 조합별 워커 캐시 (기본 kor+eng, 일부 나라는 해당 언어를 지연 추가)
   async function getWorker(onProgress, extra) {
     progressCb = onProgress || null;
-    const langs = ["kor", "eng"].concat(extra && !["kor", "eng"].includes(extra) ? [extra] : []);
+    const langs = extra === "kor-only" ? ["kor"] : ["kor", "eng"].concat(extra && !["kor", "eng"].includes(extra) ? [extra] : []);
     const key = langs.join("+");
     if (workers[key]) return workers[key];   // 만드는 중인 약속도 그대로 재사용한다(시간 초과 뒤 다시 시도해도 처음부터 받지 않음)
     workers[key] = (async () => {
@@ -518,10 +518,134 @@
     return { text: best.text, passes, used: best.label };
   }
 
+  /* ---------- 영양성분표 크롭 인식 ----------
+     잘라 낸 표만 1000~1400px 로 맞추고, 그림자·조명 얼룩을 지운 뒤(배경 나누기) 고대비 → 적응 이진화 순으로 여러 번 읽는다.
+     각 결과를 합쳐(parseNutritionMulti) 열량 검산까지 맞는 조합이 나오면 바로 멈춘다. */
+  function flatten(gray, w, h) {
+    // 배경 밝기(큰 네모 평균)로 나눠 조명 차이를 없앤다
+    const r = Math.max(12, Math.round(w / 40)), W = w + 1, I = new Float64Array(W * (h + 1));
+    for (let y = 0; y < h; y += 1) { let row = 0; for (let x = 0; x < w; x += 1) { row += gray[y * w + x]; I[(y + 1) * W + x + 1] = I[y * W + x + 1] + row; } }
+    const out = new Uint8ClampedArray(gray.length);
+    for (let y = 0; y < h; y += 1) {
+      const y0 = Math.max(0, y - r), y1 = Math.min(h, y + r + 1);
+      for (let x = 0; x < w; x += 1) {
+        const x0 = Math.max(0, x - r), x1 = Math.min(w, x + r + 1);
+        const mean = (I[y1 * W + x1] - I[y0 * W + x1] - I[y1 * W + x0] + I[y0 * W + x0]) / ((x1 - x0) * (y1 - y0));
+        out[y * w + x] = Math.min(255, (gray[y * w + x] / Math.max(1, mean)) * 215);
+      }
+    }
+    return out;
+  }
+  function smooth(gray, w, h) {   // 3×3 평균(잡음 제거)
+    const out = new Uint8ClampedArray(gray);
+    for (let y = 1; y < h - 1; y += 1) for (let x = 1; x < w - 1; x += 1) {
+      const i = y * w + x;
+      out[i] = (gray[i - w - 1] + 2 * gray[i - w] + gray[i - w + 1] + 2 * gray[i - 1] + 4 * gray[i] + 2 * gray[i + 1] + gray[i + w - 1] + 2 * gray[i + w] + gray[i + w + 1]) / 16;
+    }
+    return out;
+  }
+  // 배경을 흰색으로: 종이 밝기(중앙값)에서 잡음 폭만큼 아래까지는 모두 흰색으로 날리고, 글자 쪽만 0~255로 편다.
+  function whiten(gray) {
+    const hist = new Uint32Array(256);
+    for (let i = 0; i < gray.length; i += 1) hist[gray[i]] += 1;
+    const at = (q) => { let s = 0; for (let v = 0; v < 256; v += 1) { s += hist[v]; if (s >= gray.length * q) return v; } return 255; };
+    const bg = at(0.5), spread = Math.max(4, at(0.75) - bg), ink = Math.min(at(0.015), bg - 30), hi = Math.max(ink + 25, bg - Math.min(3.2 * spread, (bg - ink) * 0.5));
+    const out = new Uint8ClampedArray(gray.length);
+    for (let i = 0; i < gray.length; i += 1) out[i] = ((gray[i] - ink) * 255) / (hi - ink);
+    return out;
+  }
+  // 잡음 크기(이웃 점 차이의 평균). 클수록 평활을 더 한다.
+  function noiseOf(gray, w, h) {
+    let s = 0, n = 0;
+    for (let y = 1; y < h - 1; y += 3) for (let x = 1; x < w - 1; x += 3) { const i = y * w + x, d = Math.abs(gray[i] * 2 - gray[i - 1] - gray[i + 1]); if (d < 60) { s += d; n += 1; } }
+    return n ? s / n : 0;
+  }
+  // 표의 가로·세로줄 지우기: 글자 획보다 훨씬 긴 검은 줄만 흰색으로(줄이 글자에 붙어 'g'·'%'를 망가뜨리는 것 방지)
+  function eraseRules(gray, w, h) {
+    const out = new Uint8ClampedArray(gray), min = Math.round(w * 0.085), T0 = 165;
+    const sweep = (n, m, at, thick) => {
+      for (let a = 0; a < n; a += 1) {
+        let start = -1, gap = 0;
+        for (let b = 0; b <= m; b += 1) {
+          const ink = b < m && gray[at(a, b)] < T0;
+          if (ink) { if (start < 0) start = b; gap = 0; } else if (start >= 0) {
+            gap += 1;
+            if (gap > 2 || b === m) {
+              const end = b - gap;
+              if (end - start >= min) for (let d = -thick; d <= thick; d += 1) if (a + d >= 0 && a + d < n) for (let q = start; q <= end; q += 1) out[at(a + d, q)] = 255;
+              start = -1; gap = 0;
+            }
+          }
+        }
+      }
+    };
+    sweep(h, w, (y, x) => y * w + x, 1);
+    sweep(w, h, (x, y) => y * w + x, 1);
+    return out;
+  }
+  const TABLE_WIDTH = 1300;
+  function prepareTable(img) {
+    const w0 = img.naturalWidth || img.videoWidth || img.width, h0 = img.naturalHeight || img.videoHeight || img.height;
+    const k = Math.min(3, TABLE_WIDTH / w0, 2600 / h0), w = Math.max(1, Math.round(w0 * k)), h = Math.max(1, Math.round(h0 * k));
+    const c = document.createElement("canvas"); c.width = w; c.height = h;
+    const x = c.getContext("2d", { willReadFrequently: true });
+    x.imageSmoothingQuality = "high"; x.fillStyle = "#fff"; x.fillRect(0, 0, w, h); x.drawImage(img, 0, 0, w, h);
+    return c;
+  }
+  const grayOfCanvas = (c) => window.RamenEnhance.toGray(c.getContext("2d", { willReadFrequently: true }).getImageData(0, 0, c.width, c.height).data, c.width * c.height);
+  async function recognizeTable(img, onProgress, opts) {
+    opts = opts || {};
+    const X = window.RamenEnhance, w = await getWorker(onProgress, opts.lang);
+    ocrReadyKeys[["kor", "eng"].concat(opts.lang && !["kor", "eng"].includes(opts.lang) ? [opts.lang] : []).join("+")] = true;
+    let base = prepareTable(img);
+    let g = grayOfCanvas(base);
+    const dark = g.reduce((s, v) => s + v, 0) / g.length < 95;   // 어두운 바탕·흰 글씨 표는 뒤집는다
+    if (dark) g = g.map((v) => 255 - v);
+    const noise = noiseOf(g, base.width, base.height);
+    for (let k = 0; k < (noise > 9 ? 4 : noise > 4 ? 2 : 1); k += 1) g = smooth(g, base.width, base.height);
+    const flat0 = whiten(flatten(g, base.width, base.height));
+    if (opts.debug) opts.debug.noise = noise;
+    base = rotate(X.grayToCanvas(flat0, base.width, base.height), estimateSkew(X.grayToCanvas(flat0, base.width, base.height)));
+    const W = base.width, H = base.height, flat = opts.keepRules ? grayOfCanvas(base) : eraseRules(grayOfCanvas(base), W, H);
+    base = X.grayToCanvas(flat, W, H);
+    if (opts.debug) opts.debug.base = base;
+    const variants = [
+      { label: "고대비", psm: "6", make: () => base },
+      { label: "적응 이진화", psm: "6", make: () => X.grayToCanvas(X.adaptive(flat, W, H, Math.round(W / 26) | 1, 18), W, H) },
+      { label: "한글 전용", psm: "6", kor: true, make: () => base },
+      { label: "강한 이진화", psm: "6", make: () => X.grayToCanvas(X.adaptive(flat, W, H, Math.round(W / 14) | 1, 32), W, H) },
+    ].filter((v, i) => !opts.only || opts.only.includes(i));
+    const texts = [], passes = [], t00 = performance.now();
+    let parsed = null;
+    try {
+      for (let k = 0; k < variants.length; k += 1) {
+        if (k > 1 && performance.now() - t00 > (opts.deadline || 14000)) break;
+        const v = variants[k], t0 = performance.now();
+        progressTag = `${k + 1}/${variants.length} · `;
+        const eng = v.kor && !opts.lang ? await getWorker(onProgress, "kor-only").catch(() => w) : w;   // 한글 항목명이 영문자로 읽히는 것을 막는 한국어 전용 판독
+        await eng.setParameters({ tessedit_pageseg_mode: v.psm, preserve_interword_spaces: "1" });
+        const { data } = await eng.recognize(v.make());
+        texts.push((data && data.text) || "");
+        parsed = parseNutritionMulti(texts, opts.learned);
+        const n = parsed.nutrition, chk = checkNutrition(n);
+        const good = chk.ok && (chk.diff || 0) <= 10 && n.na != null && n.sugar != null && n.sat_fat != null && !parsed.doubtful.length;
+        passes.push({ label: v.label, ok: good, ms: performance.now() - t0, score: parsed.found });
+        if (good && k >= 1) break;   // 두 번 읽은 결과가 서로 맞고 검산도 통과하면 끝
+      }
+    } finally {
+      progressTag = "";
+      await w.setParameters({ tessedit_pageseg_mode: "3", preserve_interword_spaces: "0" }).catch(() => null);   // 전체 인식 설정으로 되돌린다
+    }
+    const at = texts.map((x) => parseNutrition(x, opts.learned).found), bi = at.indexOf(Math.max(...at));
+    return { text: texts[bi] || "", texts, parsed, passes, used: (passes[bi] || {}).label || "" };
+  }
+
   /* ---------- 영양성분표 정규식 파싱 ---------- */
   // 영어·일본어·중국어 영양표의 항목 이름을 한국어 이름으로 바꿔서 같은 규칙으로 읽는다(순서 중요: 포화·트랜스·총 지방을 먼저).
   const LABEL_MAP = [
-    [/saturated\s*fat(?:ty acids)?/gi, "포화지방"], [/trans\s*fat(?:ty acids)?/gi, "트랜스지방"], [/(?:total\s*)?\bfat\b/gi, "지방"],
+    [/(?:of which\s*)?saturate[sd]\b(?:\s*fat(?:ty acids)?)?|(?:dont\s*)?acides\s*gras\s*satur.s|(?:davon\s*)?ges.{1,2}ttigte\s*fetts.{1,2}uren/gi, "포화지방"],
+    [/mati.res\s*grasses|\bfett\b/gi, "지방"], [/\bglucides\b|kohlenhydrate/gi, "탄수화물"], [/(?:dont\s*|davon\s*)?\b(?:sucres|zucker)\b/gi, "당류"],
+    [/prot.ines\b|eiwei(?:ß|ss|b|B)/gi, "단백질"], [/\b(?:salt|sel|salz)\b|食塩相当量/gi, "소금환산"], [/trans\s*fat(?:ty acids)?/gi, "트랜스지방"], [/(?:total\s*)?\bfat\b/gi, "지방"],
     [/total\s*carbohydrates?|carbohydrates?|carbs?\b/gi, "탄수화물"], [/sugars?\b/gi, "당류"], [/\bsodium\b/gi, "나트륨"], [/\bproteins?\b/gi, "단백질"],
     [/\bcholesterol\b/gi, "콜레스테롤"], [/dietary\s*fib(?:er|re)|\bfib(?:er|re)\b/gi, "식이섬유"], [/\b(?:calories|energy)\b/gi, "열량"],
     [/ナトリウム/g, "나트륨"], [/炭水化物/g, "탄수화물"], [/たんぱく質|タンパク質/g, "단백질"], [/脂質/g, "지방"], [/糖質/g, "당류"], [/エネルギー/g, "열량"],
@@ -532,23 +656,24 @@
     for (const [re, ko] of LABEL_MAP) src = src.replace(re, ko);
     return src
       .replace(/[！-～]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0))
+      .replace(/(\d)[ \t]*[.·][ \t]+(\d{1,2})(?=[ \t]*g)/gi, "$1.$2")   // '7. 5g' → '7.5g'
       .replace(/([가-힣])[ \t]+(?=[가-힣])/g, "$1")          // '나 트 륨' → '나트륨'
       .replace(/(\d)[ \t]*[,.][ \t]*(\d{3})(?!\d)/g, "$1,$2")  // '1. 790' → '1,790'
       .replace(/(\d{1,2})[ \t]+(\d{3})(?=[ \t]*mg)/gi, "$1,$2")  // '1 790mg' → '1,790mg'
       .replace(/(\d)[Oo]/g, "$10").replace(/[Oo](\d)/g, "0$1")
       .replace(/(\d)\s*(?:rng|mq|m9|rnq|mgj)/gi, "$1mg")
-      .replace(/\s*[|]\s*/g, " ");
+      .replace(/[ \t]*[|][ \t]*/g, " ");   // 세로줄만 지운다(줄바꿈은 지키기)
   }
 
   const KEYS = {
-    na: /나트[륨름롬룸륨]/,
-    carbo: /탄수화[물뭍묻]/,
-    sugar: /당[류루]/,
-    sat_fat: /포화지[방빙]/,
-    trans: /트랜스지[방빙]/,
+    na: /[나니너][트드][륨름롬룸률룹]/,
+    carbo: /[탄단][수슈]화[물뭍묻룰몸몰융뮬]/,
+    sugar: /당[류루뉴]/,
+    sat_fat: /[포표보]화지[방빙]/,
+    trans: /[트드][랜렌]스지[방빙]/,
     fat: /(?:^|[^스화])지[방빙]/m,
-    chol: /콜레스[테태]롤/,
-    pro: /단백[질잘짐]/,
+    chol: /[콜꼴]레스[테태][롤몰콜꼴]/,
+    pro: /[단탄][백벡][질잘짐칠실]/,
     fiber: /식이섬유/,
   };
 
@@ -579,64 +704,101 @@
     }
     return null;
   }
+  // 다음 영양 항목 이름(한 줄에 두 항목이 있는 표에서 옆 항목의 숫자·%를 가져오지 않게 여기서 끊는다)
+  const NEXT_LABEL = /[나니너][트드][륨름롬룸률룹]|[탄단][수슈]화[물뭍묻룰몸몰융뮬]|당[류루뉴]|[포표보]화지[방빙]|[트드][랜렌]스지[방빙]|지[방빙]|[콜꼴]레스[테태][롤몰콜꼴]|[단탄][백벡][질잘짐칠실]|식이섬유|열량|소금환산/;
+  const VALUE_RE = /([<＜]?\s*\d[\d,]*(?:\.\d+)?)\s*(%|mg|㎎|g|9(?![\d.]))?/gi;
+  // 항목 이름 바로 뒤의 숫자 하나를 읽는다. 단위(mg/g)와 % 기준치를 함께 보고 가장 말이 되는 값을 고르고, 나머지 가능성은 ctx.alts 에 남긴다(검산에서 사용).
   function readAt(text, key, m, ctx) {
     const start = m.index + m[0].length;
-    const end = text.indexOf("\n", start);
-    const rest = text.slice(start, end < 0 ? undefined : end);
-    const tokens = [...rest.matchAll(/(\d[\d,]*(?:\.\d+)?)\s*(%|mg|g|9)?/gi)];
+    const endAt = text.indexOf("\n", start);
+    const end = endAt < 0 ? text.length : endAt;
+    let rest = text.slice(start, end);
+    const nx = rest.search(NEXT_LABEL);
+    if (nx >= 0) rest = rest.slice(0, nx);
+    let tokens = [...rest.matchAll(VALUE_RE)];
+    if (!tokens.length && nx < 0 && endAt >= 0) {   // 이름과 숫자가 다른 줄로 나뉘어 읽힌 표: 다음 줄이 숫자로만 시작하면 짝으로 본다
+      const e2 = text.indexOf("\n", endAt + 1);
+      const line2 = text.slice(endAt + 1, e2 < 0 ? undefined : e2);
+      if (/^\s*[<＜]?\s*\d/.test(line2) && !NEXT_LABEL.test(line2)) tokens = [...line2.matchAll(VALUE_RE)];
+    }
     if (!tokens.length) return null;
     const first = tokens[0];
     if (first[2] === "%") return null;
+    const mg = UNIT[key] === "mg";
+    const unit = first[2] && first[2] !== "9" ? (/^(mg|㎎)$/i.test(first[2]) ? "mg" : "g") : "";
+    let raw = first[1].replace(/[<＜\s]/g, "");
     // 나트륨·콜레스테롤: '1,7909'(mg 의 g 가 9 로 읽힘)처럼 천 단위 3자리 뒤에 붙은 1~2글자는 단위 찌꺼기다.
-    const raw = UNIT[key] === "mg" ? first[1].replace(/^(\d{1,3},\d{3})\d{1,2}$/, "$1") : first[1];
+    if (mg) raw = raw.replace(/^(\d{1,2})[.](\d{3})\d{0,3}$/, "$1,$2").replace(/^(\d{1,3},\d{3})\d{1,3}$/, "$1");   // '1.230088' → 1,230
     if (ctx) ctx.raws[key] = raw;
-    let pct = null;
-    const pctToken = tokens.slice(1).find((tk) => tk[2] === "%") || (tokens.length > 1 ? tokens[tokens.length - 1] : null);
+    const n = toNumber(raw);
+    if (n == null) return null;
+    if (mg && !unit && /[.]/.test(raw) && n < 20) return null;   // 단위도 없는 '1.89' 같은 나트륨은 읽다 만 숫자
+    // % 칸: '%' 가 또렷하면 그 값, 아니면 '90%'→'9096'·'24%'→'249' 처럼 붙은 찌꺼기를 뗀 값들도 가능성으로 둔다.
+    const pcts = [];
+    const pctToken = tokens.slice(1).find((tk) => tk[2] === "%") || (tokens.length === 2 && (!tokens[1][2] || tokens[1][2] === "9") ? tokens[1] : null);
     if (pctToken) {
-      pct = toNumber(pctToken[1]);
-      if (pct != null && pct > 300 && pctToken[2] !== "%") pct = toNumber(String(pctToken[1]).slice(0, -1));
-    }
-    // 끝 1~2글자가 단위('g'→'9','0')가 붙은 것일 수 있어 후보를 만든다.
-    const candidates = [];
-    for (let cut = 0; cut <= 2; cut += 1) {
-      const s = cut ? raw.slice(0, -cut) : raw;
-      if (!/\d$/.test(s.replace(/[.,]$/, ""))) continue;
-      if (UNIT[key] === "mg" && /,\d{1,2}$/.test(s)) continue;   // '1,79' 처럼 잘린 천 단위는 후보에서 뺀다
-      const n = toNumber(s);
-      if (n != null) candidates.push(n);
-    }
-    if (!candidates.length) return null;
-    const dv = DAILY[key];
-    if (dv && pct != null && pct > 0) {
-      let best = null;
-      for (const c of candidates) {
-        const diff = Math.abs((c / dv) * 100 - pct);
-        if (best == null || diff < best.diff) best = { c, diff };
+      const d = pctToken[1].replace(/[<＜\s,]/g, "");
+      if (pctToken[2] === "%") pcts.push({ p: Number(d), w: 1 });
+      else {
+        if (pctToken[2] === "9") pcts.push({ p: Number(d), w: 0.7 });
+        if (/9[60]$/.test(d) && d.length > 2) pcts.push({ p: Number(d.slice(0, -2)), w: 0.8 });
+        if (/[968]$/.test(d) && d.length > 1) pcts.push({ p: Number(d.slice(0, -1)), w: 0.6 });
+        pcts.push({ p: Number(d), w: 0.4 });
       }
-      if (best.diff <= Math.max(3, pct * 0.2)) return best.c;
     }
-    // 사용자가 전에 고쳐 준 버릇을 먼저 쓴다: 끝에 붙던 단위 찌꺼기, 빠지던 소수점.
+    // 후보: [값, 믿음]. 단위가 또렷이 읽혔으면 숫자 끝을 자르지 않고, 안 읽혔을 때만 g 가 9·8·0·6 으로 붙은 경우를 의심한다.
+    const list = [];
+    const add = (v, w) => { if (v != null && Number.isFinite(v) && !list.some((x) => Math.abs(x.v - v) < 1e-9)) list.push({ v, w }); };
+    const digits = raw.replace(/,/g, "");
+    const lead0 = /^0\d+$/.test(digits);   // '02g' → 0.2g
+    if (!unit && /^0[98]$/.test(digits)) add(0, 1);        // '0g' 가 '09' 로
+    else if (!unit && /^0\d[98]$/.test(digits)) add(Number(`0.${digits[1]}`), 1);   // '0.2g' 가 '029' 로
+    else if (lead0) add(Number(`0.${digits.slice(1)}`), 1);
+    if (!unit && /\.\d+[98]$/.test(raw)) add(Number(raw.slice(0, -1)), 1);   // '4.2g' 가 '4.29' 로
+    if (mg && unit === "g" && n < 20) add(Math.round(n * 1000), 1);        // 나트륨을 g 로 적은 표(0.8g) → mg
+    else if (!mg && unit === "mg") { add(Math.round(n) / 1000, n >= 100 ? 1 : 0.4); add(n, n >= 100 ? 0.3 : 0.6); }   // g 항목에 mg: 큰 수면 진짜 mg 표기, 작은 수면 g 를 mg 로 잘못 읽은 것
+    else if (!lead0) add(n, unit ? 1 : 0.7);
+    if (!unit && !/[.,]/.test(raw) && digits.length > 1) {
+      for (let cut = 1; cut <= Math.min(2, digits.length - 1); cut += 1) if (/^[9860]+$/.test(digits.slice(-cut))) add(toNumber(digits.slice(0, -cut)), (/^[98]/.test(digits.slice(-cut)) ? 0.6 : 0.3) / cut);
+    }
+    if (!unit && mg && /^\d{1,3},\d{3}$/.test(raw) === false && digits.length > 3) for (let cut = 1; cut <= Math.min(3, digits.length - 2); cut += 1) add(toNumber(digits.slice(0, -cut)), 0.45 / cut);
+    if (!mg && !/[.]/.test(raw) && digits.length >= 2 && !lead0) {   // 소수점이 빠진 경우('4.2g' → '42g'·'429')
+      if (!unit && digits.length >= 3 && /[98]$/.test(digits)) add(Number(digits.slice(0, -1)) / 10, 0.3);
+      add(n / 10, 0.25);
+    }
+    // 사용자가 전에 고쳐 준 버릇: 끝에 붙던 단위 찌꺼기, 빠지던 소수점
     const learned = ctx && ctx.learned;
-    if (learned) {
-      const digits = raw.replace(/,/g, "");
+    let taught = null;
+    if (learned && !unit) {
       const rank = rankOf(ctx);
       const sufs = Object.entries((learned.suffix || {})[key] || {}).sort((a, b) => (rank(`suffix:${key}:${b[0]}`).conf - rank(`suffix:${key}:${a[0]}`).conf) || (b[1] - a[1]));
       for (const [suf] of sufs) {
-        if (rank(`suffix:${key}:${suf}`).hold) continue;
-        if (digits.length > suf.length && digits.endsWith(suf)) {
-          const n = toNumber(digits.slice(0, -suf.length));
-          if (n != null) { ctx.applied.push(isEn() ? `${key}: drop "${suf}"` : `${key}: 끝 '${suf}' 제거`); ctx.ids.push(`suffix:${key}:${suf}`); return n; }
-        }
-      }
-      if ((learned.decimal || {})[key] && !rank(`decimal:${key}`).hold && !/[.]/.test(raw) && candidates[0] >= 10 && candidates[0] > (TYPICAL[key] || Infinity)) {
-        ctx.applied.push(isEn() ? `${key}: restore decimal` : `${key}: 소수점 복원`);
-        ctx.ids.push(`decimal:${key}`);
-        return candidates[0] / 10;
+        if (rank(`suffix:${key}:${suf}`).hold || !(digits.length > suf.length && digits.endsWith(suf))) continue;
+        const v = toNumber(digits.slice(0, -suf.length));
+        if (v != null) { taught = { v, note: isEn() ? `${key}: drop "${suf}"` : `${key}: 끝 '${suf}' 제거`, id: `suffix:${key}:${suf}` }; break; }
       }
     }
-    const unitRead = first[2] && first[2] !== "9" ? first[2].toLowerCase() : "";
-    if (!unitRead && UNIT[key] !== "mg" && /9$/.test(raw) && raw.length > 1 && candidates.length > 1) return candidates[1];
-    return candidates[0];
+    if (learned && !taught && (learned.decimal || {})[key] && !rankOf(ctx)(`decimal:${key}`).hold && !/[.]/.test(raw) && n >= 10 && n > (TYPICAL[key] || Infinity)) taught = { v: n / 10, note: isEn() ? `${key}: restore decimal` : `${key}: 소수점 복원`, id: `decimal:${key}` };
+    if (taught) { const ex = list.find((x) => Math.abs(x.v - taught.v) < 1e-9); if (ex) ex.w = Math.max(ex.w, 0.95); else list.push({ v: taught.v, w: 0.95 }); }
+    // % 기준치와 맞으면 강한 근거(표의 %는 정수 반올림이므로 ±0.6%p 안쪽)
+    const dv = ((ctx && ctx.dv) || DAILY)[key];
+    if (dv && pcts.length) for (const c of list) {
+      let gain = -0.25;
+      for (const { p, w } of pcts) {
+        if (!(p > 0) || p > 400) { if (p === 0 && c.v / dv < 0.006) gain = Math.max(gain, 0.5 * w); continue; }
+        const diff = Math.abs((c.v / dv) * 100 - p);
+        if (diff <= Math.max(0.6, p * 0.015)) { gain = Math.max(gain, w); c.pct = true; } else if (diff <= Math.max(1.5, p * 0.05)) gain = Math.max(gain, 0.3 * w);
+      }
+      c.w += gain;
+    }
+    list.sort((a, b) => b.w - a.w);
+    if (ctx) {
+      ctx.alts[key] = list;
+      ctx.misfit = (ctx.misfit || []).filter((k) => k !== key);
+      if (dv && pcts.length && pcts.some((x) => x.p > 0) && !list[0].pct) ctx.misfit.push(key);   // 읽은 값이 표의 % 와 안 맞음 → '확인'
+    }
+    if (taught && Math.abs(list[0].v - taught.v) < 1e-9) { ctx.applied.push(taught.note); ctx.ids.push(taught.id); }
+    return list[0].v;
   }
 
   function cuts(raw) {
@@ -692,58 +854,210 @@
     return t;
   }
 
-  function parseNutrition(text, learned) {
-    const ctx = { learned: learned || null, raws: {}, applied: [], ids: [], rank: window.RamenEvolution ? window.RamenEvolution.ranker() : null };
+  /* 항목 이름이 깨져도('탄수화물' → 'E4818') 표의 줄 순서는 정해져 있다: 위·아래로 읽힌 항목 사이에 빈 항목 수와
+     이름 모를 숫자 줄 수가 똑같을 때만 차례대로 채운다. 채운 항목은 ctx.guessed 로 남겨 '확인' 표시를 한다. */
+  const findLabel = (line, key) => new RegExp(KEYS[key].source, KEYS[key].flags.replace("g", "")).test(line);
+  const ORDER = ["na", "carbo", "sugar", "fat", "trans", "sat_fat", "chol", "pro"];
+  function fillByOrder(t, out, ctx) {
+    if (!/나트륨|탄수화물|지방|단백질|당류/.test(t)) return;
+    const rows = [];
+    for (const line of t.split("\n")) {
+      if (!/\d/.test(line) || /총?내용량|kcal|영양정보|기준|식이섬유/.test(line)) continue;
+      const hits = ORDER.filter((k) => findLabel(line, k));
+      if (hits.length > 1) return;   // 한 줄에 여러 항목인 표는 순서로 추측하지 않는다
+      if (!hits.length && !/^\D*?[^\d]*\d[\d,]*(?:\.\d+)?\s*(?:mg|g|9|%|\s|$)/i.test(line)) continue;
+      rows.push({ key: hits[0] || "", line });
+    }
+    for (let i = 0; i < rows.length; i += 1) {
+      if (rows[i].key) continue;
+      let a = i - 1; while (a >= 0 && !rows[a].key) a -= 1;
+      let b = i + 1; while (b < rows.length && !rows[b].key) b += 1;
+      const from = a >= 0 ? ORDER.indexOf(rows[a].key) : -1, to = b < rows.length ? ORDER.indexOf(rows[b].key) : ORDER.length;
+      const need = ORDER.slice(from + 1, to), have = rows.slice(a + 1, b);
+      if (to > from && need.length === have.length) need.forEach((key, k) => {
+        if (out[key] != null) return;
+        // 이름 자리의 글자 조각('E4818')은 버리고, 마지막 띄어쓰기 덩어리의 숫자부터 읽는다
+        const m = /^\s*[^\s\d]*\d*[^\s\d,.]*\s+(?=[<＜]?\d)/.exec(have[k].line) || { index: 0, 0: "" };
+        const v = readAt(have[k].line, key, m, ctx);
+        const top = v != null && ctx.alts[key] && ctx.alts[key][0];
+        if (top && (top.pct || key === "trans")) { out[key] = v; ctx.guessed.push(key); } else if (ctx.alts[key]) delete ctx.alts[key];
+      });
+      i = b - 1;
+    }
+  }
+  const DAILY_US = { na: 2300, carbo: 275, sugar: 50, fat: 78, sat_fat: 20, chol: 300, pro: 50, fiber: 28 };
+  // 글자 → 표에 '적힌 그대로'의 값(환산 전). 줄 단위로 항목 이름과 숫자를 짝짓는다.
+  function parseCore(text, learned) {
+    const us = /nutrition\s*facts|daily\s*value/i.test(String(text || "")) && !/나트륨|영양정보/.test(String(text || "").replace(/\s/g, ""));
+    const ctx = { learned: learned || null, raws: {}, alts: {}, applied: [], ids: [], guessed: [], dv: us ? DAILY_US : DAILY, rank: window.RamenEvolution ? window.RamenEvolution.ranker() : null };
     let t = normalize(text)
-      .replace(/k\s*[ce]\s*a\s*[l1I]/gi, "kcal")
-      .replace(/(^|[^a-z])[oO]\s*(?=m?g\b)/g, "$10");
+      .replace(/k\s*[ceo]\s*a\s*[l1I|]/gi, "kcal")
+      .replace(/(^|[^a-z])[oO]\s*(?=m?g\b)/g, "$10")
+      .replace(/2[,.]?\s?000\s*k?cal/gi, " ").replace(/필요\s*(?:한\s*)?열량|열량에따라/g, " ");   // '1일 2,000kcal 기준' 안내 문구는 값이 아니다
     t = applyAliases(t, learned, ctx.applied, ctx);
     const out = {};
-    let weight = null;
-    const w1 = /총?내용량[^\d\n]{0,6}(\d{2,4}(?:\.\d+)?)/.exec(t);
+    // --- 내용량 · 1회 제공량
+    let weight = null, sure = false, serving = null, servings = null;
+    const w1 = /(?:총?내용량|(?:net\s*(?:wt|weight)|内容量|净含量)\.?)[^\d\n]{0,8}(\d{1,3}(?:,\d{3})+|\d{1,4}(?:\.\d+)?)\s*(kg|g|ml|㎖|l(?![a-z]))?/i.exec(t);
     const w2 = /(\d{2,3}(?:\.\d+)?)\s*g\s*\(?\s*\d{2,4}\s*kcal/i.exec(t);
-    if (w1) weight = Number(w1[1]);
-    else if (w2) weight = Number(w2[1]);
-    // '1일 기준치 2,000kcal' 같은 안내 문구는 건너뛴다.
-    const kcals = [...t.matchAll(/(\d[\d,]*)\s*kcal/gi)].map((m) => Number(m[1].replace(/,/g, ""))).filter((n) => n > 0 && n <= 1500);
-    out.kcal = kcals.length ? kcals[0] : readLine(t, "kcal", /열량/, ctx);
-    // 'kcal'이 '13!'처럼 읽혀 숫자 뒤에 찌꺼기가 붙은 경우('50513!' → 505): 정상 범위가 될 때까지 뒤 1~3자리를 떼어 본다.
-    if (out.kcal == null || out.kcal > 1500) {
-      const rk = /열량[^\d\n]{0,4}(\d{4,6})/.exec(t);
-      if (rk) for (let d = 1; d <= 3; d += 1) { const v = Number(rk[1].slice(0, rk[1].length - d)); if (v >= 30 && v <= 1500) { out.kcal = v; ctx.applied.push(`kcal ${rk[1]}→${v}`); break; } }
+    if (w1) {
+      weight = Number(w1[1].replace(/,/g, "")); sure = !!w1[2];
+      if (/^(kg|l)$/i.test(w1[2] || "")) weight *= 1000;
+      if (!sure && weight >= 100 && /[89]$/.test(w1[1])) { ctx.applied.push(`내용량 ${w1[1]}→${Math.floor(weight / 10)}`); weight = Math.floor(weight / 10); }   // 'g'가 8·9로 읽힘
+    } else if (w2) { weight = Number(w2[1]); sure = true; }
+    const sv = /1\s*(?:회제공량|회분량|회분|회|봉지|봉|개|컵|캔|병|조각|포|팩|스틱|食|個|袋|本)\s*[（(]?\s*(\d+(?:\.\d+)?)\s*(?:g|ml)\s*[)）]?\s*(?:당|あたり|当たり)/i.exec(t) || /serving\s*size[^\n]*?(\d+(?:\.\d+)?)\s*(?:g|ml)\b/i.exec(t);
+    if (sv) serving = Number(sv[1]);
+    const sc = /(\d+(?:\.\d+)?)\s*servings?\s*per/i.exec(t); if (sc) servings = Number(sc[1]);
+    // --- 열량
+    const kcals = [...t.matchAll(/(\d[\d,]*(?:\.\d+)?)\s*kcal/gi)].map((m) => Number(m[1].replace(/,/g, ""))).filter((n) => n > 0 && n <= 5000);
+    const kj = /(\d[\d,]*(?:\.\d+)?)\s*kj/i.exec(t);
+    if (kcals.length) { out.kcal = kcals[0]; ctx.alts.kcal = kcals.slice(0, 3).map((v, k) => ({ v, w: k ? 0.3 : 1.2 })); }
+    else {
+      out.kcal = readLine(t, "kcal", /열량/, ctx);
+      const rk = /(?:열량|내용량[^\n]{0,14}?\s)[^\d\n]{0,4}(\d{4,6})/.exec(t);   // '505kcal' 이 '50513!' 로 읽힌 경우: 뒤 찌꺼기를 떼어 본다
+      if ((out.kcal == null || out.kcal > 1500) && rk) for (let d = 1; d <= 3; d += 1) { const v = Number(rk[1].slice(0, rk[1].length - d)); if (v >= 30 && v <= 1500) { out.kcal = v; ctx.applied.push(`kcal ${rk[1]}→${v}`); ctx.alts.kcal = [{ v, w: 0.5 }]; break; } }
+      if (out.kcal == null && kj) { out.kcal = Math.round(Number(kj[1].replace(/,/g, "")) / 4.184); ctx.alts.kcal = [{ v: out.kcal, w: 0.9 }]; }
+      if (out.kcal === 0 && !/열량\s*0\s*(?:$|\n|k)/m.test(t)) out.kcal = null;
     }
-    // 내용량 뒤의 'g'가 8·9로 읽힌 경우('1208' → 120)
-    if (weight != null && weight >= 1000 && /[89]$/.test(String(weight)) && weight < 5000) { ctx.applied.push(`내용량 ${weight}→${Math.floor(weight / 10)}`); weight = Math.floor(weight / 10); }
     for (const key of Object.keys(KEYS)) out[key] = readLine(t, key, null, ctx);
+    if (out.na == null) {   // 소금(食塩相当量·salt)만 적힌 표: 소금 1g = 나트륨 400mg
+      const sm = /소금환산[^\d\n]{0,8}(\d+(?:[.,]\d+)?)\s*g/i.exec(t);
+      if (sm) { out.na = Math.round(Number(sm[1].replace(",", ".")) * 400); ctx.alts.na = [{ v: out.na, w: 1 }]; ctx.applied.push(`소금 ${sm[1]}g→나트륨 ${out.na}mg`); }
+    }
     // 항목 이름이 망가져도('나트륨' → 'LIEE') 'mg'와 %가 기준치에 맞으면 나트륨·콜레스테롤로 본다.
     for (const line of t.split("\n")) {
       const m = /(\d[\d,]*)\s*mg[^\d\n]*(\d{1,3})\s*%/i.exec(line);
       if (!m) continue;
-      const n = toNumber(m[1]);
-      const pct = Number(m[2]);
+      const n = toNumber(m[1]), pct = Number(m[2]);
       if (n == null || !pct) continue;
-      if (out.na == null && Math.abs((n / DAILY.na) * 100 - pct) <= Math.max(2, pct * 0.1)) out.na = n;
-      else if (out.chol == null && n !== out.na && Math.abs((n / DAILY.chol) * 100 - pct) <= Math.max(2, pct * 0.1)) out.chol = n;
+      if (out.na == null && Math.abs((n / ctx.dv.na) * 100 - pct) <= Math.max(1, pct * 0.05)) { out.na = n; ctx.alts.na = [{ v: n, w: 1.5, pct: true }]; }
+      else if (out.chol == null && n !== out.na && Math.abs((n / ctx.dv.chol) * 100 - pct) <= Math.max(1, pct * 0.05)) out.chol = n;
     }
-    fixHeader(t, out, weight, (w) => { weight = w; });
-    // 100g당으로 적힌 표면 내용량으로 환산한다.
-    const per100 = /100\s*(?:g|ml)\s*당/i.test(t) && !/총내용량당/.test(t);
-    let basis = T("포장 1개 전체 기준");
-    if (per100 && weight) {
-      const f = weight / 100;
-      for (const key of Object.keys(out)) if (out[key] != null) out[key] = key === "na" || key === "chol" || key === "kcal" ? Math.round(out[key] * f) : round1(out[key] * f);
-      basis = T("100g당 값을 내용량 {g}g으로 환산", { g: weight });
-    } else if (per100) {
-      basis = T("100g당 값 그대로 (내용량을 못 읽음)");
+    fillByOrder(t, out, ctx);
+    if (!sure && !(weight && kcals.length)) fixHeader(t, out, weight, (w) => { weight = w; });
+    // 내용량의 'g' 가 0 으로 읽힌 경우('136g' → '1360'): 열량·성분 합과 견줘 한 자리 줄인 값이 말이 될 때만 줄이고 '확인' 표시를 한다.
+    let wGuess = false;
+    if (!sure && weight >= 100 && weight % 10 === 0 && out.kcal > 0) {
+      const w = weight / 10, sum = (out.carbo || 0) + (out.pro || 0) + (out.fat || 0);
+      if (out.kcal <= w * 9.2 && sum > 0 && sum <= w * 1.02 && (weight >= 1000 || out.kcal / weight < 0.6)) { weight = w; wGuess = true; }
     }
-    // 말이 안 되는 숫자는 비워서 사용자가 보게 한다.
-    const limits = { kcal: 1500, na: 6000, carbo: 250, sugar: 100, fat: 100, sat_fat: 60, trans: 10, chol: 500, pro: 80, fiber: 40 };
-    const doubtful = [];
-    for (const [key, max] of Object.entries(limits)) {
-      if (out[key] != null && (out[key] < 0 || out[key] > max)) { doubtful.push(key); out[key] = null; }
+    // --- 표의 기준: 100g당 / 1회당 / 포장 전체. 100g 과 총량 칸이 둘 다 있으면 먼저 나오는(왼쪽) 칸이 읽힌 값이다.
+    let a100 = t.search(/(?<!\d)100\s*(?:g|ml|㎖|9|6|q)?\s*(?:당(?![류루뉴])|あたり|当たり)|(?:per|pour|je|pro|每)\s*100\s*(?:g|ml|克|毫升)/i);
+    // '당'이 안 읽혀도 내용량이 따로 있고(100 이 아님) '100g 420kcal' 이 줄 앞에 있으면 100g 기준 표다
+    if (a100 < 0 && weight && weight !== 100) a100 = t.search(/(?:^|\n)[^\d\n가-힣]{0,4}100\s*(?:g|ml|9|6|q)\s*[^\d\n]{0,5}\d{2,3}\s*(?:kcal|%)/i);
+    const aTot = t.search(/총내용량(?:\d+\s*(?:g|ml))?당/);
+    const per100 = a100 >= 0 && (aTot < 0 || a100 < aTot), perTot = aTot >= 0 && !per100;
+    return { out, weight, sure, wGuess, serving, servings, per100, perTot, ctx, text: t };
+  }
+  const atwater = (o) => (o.carbo != null && o.pro != null && o.fat != null ? 4 * o.carbo + 4 * o.pro + 9 * o.fat : null);
+  // 여러 번 읽은 결과(보정본별)를 한 표로 합친다: 항목마다 후보에 표를 주고, '탄4·단4·지9 = 열량', 당류≤탄수화물, 포화≤지방이 성립하는 조합을 고른다.
+  function mergeCores(cores) {
+    const keys = ["kcal", ...Object.keys(KEYS)], pool = {};
+    for (const key of keys) {
+      const list = [];
+      cores.forEach((c, i) => {
+        const alts = c.ctx.alts[key] && c.ctx.alts[key].length ? c.ctx.alts[key] : c.out[key] != null ? [{ v: c.out[key], w: 0.7 }] : [];
+        alts.forEach((a, k) => {
+          if (a.v == null) return;
+          const w = Math.max(0.02, a.w) * (k ? 0.5 : 1) * (1 - i * 0.02);
+          const ex = list.find((x) => Math.abs(x.v - a.v) < 1e-9);
+          if (ex) { ex.w += w; ex.n += k ? 0 : 1; } else list.push({ v: a.v, w, n: k ? 0 : 1 });
+        });
+      });
+      pool[key] = list.sort((a, b) => b.w - a.w).slice(0, 5);
     }
+    const none = [{ v: null, w: 0 }], P = (k) => (pool[k].length ? pool[k] : none);
+    let best = null;
+    for (const c of P("carbo")) for (const f of P("fat")) for (const p of P("pro")) for (const k of P("kcal")) {
+      const aw = atwater({ carbo: c.v, fat: f.v, pro: p.v });
+      let s = c.w + f.w + p.w + k.w;
+      if (aw != null && k.v != null) { const e = Math.abs(aw - k.v) / Math.max(20, k.v, aw); s += e <= 0.06 ? 2 : e <= 0.12 ? 1.2 : e <= 0.25 ? 0.2 : -1.2; }
+      else if (k.v != null && 4 * (c.v || 0) + 4 * (p.v || 0) + 9 * (f.v || 0) > k.v * 1.2 + 20) s -= 2;   // 일부만 읽혔어도 이미 표기 열량을 넘으면 틀린 조합
+      if (!best || s > best.s) best = { s, c, f, p, k };
+    }
+    const out = {};
+    for (const key of keys) out[key] = pool[key].length ? pool[key][0].v : null;
+    Object.assign(out, { carbo: best.c.v, fat: best.f.v, pro: best.p.v, kcal: best.k.v });
+    const under = (key, cap) => { if (cap == null || out[key] == null || out[key] <= cap + 0.05) return; const alt = pool[key].find((x) => x.v <= cap + 0.05); if (alt) out[key] = alt.v; };
+    under("sugar", out.carbo); under("sat_fat", out.fat); under("trans", out.fat);
+    // 읽은 값들이 서로 갈린 항목은 '확인' 표시 대상
+    const split = keys.filter((k) => { const top = pool[k].filter((x) => x.n > 0); return top.length > 1 && !(pool[k][0].v === out[k] && pool[k][0].w > 1.6 * (pool[k][1] ? pool[k][1].w : 0)); });
+    return { out, split };
+  }
+  function finishParse(cores, learned) {
+    const lead = cores[0], M = mergeCores(cores), out = M.out;
+    const pickW = cores.filter((c) => c.weight != null).sort((a, b) => (b.sure - a.sure));
+    let weight = pickW.length ? pickW[0].weight : null;
+    const votes = {}; pickW.filter((c) => c.sure).forEach((c) => { votes[c.weight] = (votes[c.weight] || 0) + 1; });
+    const topW = Object.entries(votes).sort((a, b) => b[1] - a[1])[0]; if (topW) weight = Number(topW[0]);
+    const per100 = cores.filter((c) => c.per100).length > cores.filter((c) => c.perTot).length;
+    const servingC = cores.find((c) => c.serving != null), serving = servingC ? servingC.serving : null;
+    const servings = (cores.find((c) => c.servings) || {}).servings || null;
+    // 말이 안 되는 숫자는 비워서 사용자가 보게 한다(표에 적힌 기준 그대로 검사).
+    const bagKcal = weight && !per100 ? Math.max(1500, weight * 9.2) : 1500, bag = weight && !per100 ? Math.max(250, weight) : 250;
+    const limits = per100 ? { kcal: 905, na: 40000, carbo: 100, sugar: 100, fat: 100, sat_fat: 100, trans: 20, chol: 1500, pro: 100, fiber: 100 }
+      : { kcal: bagKcal, na: Math.max(6000, (weight || 0) * 40), carbo: bag, sugar: Math.max(100, bag === 250 ? 0 : bag), fat: Math.max(100, bag === 250 ? 0 : bag), sat_fat: Math.max(60, bag === 250 ? 0 : bag), trans: 10, chol: 1500, pro: Math.max(80, bag === 250 ? 0 : bag), fiber: 100 };
+    const doubtful = M.split.slice();
+    if (weight != null && !cores.some((c) => c.sure && c.weight === weight) && cores.some((c) => c.wGuess && c.weight === weight)) doubtful.push("weight");
+    for (const c of cores) for (const k of c.ctx.misfit || []) if (out[k] != null && c.out[k] === out[k] && !cores.some((o) => o.out[k] === out[k] && !(o.ctx.misfit || []).includes(k))) doubtful.push(k);
+    for (const c of cores) for (const k of c.ctx.guessed) if (out[k] != null && !cores.some((o) => o.out[k] === out[k] && !o.ctx.guessed.includes(k))) doubtful.push(k);
+    for (const [key, max] of Object.entries(limits)) if (out[key] != null && (out[key] < 0 || out[key] > max)) { doubtful.push(key); out[key] = null; }
+    // 검산으로 확인되지 않는 표에서는, % 칸과도 안 맞고 한 번만 읽힌 값을 모두 '확인' 대상으로 둔다(틀린 값이 조용히 지나가지 않게).
+    if (!checkNutrition(Object.assign({}, out)).ok) for (const k of Object.keys(out)) {
+      if (out[k] == null || k === "fiber") continue;
+      const backed = cores.some((c) => (c.ctx.alts[k] || []).some((a) => a.pct && Math.abs(a.v - out[k]) < 1e-9)) || cores.filter((c) => c.out[k] === out[k]).length >= 2;
+      if (!backed) doubtful.push(k);
+    }
+    if (weight != null && cores.length > 1 && cores.filter((c) => c.weight === weight).length < 2) doubtful.push("weight");
+    // 기준 환산 + 100g 원본값 보존
+    const mgKey = (k) => k === "na" || k === "chol" || k === "kcal";
+    const scale = (f) => { for (const k of Object.keys(out)) if (out[k] != null) out[k] = mgKey(k) ? Math.round(out[k] * f) : round1(out[k] * f); };
+    const snap = (g) => { if (!(g > 0)) return null; const o = {}; for (const k of ["kcal", "na", "carbo", "sugar", "fat", "sat_fat", "pro"]) o[k] = out[k] == null ? null : mgKey(k) ? Math.round(out[k] * 100 / g) : round1(out[k] * 100 / g); return o; };
+    let basis = T("포장 1개 전체 기준"), n100 = null, pack = weight, servingG = null;
+    if (per100) {
+      n100 = snap(100);
+      if (weight) { scale(weight / 100); basis = T("100g당 값을 내용량 {g}g으로 환산", { g: weight }); }
+      else basis = T("100g당 값 그대로 (내용량을 못 읽음)");
+    } else if (serving && (!weight || serving < weight * 0.95)) {
+      n100 = snap(serving); servingG = serving; pack = weight || (servings ? round1(serving * servings) : null); weight = serving;
+      basis = T("1회 {g}g 기준", { g: serving });
+    } else if (weight) n100 = snap(weight);
     const found = Object.values(out).filter((v) => v != null).length;
-    return { nutrition: { weight, ...out }, basis, found, doubtful, raws: ctx.raws, applied: ctx.applied, appliedIds: ctx.ids };
+    return { nutrition: { weight, ...out }, basis, found, doubtful: [...new Set(doubtful)], raws: lead.ctx.raws, applied: lead.ctx.applied, appliedIds: lead.ctx.ids, n100, pack_g: pack || null, serving_g: servingG };
+  }
+  function parseNutrition(text, learned) { return finishParse([parseCore(text, learned)], learned); }
+  // 보정본별로 읽은 글자 여러 개를 함께 써서 한 표로(영양표 크롭 인식)
+  function parseNutritionMulti(texts, learned) {
+    const cores = (texts || []).filter((x) => String(x || "").trim()).map((x) => parseCore(x, learned));
+    if (!cores.length) return parseNutrition("", learned);
+    const q = (c) => Object.values(c.out).filter((v) => v != null).length;
+    return finishParse(cores.sort((a, b) => q(b) - q(a)), learned);
+  }
+
+  /* ---------- 자동 검산 ----------
+     이론 열량 = 탄수화물×4 + 단백질×4 + 지방×9. 표기 열량과 25% 이상 다르거나, 당류>탄수화물·포화지방>지방처럼 불가능한 값이면 의심 항목을 돌려준다. */
+  function checkNutrition(v, opt) {
+    const g = (k) => (v[k] == null || v[k] === "" || !Number.isFinite(Number(v[k])) ? null : Number(v[k]));
+    const issues = [], kcal = g("kcal"), carbo = g("carbo"), pro = g("pro"), fat = g("fat"), weight = g("weight");
+    const theory = atwater({ carbo, pro, fat });
+    // 알코올(1g=7kcal)·식이섬유(1g≈2kcal)·당알코올은 4·4·9로 계산되지 않으므로 아는 만큼 뺀다
+    const abv = g("abv"), vol = g("vol"), fiber = g("fiber") || 0;
+    const alc = abv && vol ? vol * (abv / 100) * 0.789 * 7 : 0;
+    let diff = null;
+    const polyol = /무설탕|제로|껌|자일리톨|알룰로스|당알코올|말티톨|에리스리톨|sugar.?free|zero|\bgum\b|xylitol|erythritol|maltitol|sans sucres|ohne zucker|zuckerfrei/i.test(v.name || "");
+    if (kcal != null && theory != null && !(opt && opt.alcohol && !alc)) {
+      const lo = Math.max(0, theory + alc - fiber * 4 - (polyol ? 4 * Math.max(0, carbo - (g("sugar") || 0)) : 0)), hi = theory + alc + fiber * 2;
+      const near = kcal < lo ? lo : kcal > hi ? hi : kcal, gap = Math.abs(kcal - near);
+      diff = Math.round((gap / Math.max(1, near, kcal)) * 100);
+      if (gap / Math.max(1, Math.max(near, kcal)) >= 0.25 && gap >= 25) issues.push({ code: "atwater", keys: ["kcal", "carbo", "pro", "fat"], text: T("표기 열량 {k}kcal ↔ 이론 열량 {a}kcal ({d}% 차이)", { k: Math.round(kcal), a: Math.round(theory + alc), d: diff }) });
+    }
+    if (g("sugar") != null && carbo != null && g("sugar") > carbo + 0.5) issues.push({ code: "sugar", keys: ["sugar", "carbo"], text: T("당류 {a}g이 탄수화물 {b}g보다 많음", { a: g("sugar"), b: carbo }) });
+    if (g("sat_fat") != null && fat != null && g("sat_fat") > fat + 0.5) issues.push({ code: "sat", keys: ["sat_fat", "fat"], text: T("포화지방 {a}g이 지방 {b}g보다 많음", { a: g("sat_fat"), b: fat }) });
+    if (g("trans") != null && fat != null && g("trans") > fat + 0.5) issues.push({ code: "trans", keys: ["trans", "fat"], text: T("트랜스지방 {a}g이 지방 {b}g보다 많음", { a: g("trans"), b: fat }) });
+    if (weight && (carbo || 0) + (pro || 0) + (fat || 0) > weight * 1.05 + 1) issues.push({ code: "mass", keys: ["weight", "carbo", "pro", "fat"], text: T("탄수화물·단백질·지방의 합이 내용량 {w}g보다 많음", { w: weight }) });
+    if (weight && kcal != null && kcal > weight * 9.3 + 5) issues.push({ code: "dense", keys: ["kcal", "weight"], text: T("열량이 내용량에 비해 불가능하게 큼") });
+    if (weight && g("na") != null && g("na") > weight * 400) issues.push({ code: "na", keys: ["na", "weight"], text: T("나트륨이 내용량에 비해 불가능하게 큼") });
+    return { issues, theory: theory == null ? null : Math.round(theory + alc), diff, ok: !issues.length && theory != null && kcal != null };
   }
 
   /* ---------- 오차 자가 학습 ----------
@@ -932,5 +1246,5 @@
     return Object.keys(learned.aliases || {}).length + suf + Object.keys(learned.decimal || {}).length;
   }
 
-  window.RamenSources = { barcodeVariants, ocrReady, warmOCR: (lang) => getWorker(null, lang).catch(() => null), lookupOFF, searchOFFCategory, searchOFFText, lookupItemByBarcode, worldPage, ownCountry, diag, offToDraft, recognize, parseNutrition, normalize, loadTesseract, learnFromCorrection, learnedCount, emptyLearned, listRules, forgetRule, mergeLearned };
+  window.RamenSources = { recognizeTable, parseNutritionMulti, checkNutrition, barcodeVariants, ocrReady, warmOCR: (lang) => getWorker(null, lang).catch(() => null), lookupOFF, searchOFFCategory, searchOFFText, lookupItemByBarcode, worldPage, ownCountry, diag, offToDraft, recognize, parseNutrition, normalize, loadTesseract, learnFromCorrection, learnedCount, emptyLearned, listRules, forgetRule, mergeLearned };
 })();

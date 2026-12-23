@@ -624,3 +624,37 @@ Object.assign(window.RAMEN_EN = window.RAMEN_EN || {}, {
 });
 
 Object.assign(window.RAMEN_EN = window.RAMEN_EN || {}, { "앱 표시": "shown in app" });
+/* v6.0 영양표 자르기 · 자동 검산 · 포장지 대조 */
+Object.assign(window.RAMEN_EN = window.RAMEN_EN || {}, {
+  "내 기기 검증 완료": "Verified on this device",
+  "내 기기 검증 완료 · 외부 데이터가 덮어쓰지 않음": "Verified on this device · external data never overwrites it",
+  "내 기기 검증 완료로 저장했습니다": "Saved as verified on this device",
+  "내 기기 검증 완료 · OCR 보정 {n}건 학습": "Verified on this device · learned {n} OCR fixes",
+  "수치 오차 의심": "Values look off",
+  "수치 오차 의심 (포장지 확인 필요)": "Values look off (check the package)",
+  "수치 오차 의심 · 포장지와 같다면 저장을 한 번 더 누르세요": "Values look off · if they match the package, tap save again",
+  "검산 통과 · 이론 열량 {a}kcal (차이 {d}%)": "Check passed · calculated {a} kcal ({d}% apart)",
+  "표기 열량 {k}kcal ↔ 이론 열량 {a}kcal ({d}% 차이)": "Label {k} kcal ↔ calculated {a} kcal ({d}% apart)",
+  "당류 {a}g이 탄수화물 {b}g보다 많음": "Sugars {a} g exceed carbs {b} g",
+  "포화지방 {a}g이 지방 {b}g보다 많음": "Saturated fat {a} g exceeds fat {b} g",
+  "트랜스지방 {a}g이 지방 {b}g보다 많음": "Trans fat {a} g exceeds fat {b} g",
+  "탄수화물·단백질·지방의 합이 내용량 {w}g보다 많음": "Carbs, protein and fat add up to more than the {w} g contents",
+  "열량이 내용량에 비해 불가능하게 큼": "Calories are impossibly high for the contents",
+  "나트륨이 내용량에 비해 불가능하게 큼": "Sodium is impossibly high for the contents",
+  "포장지 사진으로 보정": "Correct with package photo",
+  "숫자 직접 수정": "Edit numbers",
+  "100g 기준": "Per 100 g",
+  "총내용량(1봉·1캔) {g}g": "Whole pack {g} g",
+  "총내용량(1봉·1캔) {g}g 기준": "Whole pack {g} g",
+  "포장지": "Package", "차이": "Difference", "일치": "Match", "내장 DB": "Built-in DB",
+  "포장지 ↔ {db} 대조": "Package ↔ {db}",
+  "{n}개 다름": "{n} differ",
+  "저장하면 포장지 값이 이 바코드의 최우선 값이 됩니다.": "Once saved, the package values take priority for this barcode.",
+  "영양성분표에 네모를 맞춰 주세요": "Fit the box to the nutrition table",
+  "표만 잘라 읽으면 훨씬 정확합니다. 제품명이나 바코드 사진이면 전체 인식을 누르세요.": "Reading just the table is far more accurate. For a product name or barcode photo, use the whole image.",
+  "찍은 사진": "Your photo", "자를 영역 · 끌어서 옮기기": "Crop area · drag to move",
+  "이 영역 인식": "Read this area", "전체 인식": "Read whole image",
+  "영양표 인식": "Table reading", "잘라 낸 영양성분표": "Cropped nutrition table",
+  "고대비": "High contrast", "한글 전용": "Korean only",
+  "숫자를 거의 못 읽음 · 네모를 표에 더 바짝 맞추거나 밝은 곳에서 다시 찍어 주세요": "Few numbers read · fit the box tighter to the table or retake in better light",
+});
