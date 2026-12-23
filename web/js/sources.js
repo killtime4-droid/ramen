@@ -25,14 +25,36 @@
   const isEn = () => window.I18N && window.I18N.lang === "en";
 
   const Cat = () => window.RamenCategories;
+  // UPC-A(12자리) ↔ EAN-13(앞에 0 하나): 같은 상품이 자릿수 차이로 빠지지 않게 가능한 표기를 모두 돌려준다(13자리를 먼저).
+  function barcodeVariants(code) {
+    const c = String(code || "").replace(/\D/g, "");
+    const out = [], add = (x) => { if (x && !out.includes(x)) out.push(x); };
+    if (!c) return out;
+    if (c.length === 12) { add("0" + c); add(c); }
+    else if (c.length === 13) { add(c); if (c[0] === "0") add(c.slice(1)); }
+    else if (c.length === 14 && c[0] === "0") { add(c.slice(1)); add(c); }
+    else add(c);
+    return out;
+  }
   async function lookupOFF(code) {
-    // 오프라인이면 캐시에서, 온라인이어도 네트워크가 실패하면 캐시로 되돌린다.
-    const cached = Cat() ? await Cat().cacheGet(code) : null;
-    if (cached && typeof navigator !== "undefined" && navigator.onLine === false) return Object.assign({}, cached, { found: true, cached: true });
-    try { return await lookupOFFNet(code); } catch (error) {
-      if (cached) return Object.assign({}, cached, { found: true, cached: true });
-      throw error;
+    // 오프라인이면 캐시에서, 온라인이어도 네트워크가 실패하면 캐시로 되돌린다. 자릿수 표기(12/13)가 달라도 모두 찾아본다.
+    const vars = barcodeVariants(code);
+    let cached = null;
+    if (Cat()) for (const v of vars) { cached = await Cat().cacheGet(v); if (cached) break; }
+    if (cached && typeof navigator !== "undefined" && navigator.onLine === false) return Object.assign({}, cached, { found: true, cached: true, via: { code: vars[0], status: "cache" } });
+    let lastErr = null, status = 0;
+    for (const v of vars) {
+      try {
+        const r = await lookupOFFNet(v);
+        status = r.status || status;
+        if (r.found) return Object.assign(r, { via: { code: v, status: r.status } });
+      } catch (error) { lastErr = error; }
     }
+    if (lastErr) {
+      if (cached) return Object.assign({}, cached, { found: true, cached: true, via: { code: vars[0], status: "cache" } });
+      throw lastErr;
+    }
+    return { found: false, via: { code: vars[0], status: status || 404 } };
   }
   async function lookupOFFNet(code) {
     const url = `https://world.openfoodfacts.org/api/v2/product/${encodeURIComponent(code)}.json?fields=${OFF_FIELDS}`;
@@ -41,14 +63,20 @@
     let res;
     try {
       res = await fetch(url, { signal: controller.signal });
+    } catch (e) {
+      const err = new Error(e && e.name === "AbortError" ? T("시간 초과 (8초)") : T("연결 실패 (인터넷 확인)"));
+      err.status = 0;
+      logReq({ url, status: 0, err: err.message, want: "바코드", country: "" });
+      throw err;
     } finally {
       clearTimeout(timer);
     }
-    if (res.status === 404) return { found: false };
-    if (!res.ok) throw new Error(T("오픈푸드DB 응답 {s}", { s: res.status }));
+    if (res.status === 404) { logReq({ url, status: 404, raw: 0, kept: 0, want: "바코드", country: "" }); return { found: false, status: 404 }; }
+    if (!res.ok) { const err = new Error(`HTTP ${res.status}`); err.status = res.status; logReq({ url, status: res.status, err: err.message, want: "바코드", country: "" }); throw err; }
     const data = await res.json();
-    if (data.status !== 1 || !data.product) return { found: false };
-    const out = { found: true, ...offToDraft(data.product) };
+    logReq({ url, status: res.status, raw: data.product ? 1 : 0, kept: data.status === 1 ? 1 : 0, want: "바코드", country: "" });
+    if (data.status !== 1 || !data.product) return { found: false, status: res.status };
+    const out = { found: true, status: res.status, ...offToDraft(data.product) };
     if (Cat()) Cat().cachePut(code, out);   // 다음엔 오프라인에서도 바로 열리게 기기 IndexedDB 에 보관
     return out;
   }
@@ -238,10 +266,24 @@
       return toMg ? Math.round(value * 1000) : round1(value);
     };
     let kcal = pick("energy-kcal", false);
-    if (kcal == null) {
-      const kj = pick("energy", false);
+    if (kcal == null) {   // kcal 이 없으면 kJ(energy_100g 는 kJ) ÷ 4.184
+      const kj = pick("energy", false) != null ? pick("energy", false) : pick("energy-kj", false);
       if (kj != null) kcal = Math.round(kj / 4.184);
     }
+    // 원본 기준(100g당) 값: 포장 환산 전 숫자를 그대로 남겨 화면에서 환산값과 대조한다. 단위 규칙은 위와 같다(나트륨 g→mg ×1000, 소금 g→나트륨 mg ×400, kJ÷4.184).
+    const raw100 = (key, toMg) => {
+      const a = n[`${key}_100g`] != null ? n[`${key}_100g`] : (p.nutrition_data_per === "100g" ? n[key] : undefined);
+      let v = null;
+      if (a != null) v = Number(a);
+      else if (n[`${key}_serving`] != null && serving) v = Number(n[`${key}_serving`]) * 100 / serving;
+      if (v == null || !Number.isFinite(v)) return null;
+      return toMg ? Math.round(v * 1000) : round1(v);
+    };
+    let k100 = raw100("energy-kcal", false);
+    if (k100 == null) { const kj = raw100("energy", false) != null ? raw100("energy", false) : raw100("energy-kj", false); if (kj != null) k100 = Math.round(kj / 4.184); }
+    let na100 = raw100("sodium", true);
+    if (na100 == null) { const salt = raw100("salt", true); if (salt != null) na100 = Math.round(salt / 2.5); }
+    const n100 = { kcal: k100 == null ? null : Math.round(k100), na: na100, carbo: raw100("carbohydrates"), sugar: raw100("sugars"), fat: raw100("fat"), sat_fat: raw100("saturated-fat"), pro: raw100("proteins") };
     let na = pick("sodium", true);
     if (na == null) {
       const salt = pick("salt", true);
@@ -263,7 +305,7 @@
     const warn = warns.length ? T("확인 필요 · {w} · 포장의 영양정보와 비교해 주세요", { w: warns.join(", ") }) : "";
     const basis = !hasNumbers ? (!weight && (n["energy-kcal_100g"] != null || n["sodium_100g"] != null) ? T("총 무게를 몰라 환산하지 못함") : T("영양성분이 등록되어 있지 않음"))
       : weight ? T("100g당 값을 내용량 {g}g으로 환산", { g: weight })
-      : assumed ? T("내용량 정보가 없어 100g당 값 그대로")
+      : assumed ? (quantity > 0 ? T("1회 제공량 정보가 없어 100g당 값 그대로 (총내용량 {g}g)", { g: Math.round(quantity) }) : T("내용량 정보가 없어 100g당 값 그대로"))
       : T("기준 무게를 몰라 100g/1회 값 그대로");
     // 제품 사진(앞면): 작은 것 우선, 없으면 큰 것. https 만 쓴다.
     // 카테고리(과자·죽·캔·주류·라면): OFF 분류 태그 + 제품명 키워드. 주류는 도수·용량도 함께 가져온다.
@@ -275,7 +317,7 @@
       basis,
       warn,
       draft: {
-        name, brand, image, cat, cats,
+        name, brand, image, cat, cats, n100, pack_g: quantity || null, serving_g: serving || null,
         lmt: Number(p.last_modified_t) || null,   // 오픈푸드DB 원본의 최종 수정 시각(초) — 증분 동기화·'최종 수정일' 표시에 쓴다
         complete: [nutrition.kcal, nutrition.na, nutrition.sugar, nutrition.fat, nutrition.pro].filter((v) => v != null).length,   // 필수 영양성분 5개 중 채워진 수
         caffeine: n.caffeine_100g != null && weight ? Math.round(Number(n.caffeine_100g) * weight * 10) : null,
@@ -315,24 +357,32 @@
     progressCb = onProgress || null;
     const langs = ["kor", "eng"].concat(extra && !["kor", "eng"].includes(extra) ? [extra] : []);
     const key = langs.join("+");
-    if (workers[key]) return workers[key];
-    const Tess = await loadTesseract();   // (T 는 번역 함수라서 이름을 겹치지 않게 한다)
-    const made = await Tess.createWorker(langs, 1, {
-      logger: (m) => {
-        if (!progressCb || !m) return;
-        if (m.status === "recognizing text") progressCb(`${progressTag}${T("글자 읽는 중 {p}%", { p: Math.round((m.progress || 0) * 100) })}`);
-        else if (/loading|download/i.test(m.status || "")) progressCb(T("인식 데이터 준비 {p}% (최초 1회)", { p: Math.round((m.progress || 0) * 100) }));
-      },
-    });
-    workers[key] = made;
-    return made;
+    if (workers[key]) return workers[key];   // 만드는 중인 약속도 그대로 재사용한다(시간 초과 뒤 다시 시도해도 처음부터 받지 않음)
+    workers[key] = (async () => {
+      const Tess = await loadTesseract();   // (T 는 번역 함수라서 이름을 겹치지 않게 한다)
+      try {
+        return await Tess.createWorker(langs, 1, {
+          logger: (m) => {
+            if (!progressCb || !m) return;
+            if (m.status === "recognizing text") progressCb(`${progressTag}${T("글자 인식 중 {p}%", { p: Math.round((m.progress || 0) * 100) })}`);
+            else if (/loading|download/i.test(m.status || "")) progressCb(T("인식 데이터 준비 {p}% (최초 1회)", { p: Math.round((m.progress || 0) * 100) }));
+          },
+        });
+      } catch (e) {
+        throw new Error(`${T("글자 인식 엔진을 시작하지 못했습니다")}: ${(e && (e.message || e)) || ""}`);
+      }
+    })().catch((e) => { delete workers[key]; throw e; });
+    return workers[key];
   }
+  // 글자 인식 엔진이 이미 준비됐는지(처음이면 스크립트·언어 데이터를 내려받아야 하므로 시간 제한을 넉넉히 준다)
+  const ocrReadyKeys = {};
+  function ocrReady(extra) { return !!ocrReadyKeys[["kor", "eng"].concat(extra && !["kor", "eng"].includes(extra) ? [extra] : []).join("+")]; }
 
   // 흑백·대비를 올리고 긴 변을 약 2000px로 맞춘다. 작은 표 글씨가 잘 읽힌다.
   function prepare(img) {
     const w = img.naturalWidth || img.videoWidth || img.width;
     const h = img.naturalHeight || img.videoHeight || img.height;
-    const scale = Math.min(2.5, 2000 / Math.max(w, h));
+    const scale = Math.min(2.5, 1200 / w, 2000 / h);   // 가로 최대 1200px(고해상도 사진에서 멈추거나 빈 글자가 나오는 것 방지), 작은 사진은 최대 2.5배까지 키움
     const canvas = document.createElement("canvas");
     canvas.width = Math.round(w * scale);
     canvas.height = Math.round(h * scale);
@@ -429,6 +479,7 @@
     const maxPasses = Math.max(1, opts.maxPasses || 4);                 // 재시도 상한(기본 전체)
     const deadline = opts.deadline ? performance.now() + opts.deadline : Infinity;   // 이 시각 이후엔 재시도를 시작하지 않는다
     const w = await getWorker(onProgress, opts.lang);
+    ocrReadyKeys[["kor", "eng"].concat(opts.lang && !["kor", "eng"].includes(opts.lang) ? [opts.lang] : []).join("+")] = true;
     const base = prepare(img);
     const angle = estimateSkew(base);
     const width = base.width;
@@ -468,8 +519,18 @@
   }
 
   /* ---------- 영양성분표 정규식 파싱 ---------- */
+  // 영어·일본어·중국어 영양표의 항목 이름을 한국어 이름으로 바꿔서 같은 규칙으로 읽는다(순서 중요: 포화·트랜스·총 지방을 먼저).
+  const LABEL_MAP = [
+    [/saturated\s*fat(?:ty acids)?/gi, "포화지방"], [/trans\s*fat(?:ty acids)?/gi, "트랜스지방"], [/(?:total\s*)?\bfat\b/gi, "지방"],
+    [/total\s*carbohydrates?|carbohydrates?|carbs?\b/gi, "탄수화물"], [/sugars?\b/gi, "당류"], [/\bsodium\b/gi, "나트륨"], [/\bproteins?\b/gi, "단백질"],
+    [/\bcholesterol\b/gi, "콜레스테롤"], [/dietary\s*fib(?:er|re)|\bfib(?:er|re)\b/gi, "식이섬유"], [/\b(?:calories|energy)\b/gi, "열량"],
+    [/ナトリウム/g, "나트륨"], [/炭水化物/g, "탄수화물"], [/たんぱく質|タンパク質/g, "단백질"], [/脂質/g, "지방"], [/糖質/g, "당류"], [/エネルギー/g, "열량"],
+    [/碳水化合物/g, "탄수화물"], [/蛋白质/g, "단백질"], [/脂肪/g, "지방"], [/能量/g, "열량"], [/钠/g, "나트륨"],
+  ];
   function normalize(text) {
-    return String(text || "")
+    let src = String(text || "");
+    for (const [re, ko] of LABEL_MAP) src = src.replace(re, ko);
+    return src
       .replace(/[！-～]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0))
       .replace(/([가-힣])[ \t]+(?=[가-힣])/g, "$1")          // '나 트 륨' → '나트륨'
       .replace(/(\d)[ \t]*[,.][ \t]*(\d{3})(?!\d)/g, "$1,$2")  // '1. 790' → '1,790'
@@ -646,6 +707,13 @@
     // '1일 기준치 2,000kcal' 같은 안내 문구는 건너뛴다.
     const kcals = [...t.matchAll(/(\d[\d,]*)\s*kcal/gi)].map((m) => Number(m[1].replace(/,/g, ""))).filter((n) => n > 0 && n <= 1500);
     out.kcal = kcals.length ? kcals[0] : readLine(t, "kcal", /열량/, ctx);
+    // 'kcal'이 '13!'처럼 읽혀 숫자 뒤에 찌꺼기가 붙은 경우('50513!' → 505): 정상 범위가 될 때까지 뒤 1~3자리를 떼어 본다.
+    if (out.kcal == null || out.kcal > 1500) {
+      const rk = /열량[^\d\n]{0,4}(\d{4,6})/.exec(t);
+      if (rk) for (let d = 1; d <= 3; d += 1) { const v = Number(rk[1].slice(0, rk[1].length - d)); if (v >= 30 && v <= 1500) { out.kcal = v; ctx.applied.push(`kcal ${rk[1]}→${v}`); break; } }
+    }
+    // 내용량 뒤의 'g'가 8·9로 읽힌 경우('1208' → 120)
+    if (weight != null && weight >= 1000 && /[89]$/.test(String(weight)) && weight < 5000) { ctx.applied.push(`내용량 ${weight}→${Math.floor(weight / 10)}`); weight = Math.floor(weight / 10); }
     for (const key of Object.keys(KEYS)) out[key] = readLine(t, key, null, ctx);
     // 항목 이름이 망가져도('나트륨' → 'LIEE') 'mg'와 %가 기준치에 맞으면 나트륨·콜레스테롤로 본다.
     for (const line of t.split("\n")) {
@@ -864,5 +932,5 @@
     return Object.keys(learned.aliases || {}).length + suf + Object.keys(learned.decimal || {}).length;
   }
 
-  window.RamenSources = { lookupOFF, searchOFFCategory, searchOFFText, lookupItemByBarcode, worldPage, ownCountry, diag, offToDraft, recognize, parseNutrition, normalize, loadTesseract, learnFromCorrection, learnedCount, emptyLearned, listRules, forgetRule, mergeLearned };
+  window.RamenSources = { barcodeVariants, ocrReady, warmOCR: (lang) => getWorker(null, lang).catch(() => null), lookupOFF, searchOFFCategory, searchOFFText, lookupItemByBarcode, worldPage, ownCountry, diag, offToDraft, recognize, parseNutrition, normalize, loadTesseract, learnFromCorrection, learnedCount, emptyLearned, listRules, forgetRule, mergeLearned };
 })();

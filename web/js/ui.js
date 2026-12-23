@@ -70,6 +70,8 @@
 
   /* ---------- 가운데 + : 빠른 실행 시트 ---------- */
   function openSheet() {
+    // 이미 스캔 화면이면 시트의 '카메라 촬영·앨범'이 화면 버튼과 똑같이 겹치므로, 시트 없이 바로 바코드 스캔을 시작한다.
+    if (H.isCamera && H.isCamera()) { closeAll(); H.quick("scan"); return; }
     const ok = H.cameraOk();
     const node = mountOv("qs", `
       <div class="ov-bg" data-ov-close></div>

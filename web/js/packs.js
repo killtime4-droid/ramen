@@ -39,9 +39,11 @@
     if (seen.has(name)) return null;
     seen.add(name);
     const image = typeof r.image === "string" && /^https:\/\//.test(r.image) ? r.image : "";
+    const n100 = { kcal: kcal == null ? null : Math.round(kcal), na: na == null ? null : Math.round(na), carbo: r1(num(r.carbs_g)), sugar: r1(sugar), fat: r1(fat), sat_fat: r1(num(r.sat_fat_g)), pro: r1(pro) };
     const nut = { weight: known ? Math.round(w) : 100, kcal: sc(kcal, true), na: sc(na, true), carbo: sc(num(r.carbs_g)), sugar: sc(sugar), fat: sc(fat), sat_fat: sc(num(r.sat_fat_g)), pro: sc(pro) };
     return Object.assign({
       name, brand: String(r.brand || "").split(",")[0].trim(), image, cat: group, cats: [],
+      n100, pack_g: known ? Math.round(w) : null, serving_g: null,
       lmt: num(r.updated_at), complete: [nut.kcal, nut.na, nut.sugar, nut.fat, nut.pro].filter((v) => v != null).length,
       serving: null, form: /컵|사발|cup|bowl/i.test(name) ? "컵라면" : "봉지라면", ingredients: "", allergy: [], abv: null, vol: null, caffeine: null,
     }, nut, { country: ko, source: "off", barcode: String(r.barcode || "").replace(/\D/g, ""), fetched: true, pack: true, saved_at: new Date().toISOString(),

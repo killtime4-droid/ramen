@@ -18,9 +18,9 @@ const STORE = {
   aiUse: "ramen-ai-use",       // { day, count } 이 휴대폰의 하루 AI 호출 수
 };
 // 앱 버전: version.json 과 다르면 묵은 캐시를 버리고 새로 받는다. 배포할 때 version.json·sw.js 와 같이 올린다.
-const APP_VERSION = "2027.01.17-gen29";
+const APP_VERSION = "2027.01.19-gen31";
 // sw.js 의 CACHE 번호와 같게 올린다. 드로어 하단에 v4.0 처럼 보인다.
-const CACHE_NO = 57;
+const CACHE_NO = 59;
 const CFG = window.RAMEN_CONFIG || {};
 // 기기 지역: 첫 실행에서만 감지해 저장하고, 국가별 1일 나트륨 기준을 엔진에 연결한다(사용자가 바꾼 값이 항상 우선).
 const Region = window.RamenRegion || null;
@@ -1409,6 +1409,7 @@ function renderDetail() {
     ${accTips}
     ${accAlt}
     ${accReview}
+    ${basisBlock(src)}
     ${srcInfoHtml(src)}
     <h3>${t("기록")}</h3>
     <div class="chips meals" id="meals">
@@ -1827,6 +1828,7 @@ async function startCamera() {
   state.fail = null;
   state.cands = null;
   state.photoFor = null;
+  state.scan = null;
   try {
     cam.stream = await navigator.mediaDevices.getUserMedia({
       video: { facingMode: { ideal: "environment" }, width: { ideal: 1920 }, height: { ideal: 1080 } },
@@ -1900,9 +1902,79 @@ function scanFrame() {
   }
 }
 
+/* ---------- 바코드: 읽힌 숫자·찾은 곳 표시 / 12·13자리 정규화 ---------- */
+const bcKey = (c) => String(c || "").replace(/\D/g, "").replace(/^0+/, "");   // UPC-A(12)와 EAN-13(앞에 0)을 같은 키로
+let bcIdx = null, bcRef = null;
+function barcodeIndex() {
+  if (bcRef !== state.items) {
+    bcRef = state.items; bcIdx = new Map();
+    const rank = (i) => (i.pack ? 1 : i.fetched ? 0 : 2);   // 내 등록·내장 > 데이터 팩 > 실시간 조회 저장본
+    for (const it of state.items) { const k = bcKey(it.barcode); if (k && (!bcIdx.has(k) || rank(it) > rank(bcIdx.get(k)))) bcIdx.set(k, it); }
+  }
+  return bcIdx;
+}
+// 로컬에서 바코드 찾기: ① 연결표(내 연결·내장) ② 항목의 바코드(내장·내 DB·foods_*.json·실시간 조회 저장본). 12/13자리 표기 차이는 무시한다.
+function resolveLocalBarcode(code) {
+  const S = window.RamenSources, vars = S && S.barcodeVariants ? S.barcodeVariants(code) : [String(code)];
+  const links = barcodeLinks();
+  for (const v of vars) { const name = links[v]; const it = name && findItem(name); if (it) return { item: it, from: "로컬 DB" }; }
+  const hit = barcodeIndex().get(bcKey(code));
+  if (!hit) return null;
+  const P = window.RamenPacks;
+  return { item: hit, from: hit.pack ? `foods_${(P && P.FILE[hit.country]) || "xx"}.json` : hit.fetched ? "실시간 Open Food Facts (저장본)" : "로컬 DB" };
+}
+function scanInfoHtml() {
+  const s = state.scan;
+  if (!s || !s.code) return "";
+  const from = s.from === "없음" ? t("없음") : s.from === "조회 중" ? t("조회 중…") : s.from === "오류" ? t("조회 실패") : t(s.from);
+  return `<div class="scaninfo" role="status" style="margin:0 0 8px;padding:8px 10px;border:1px solid var(--line);border-radius:8px;font-size:12.5px;line-height:1.5;word-break:break-all">
+    ${t("읽힌 바코드")} <b style="font-weight:600;letter-spacing:.3px">${esc(s.code)}</b>${s.via && s.via !== s.code ? ` <span style="opacity:.7">(${esc(s.via)})</span>` : ""}<br>
+    ${t("찾은 곳")} <b style="font-weight:600">${esc(from)}</b>${s.err ? `<br><span style="color:var(--bad,#c0392b)">${esc(s.err)}</span>` : ""}</div>`;
+}
+function setScan(code, from, extra) {
+  state.scan = Object.assign({ code, from }, extra || {});
+  const node = $("scaninfo"); if (node) node.innerHTML = scanInfoHtml();
+}
+/* ---------- 영양성분 기준 비교: 원본 100g ↔ 총내용량 ↔ 1회 ↔ 앱 환산 ---------- */
+function basisBlock(it) {
+  const n = it && it.n100;
+  if (!n || !Object.values(n).some((v) => v != null)) return "";
+  const opts = [];
+  const add = (g, label, app) => {
+    g = Number(g);
+    if (!(g > 0)) return;
+    const ex = opts.find((o) => Math.abs(o.g - g) < 0.5);
+    if (ex) { if (app) ex.label += ` · ${t("앱 표시")}`; ex.app = ex.app || app; } else opts.push({ g, label, app: !!app });
+  };
+  add(100, t("원본 100g"));
+  add(it.pack_g, t("총내용량 {g}g", { g: Math.round(it.pack_g || 0) }));
+  add(it.serving_g, t("1회 {g}g", { g: Math.round(it.serving_g || 0) }));
+  add(it.weight, t("앱 환산 {g}g", { g: Math.round(it.weight || 0) }), true);
+  const def = (opts.find((o) => o.app) || opts[0]);
+  const rows = [["kcal", "열량", "kcal", 0], ["na", "나트륨", "mg", 0], ["carbo", "탄수화물", "g", 1], ["sugar", "당류", "g", 1], ["fat", "지방", "g", 1], ["pro", "단백질", "g", 1]];
+  const fmt = (v, d) => (v == null ? "-" : (d ? Math.round(v * 10) / 10 : Math.round(v)).toLocaleString("en-US"));
+  const tabs = opts.map((o, i) => `<table class="bsw-t" data-bsw-t="${i}" ${o === def ? "" : "hidden"} style="width:100%;border-collapse:collapse;font-size:12.5px">${rows.map(([k, label, unit, d]) => `<tr><td style="padding:3px 0;opacity:.75">${t(label)}</td><td style="text-align:right;padding:3px 0">${fmt(n[k] == null ? null : n[k] * o.g / 100, d)} ${unit}</td></tr>`).join("")}</table>`).join("");
+  return `<div class="bsw" style="margin:10px 0;padding:8px 10px;border:1px solid var(--line);border-radius:8px">
+    <div style="font-size:12.5px;margin-bottom:6px">${t("영양성분 기준 비교")}</div>
+    <div class="qchips" style="flex-wrap:wrap;padding:0">${opts.map((o, i) => `<button type="button" data-bsw="${i}" class="${o === def ? "on" : ""}" aria-pressed="${o === def}">${esc(o.label)}</button>`).join("")}</div>
+    ${tabs}
+    <div style="font-size:11.5px;opacity:.65;margin-top:4px">${t("포장지의 '100g당' 또는 '1회 제공량' 표시와 맞는 줄을 비교해 보세요.")}</div></div>`;
+}
+document.addEventListener("click", (e) => {
+  const b = e.target.closest && e.target.closest("[data-bsw]");
+  if (!b) return;
+  const box = b.closest(".bsw");
+  if (!box) return;
+  box.querySelectorAll("[data-bsw]").forEach((x) => { x.classList.toggle("on", x === b); x.setAttribute("aria-pressed", String(x === b)); });
+  box.querySelectorAll("[data-bsw-t]").forEach((x) => { x.hidden = x.dataset.bswT !== b.dataset.bsw; });
+});
+function offErrText(error) { return error && error.status ? `HTTP ${error.status}` : String((error && error.message) || error || ""); }
+
 /* 바코드 순서: 이 휴대폰 DB → Open Food Facts(무료) → 성분표 사진 OCR(무료, 기기 안) → AI 서버리스 보조(없는 것만) */
 async function handleBarcode(code, snap) {
-  const name = barcodeLinks()[code];
+  const local = resolveLocalBarcode(code);
+  const name = local && local.item.name;
+  setScan(code, local ? local.from : "조회 중");
   diagLog(t("바코드 {code} 판독", { code }));
   diagLog(name && findItem(name) ? t("1순위 로컬 DB: 있음 → {name}", { name }) : t("1순위 로컬 DB: 미등록"));
   setPipe(name && findItem(name)
@@ -1910,6 +1982,7 @@ async function handleBarcode(code, snap) {
     : { barcode: "ok", local: "miss", off: "run", note: code }, true);
   if (name && findItem(name)) {
     if (navigator.vibrate) navigator.vibrate(60);
+    toast(`${code} · ${t(local.from)}`);   // 상세 화면으로 바로 넘어가므로, 읽힌 숫자와 찾은 곳을 알림으로 남긴다
     openKnownProduct(name, { source: "barcode", barcode: code }, snap);   // 사진 미등록 제품이면 대표 이미지 등록을 한 번 묻는다
     return;
   }
@@ -1923,6 +1996,7 @@ async function handleBarcode(code, snap) {
   let note = "";
   try {
     off = await window.RamenSources.lookupOFF(code);
+    setScan(code, off.found ? "실시간 Open Food Facts" : "없음", { via: off.via && off.via.code, err: off.found ? "" : `Open Food Facts · HTTP ${(off.via && off.via.status) || 404} (${t("미등록")})` });
     if (!off.found) note = t("오픈푸드DB 미등록");
     if (!(off.found && off.hasNumbers) && window.RamenGenesis) window.RamenGenesis.miss("barcode", code, code);   // DB 확장 제안 후보
     setPipe({ off: off.found && off.hasNumbers ? "ok" : "miss", note: off.found && off.hasNumbers ? code : `${code} · ${t("성분표 촬영 필요")}` });
@@ -1930,13 +2004,21 @@ async function handleBarcode(code, snap) {
       : off.hasNumbers ? t("2순위 오픈푸드DB: 찾음 ({basis})", { basis: off.basis })
       : t("2순위 오픈푸드DB: 제품만 있고 영양성분 없음 → 3순위 성분표 사진으로"));
   } catch (error) {
-    note = t("오프라인 · 오픈푸드DB 조회 실패");
-    setPipe({ off: "fail", note: `${code} · ${t("오프라인")}` });
+    note = `${t("오픈푸드DB 조회 실패")}: ${offErrText(error)}`;
+    setScan(code, "오류", { err: `Open Food Facts · ${offErrText(error)}` });
+    setPipe({ off: "fail", note: `${code} · ${offErrText(error)}` });
     diagLog(t("2순위 오픈푸드DB: 연결 실패 ({e})", { e: error.message || error.name }));
   }
   if (state.view !== "camera") return;
   if (off && off.found && off.hasNumbers) {
-    openReview(off.draft, { source: "off", barcode: code, basis: off.basis });
+    // 같은 브랜드·무게의 국내 검증 제품이 있으면 해외판(수출용) 값 대신 먼저 보여 준다(사진 경로와 같은 규칙: 신라면 바코드가 해외판 나트륨으로 나오던 원인).
+    const alts = krAlternatives(off.draft.name, off.draft.brand, off.draft.weight, off.draft.form, originCountry("", code));
+    if (alts.length) {
+      setPipe({ local: "ok", note: "국내판 후보 찾음" });
+      showCandidates(alts, { img: snap, code, pendingBarcode: null, base: null, parsed: null, ocrText: "", ocrError: "", ocrPasses: [], krNote: true, skipKr: true });
+      return;
+    }
+    openReview(off.draft, { source: "off", barcode: code, basis: off.basis, error: off.warn || "" });
     return;
   }
   if (off && off.found) note = `${t("오픈푸드DB")}: ${off.draft.name || t("이름 없음")} · ${t("영양성분 없음")}`;
@@ -2169,7 +2251,8 @@ async function analyzePhoto(file) {
   render();
   try {
     await new Promise((resolve) => setTimeout(resolve, 30));   // 로딩 화면이 먼저 그려지게
-    setPipe({ note: "사진 줄이는 중" });
+    setPipe({ note: "이미지 보정 중" });
+    if (window.RamenSources.warmOCR) window.RamenSources.warmOCR("");   // 글자 인식 엔진·데이터를 미리 받아 둔다(최초 1회)
     const { img, blob } = await prepareImage(file);
     if (blob !== file) setPhotoUrl(URL.createObjectURL(blob));
     await analyzeImage(img, pendingBarcode);
@@ -2181,7 +2264,8 @@ async function analyzePhoto(file) {
 }
 
 /* ---------- 앞면 사진: 로컬 DB 후보 ---------- */
-const OCR_LIMIT_MS = 12000;   // OCR 전체 상한
+const OCR_LIMIT_MS = 15000;   // 인식 엔진이 준비된 뒤의 OCR 전체 상한
+const OCR_FIRST_MS = 75000;   // 처음 한 번은 엔진·언어 데이터를 내려받으므로(느린 망에서 수십 초) 넉넉히 기다린다
 const NA_OK = [100, 4500];    // 라면 1개 나트륨(mg) 정상 범위
 const FUZZY_OK = 0.55;
 const FUZZY_LOW = 0.4;    // 이 이상 FUZZY_OK 미만이면 "확신 낮음" 후보 카드(2~3개)와 재촬영·검색 안내를 보여 준다   // 이 일치도 이상이면 외부 조회 전에 후보 카드를 먼저 보여 준다
@@ -2285,14 +2369,16 @@ async function analyzeImage(img, pendingBarcode) {
     diagLog(`${t("사진 바코드")}: ${t(photoInfo.reason || "판독 안 함")}`);
     if (photoInfo.passes) diagLog(`${t("바코드 전처리")}: ${window.RamenEnhance.summary(photoInfo.passes)}`);
   }
+  const localHit = code ? resolveLocalBarcode(code) : null;
+  if (code && !pendingBarcode) setScan(code, localHit ? localHit.from : "조회 중");
   const cached = aiCacheGet(aiKeys(code, img));
-  if (cached && !(code && barcodeLinks()[code])) {
+  if (cached && !localHit) {
     setPipe({ barcode: code ? "ok" : "miss", ocr: "skip", local: "ok", off: "skip", ai: "skip", note: "AI 캐시" });
     diagLog(t("AI 캐시: {name} (API 호출 없음)", { name: cached }));
     openKnownProduct(cached, { source: "barcode", barcode: code }, img);
     return;
   }
-  const linked = code && barcodeLinks()[code];
+  const linked = localHit ? localHit.item.name : "";
   if (linked && findItem(linked) && findItem(linked).source === "off" && !pendingBarcode) {
     const li = findItem(linked);
     const alts = krAlternatives(li.name, li.brand, li.weight, li.form, originCountry("", code)).filter((h) => h.name !== linked);
@@ -2300,12 +2386,13 @@ async function analyzeImage(img, pendingBarcode) {
   }
   if (linked && findItem(linked)) {
     setPipe({ barcode: "ok", ocr: "skip", local: "ok", off: "skip", ai: "skip", note: code });
+    toast(`${code} · ${t(localHit ? localHit.from : "로컬 DB")}`);
     openKnownProduct(linked, { source: "barcode", barcode: code }, img);
     return;
   }
   let base = (pendingBarcode && pendingBarcode.draft) || null;
   if (!pendingBarcode) setPipe({ barcode: code ? "ok" : "miss", note: code ? `${code} · ${t("로컬 DB에 없음")}` : "바코드 없음 → 글자 인식" });
-  setPipe({ ocr: "run", note: "글자 인식" });
+  setPipe({ ocr: "run", note: "글자 인식 중" });
   let parsed = null;
   let ocrText = "";
   let ocrError = "";
@@ -2323,7 +2410,7 @@ async function analyzeImage(img, pendingBarcode) {
         maxPasses: 2,        // 처음 1회 + 재시도 최대 1회
         deadline: 8000,      // 8초가 넘으면 재시도를 건너뛴다
       }),
-      new Promise((_, reject) => setTimeout(() => reject(new Error(t("글자 인식이 너무 오래 걸립니다. 네트워크를 확인하거나 직접 입력해 주세요."))), OCR_LIMIT_MS)),
+      new Promise((_, reject) => setTimeout(() => reject(new Error(t("글자 인식이 너무 오래 걸립니다. 네트워크를 확인하거나 직접 입력해 주세요."))), window.RamenSources.ocrReady(ocrExtraLang(code)) ? OCR_LIMIT_MS : OCR_FIRST_MS)),
     ]);
     ocrText = ocr.text;
     ocrPasses = ocr.passes;
@@ -2342,11 +2429,13 @@ async function analyzeImage(img, pendingBarcode) {
   // ② 로컬 DB 퍼지 이름 검색: 외부(OFF·AI) 호출보다 먼저. 맞는 후보가 있으면 "이 제품이 맞나요?" 카드부터 보여 준다.
   let hits = [];
   if (window.RamenFuzzy && ocrText) {
-    setPipe({ local: "run", note: "DB에서 이름 찾는 중" });
+    setPipe({ local: "run", note: "제품/영양성분 매칭 중" });
     try { hits = window.RamenFuzzy.search(state.items, ocrText, { aliases: aliasList(), limit: 6, kr: regionIsKr(), country: originCountry(ocrText, code, true) }); } catch (_) { hits = []; }
     diagLog(`${t("2순위 로컬 DB 이름 검색")}: ${hits.length ? hits.slice(0, 3).map((h) => `${dn(h.item)} ${Math.round(h.score * 100)}%`).join(", ") : t("없음")}`);
   }
-  if (!pendingBarcode && hits.length && hits[0].score >= FUZZY_LOW && pickCands(hits, hits[0].score >= FUZZY_OK ? 0.5 : FUZZY_LOW).length) {
+  // 영양표만 찍어 숫자가 3개 이상 읽혔는데 이름 일치가 약하면(제품명이 안 찍힌 사진), 엉뚱한 후보 카드 대신 읽은 숫자가 채워진 입력 폼으로 바로 간다.
+  const tableOnly = parsed && parsed.found >= 4 && (!hits.length || hits[0].score < 0.75);   // 영양표 숫자(예: 250kcal)가 이름과 우연히 겹친 약한 일치는 무시
+  if (!pendingBarcode && !tableOnly && hits.length && hits[0].score >= FUZZY_LOW && pickCands(hits, hits[0].score >= FUZZY_OK ? 0.5 : FUZZY_LOW).length) {
     setPipe({ local: "ok", off: "skip", ai: "skip", note: "후보 찾음" });
     showCandidates(hits, { img, code, pendingBarcode, base, parsed, ocrText, ocrError, ocrPasses });
     return;
@@ -2358,10 +2447,11 @@ async function analyzeImage(img, pendingBarcode) {
 async function analyzeRest(ctx) {
   const { img, code, pendingBarcode, parsed, ocrText, ocrError, ocrPasses, hits } = ctx;
   let base = ctx.base;
-  setPipe({ local: "miss", off: code ? "run" : "skip" });
+  setPipe({ local: "miss", off: code ? "run" : "skip", note: "제품/영양성분 매칭 중" });
   if (code && !pendingBarcode) {
     try {
       const off = await window.RamenSources.lookupOFF(code);
+      setScan(code, off.found ? "실시간 Open Food Facts" : "없음", { via: off.via && off.via.code, err: off.found ? "" : `Open Food Facts · HTTP ${(off.via && off.via.status) || 404} (${t("미등록")})` });
       setPipe({ off: off.found && off.hasNumbers ? "ok" : "miss" });
       if (!(off.found && off.hasNumbers) && window.RamenGenesis) window.RamenGenesis.miss("barcode", code, code);
       if (off.found && off.hasNumbers && !ctx.skipKr) {
@@ -2374,7 +2464,8 @@ async function analyzeRest(ctx) {
       }
       if (off.found) base = off.draft;
     } catch (error) {
-      setPipe({ off: "fail" }); // 인터넷이 없으면 OCR로 넘어간다
+      setScan(code, "오류", { err: `Open Food Facts · ${offErrText(error)}` });
+      setPipe({ off: "fail", note: offErrText(error) }); // 인터넷이 없으면 OCR로 넘어간다
     }
   }
   if (state.view !== "camera") return;
@@ -2418,16 +2509,20 @@ async function analyzeRest(ctx) {
   }
   if (state.view !== "camera") return;
   // 열량·나트륨을 하나도 못 읽고 AI 도 못 썼다면 빈 폼 대신 안내 화면(미리보기 + 다시 촬영 / 직접 입력 / DB에서 찾기)
-  if (!present(draft.kcal) && !present(draft.na) && !aiUsed) {
+  // 글자는 읽혔는데 숫자만 못 찾았고 비슷한 제품 후보도 없으면, 막다른 안내 화면 대신 읽힌 원문과 함께 입력 폼을 열어 숫자만 고쳐 저장하게 한다.
+  const hasText = String(ocrText || "").replace(/\s+/g, "").length >= 3;
+  const nearBy = (hits || []).some((h) => h.score >= 0.45);
+  if (!present(draft.kcal) && !present(draft.na) && !aiUsed && (!hasText || nearBy)) {
     photoFail(dropNote || aiError || ocrError || (String(ocrText || "").replace(/\s+/g, "").length >= 3 ? t("제품명을 DB에서 확신할 수 없습니다. 읽힌 글자를 확인하고 직접 검색해 주세요.") : t("바코드와 영양성분을 찾지 못했습니다. 표가 크고 반듯하게 보이도록 다시 찍어 주세요.")), { barcode: code, draft: Object.keys(draft).length ? draft : null, text: ocrText, hits, img });
     return;
   }
+  setPipe({ note: "완료" });
   openReview(draft, {
     source: aiUsed ? "ai" : "ocr", barcode: code, img, ocrText, ocrParsed: parsed,
     basis: parsed ? parsed.basis : "",
     applied: parsed ? parsed.applied : [],
     passes: ocrPasses,
-    error: dropNote || aiError || ocrError || (!aiUsed && parsed && parsed.found < 2 ? t("숫자를 거의 못 읽음 · 표를 크고 반듯하게 다시 찍거나 직접 입력") : ""),
+    error: dropNote || aiError || ocrError || (!aiUsed && (!parsed || parsed.found < 2) ? t("숫자를 거의 못 읽음 · 아래 읽힌 원문을 보고 숫자만 고쳐 저장하거나, 표를 크고 반듯하게 다시 찍어 주세요") : ""),
     doubtful: parsed ? parsed.doubtful : [],
   });
 }
@@ -2589,6 +2684,8 @@ function reviewBody() {
     ${r.error ? `<div class="warnbox">${esc(r.error)}</div>` : ""}
     ${anomalies.length ? `<div class="warnbox">${esc(t("확인 필요"))} · ${esc([...new Set(anomalies.map((a) => a.text))].join(" · "))}</div>` : ""}
     ${r.busy ? `<div class="tip">${esc(r.busy)}</div>` : ""}
+    ${basisBlock(d)}
+    ${r.ocrText !== undefined ? ocrTextBox(r.ocrText, r.barcode) : ""}
     ${matches.length ? `
       <h3>${t("목록에 있는 제품")}</h3>
       ${matches.map((name) => `<button class="card product rv-match" data-name="${esc(name)}"><b>${esc(dn(name))}</b></button>`).join("")}` : ""}
@@ -2781,6 +2878,7 @@ function renderCamera() {
     <input id="file" type="file" accept="image/jpeg,image/png,image/webp,image/heic,image/heif" hidden>
     <input id="file-cam" type="file" accept="image/*" capture="environment" hidden>
     <div class="pipe" id="pipe">${pipeHtml()}</div>
+    <div id="scaninfo">${scanInfoHtml()}</div>
     ${state.cameraMsg ? `<div class="warnbox" id="cam-msg" style="margin:0 0 8px">${esc(state.cameraMsg)}</div>` : `<div id="cam-msg" hidden></div>`}
     ${diagPanel(live && !review && !link)}
     ${body}`;
@@ -3380,6 +3478,7 @@ window.RamenUI.bind({
   notice: () => showNotice(true),
   redetect: redetectRegion,
   // 가운데 + 시트: 스캔 화면으로 가서 해당 버튼을 바로 누른다(사용자 터치 직후라 파일 선택창도 열린다).
+  isCamera: () => state.view === "camera",
   quick: (act) => {
     state.view = "camera";
     render();

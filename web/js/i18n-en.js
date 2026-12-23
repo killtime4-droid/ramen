@@ -607,3 +607,20 @@ Object.assign(window.RAMEN_EN = window.RAMEN_EN || {}, {
 Object.assign(window.RAMEN_EN = window.RAMEN_EN || {}, {
   "영양 정보는 참고용이며 실제 섭취 전 제품 포장지를 확인하세요": "Nutrition info is for reference only. Please check the product package before eating.", "국가별 보유": "Items by country", "건": " items",
 });
+
+Object.assign(window.RAMEN_EN = window.RAMEN_EN || {}, {
+  "읽힌 바코드": "Scanned barcode", "찾은 곳": "Found in", "조회 중…": "Looking up…", "조회 실패": "Lookup failed", "없음": "None",
+  "로컬 DB": "Local DB", "실시간 Open Food Facts": "Live Open Food Facts", "실시간 Open Food Facts (저장본)": "Open Food Facts (saved copy)",
+  "영양성분 기준 비교": "Compare nutrition basis", "원본 100g": "Original 100g", "총내용량 {g}g": "Whole package {g}g", "1회 {g}g": "Per serving {g}g", "앱 환산 {g}g": "App basis {g}g",
+  "포장지의 '100g당' 또는 '1회 제공량' 표시와 맞는 줄을 비교해 보세요.": "Compare with the 'per 100g' or 'per serving' column on the package.",
+  "이미지 보정 중": "Enhancing image", "글자 인식 중": "Recognizing text", "글자 인식 중 {p}%": "Recognizing text {p}%", "제품/영양성분 매칭 중": "Matching product / nutrition", "완료": "Done",
+  "글자 인식 엔진을 시작하지 못했습니다": "Could not start the text recognition engine", "시간 초과 (8초)": "Timed out (8 s)", "연결 실패 (인터넷 확인)": "Connection failed (check internet)",
+  "오픈푸드DB 조회 실패": "Open Food Facts lookup failed", "미등록": "Not registered",
+  "숫자를 거의 못 읽음 · 아래 읽힌 원문을 보고 숫자만 고쳐 저장하거나, 표를 크고 반듯하게 다시 찍어 주세요": "Few numbers were read · check the raw text below and fix the numbers, or retake a larger, straighter photo of the table",
+});
+
+Object.assign(window.RAMEN_EN = window.RAMEN_EN || {}, {
+  "1회 제공량 정보가 없어 100g당 값 그대로 (총내용량 {g}g)": "No serving size listed; values are per 100 g (package {g} g)",
+});
+
+Object.assign(window.RAMEN_EN = window.RAMEN_EN || {}, { "앱 표시": "shown in app" });
