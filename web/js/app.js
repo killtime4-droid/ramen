@@ -18,9 +18,9 @@ const STORE = {
   aiUse: "ramen-ai-use",       // { day, count } 이 휴대폰의 하루 AI 호출 수
 };
 // 앱 버전: version.json 과 다르면 묵은 캐시를 버리고 새로 받는다. 배포할 때 version.json·sw.js 와 같이 올린다.
-const APP_VERSION = "2027.02.07-gen49";
+const APP_VERSION = "2027.02.08-gen50";
 // sw.js 의 CACHE 번호와 같게 올린다. 드로어 하단에 v4.0 처럼 보인다.
-const CACHE_NO = 77;
+const CACHE_NO = 78;
 const CFG = window.RAMEN_CONFIG || {};
 // 기기 지역: 첫 실행에서만 감지해 저장하고, 국가별 1일 나트륨 기준을 엔진에 연결한다(사용자가 바꾼 값이 항상 우선).
 const Region = window.RamenRegion || null;
@@ -2751,10 +2751,20 @@ function cutTable(raw, b, max) {
   return cv;
 }
 // 자른 영양표 인식: 바코드는 사진 전체에서 찾고, 숫자는 잘라 낸 표에서만 읽는다. 바코드 제품의 DB 값이 있으면 나란히 대조한다.
+// 너무 작은 사진(썸네일·캡처 등): 글자가 몇 픽셀뿐이라 읽을 수 없다. 원본 크기로 다시 찍도록 바로 알린다.
+function smallPhotoNote(img) {
+  const w = img && (img.naturalWidth || img.width), h = img && (img.naturalHeight || img.height);
+  if (!w || !h || Math.max(w, h) >= 500) return "";
+  const msg = t("사진이 너무 작습니다({w}×{h}). 글자를 읽으려면 카메라로 원본 크기로 찍어 주세요.", { w, h });
+  toast(msg);
+  diagLog(msg);
+  return msg;
+}
 // 이어 찍는 사진이 특정 제품에 묶여 있는지(바코드·기준 제품·고정 이름). 확인 화면의 "다시 찍기"처럼 빈 초안만 넘어온 것은 묶이지 않은 새 사진으로 보고 제품 찾기를 한다.
 function tiedPhoto(p) { return !!(p && (p.barcode || p.ref || p.keepName)); }
 async function analyzeTable(c) {
   const pending = c.pending, S = window.RamenSources;
+  const tiny = smallPhotoNote(c.raw || c.img);
   let code = (pending && pending.barcode) || "";
   if (!pending) {
     const info = {};
@@ -2784,6 +2794,7 @@ async function analyzeTable(c) {
     ]);
     diagLog(`${t("영양표 인식")}: ${got.passes.map((x) => `${t(x.label)} ${x.score}`).join(" → ")} · ${Math.round(got.passes.reduce((n, x) => n + x.ms, 0))}ms`);
   } catch (error) { err = (error && error.message) || t("글자를 읽지 못했습니다."); }
+  if (tiny) err = err ? `${tiny} · ${err}` : tiny;
   if (state.view !== "camera") return;
   // 숫자를 거의 못 읽었고 바코드 제품도 없으면, 표가 아니라 앞면을 찍은 것일 수 있다: 사진 전체에서 제품명을 찾아 후보 카드를 먼저 보인다
   if (!ref && !tiedPhoto(pending) && !((got && got.parsed && got.parsed.found) >= 3) && window.RamenFuzzy) {
@@ -2924,10 +2935,14 @@ function withPhotoMem(hits, img) {
   try { mem = photoRecall(img); } catch (_) { mem = []; }
   if (!mem.length) return hits || [];
   diagLog(`${t("사진 기억")}: ${mem.map((m) => `${dn(m.item)} ${Math.round(m.s * 100)}%`).join(", ")}`);
-  const sc = (m) => Math.max(0.6, Math.min(0.75, m.s - 0.15));
+  const sc = (m) => (m.s >= 0.95 ? 0.9 : Math.max(0.6, Math.min(0.75, m.s - 0.15)));   // 거의 같은 사진(95%+)은 90%로 맨 앞
   const out = (hits || []).map((h) => { const m = mem.find((x) => x.name === h.name); return m ? Object.assign({}, h, { score: Math.max(h.score, sc(m)), photo: true }) : h; });
   for (const m of mem) if (!out.some((h) => h.name === m.name)) out.push({ item: m.item, name: m.name, score: sc(m), hit: [], photo: true });
-  return out.sort((a, b) => b.score - a.score).slice(0, 6);
+  out.sort((a, b) => b.score - a.score);
+  // 글자 후보가 앞 3칸을 다 채워도 사진 기억 후보 하나는 카드에 보이게(3번째 칸, 점수도 그 칸에 맞춘다)
+  const pi = out.findIndex((h) => h.photo);
+  if (pi > 2) { const [p] = out.splice(pi, 1); out.splice(2, 0, Object.assign({}, p, { score: Math.max(p.score, out[0].score - 0.2) })); }
+  return out.slice(0, 6);
 }
 // 약한 단서(사진 기억·포장 문구)로 찾은 후보는 같은 이름 계열(봉지·컵·큰사발면…)을 기본 DB에서 함께 보여, 사용자가 형태를 고르게 한다
 function withFamily(hits) {
@@ -3006,6 +3021,7 @@ function chooseCandidate(name, text, ctx) {
 
 async function analyzeImage(img, pendingBarcode) {
   const photoInfo = {};
+  const tiny = smallPhotoNote(img);
   // ① 바코드 최우선(OCR 보다 먼저): 전체 → 아래·가운데 크롭 → 90° 회전, 각 영역마다 대비 보정본까지
   let code = (pendingBarcode && pendingBarcode.barcode) || window.RamenBarcode.readFrom(img, 1400, null, photoInfo) || "";
   if (!code && !pendingBarcode && window.RamenBarcode.readDeep) {
@@ -3078,6 +3094,7 @@ async function analyzeImage(img, pendingBarcode) {
     setPipe({ ocr: "fail", note: "OCR 실패" });
     diagLog(`${t("3순위 OCR 실패")}: ${ocrError}`);
   }
+  if (tiny) ocrError = ocrError ? `${tiny} · ${ocrError}` : tiny;
   if (state.view !== "camera") return;
   // ② 로컬 DB 퍼지 이름 검색: 외부(OFF·AI) 호출보다 먼저. 맞는 후보가 있으면 "이 제품이 맞나요?" 카드부터 보여 준다.
   let hits = [];
@@ -3534,6 +3551,7 @@ function renderCamera() {
         <b>${t("이 제품이 맞나요?")}</b>
         ${c.ctx && c.ctx.vision ? `${aiCard(c.ctx.vision.ai)}<p>${c.ctx.vision.src === "내 DB" ? t("내가 전에 저장한 값입니다. 고르면 저장한 값으로 열립니다.") : t("{db}에서 찾은 실제 제품입니다. 고르면 AI 추정 대신 DB 값을 보여 줍니다.", { db: t(c.ctx.vision.src) })}</p>` : ""}
         ${c.ctx && c.ctx.krNote ? `<p>${t("해외판(수출용) 값이 검색되었습니다. 국내에서 파는 제품이라면 아래 국내판을 선택해 주세요.")}</p>` : ""}
+        ${c.ctx && /사진이 너무 작습니다|Photo is too small/.test(c.ctx.ocrError || "") ? `<div class="warnbox">${esc(String(c.ctx.ocrError).split(" · ")[0])}</div>` : ""}
         ${c.low ? `<p>${t("글자가 짧거나 흐려 확신이 낮습니다. 맞는 제품이 없으면 제품명이 보이게 다시 촬영하거나 직접 검색해 주세요.")}</p>` : ""}
         <div class="cand-list">${candCards(c.list, !!(c.ctx && c.ctx.vision))}</div>
         <button class="ghost block" id="cd-none">${t("이 중에 없어요")}</button>
