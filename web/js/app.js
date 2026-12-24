@@ -18,9 +18,9 @@ const STORE = {
   aiUse: "ramen-ai-use",       // { day, count } 이 휴대폰의 하루 AI 호출 수
 };
 // 앱 버전: version.json 과 다르면 묵은 캐시를 버리고 새로 받는다. 배포할 때 version.json·sw.js 와 같이 올린다.
-const APP_VERSION = "2027.01.29-gen40";
+const APP_VERSION = "2027.01.30-gen41";
 // sw.js 의 CACHE 번호와 같게 올린다. 드로어 하단에 v4.0 처럼 보인다.
-const CACHE_NO = 68;
+const CACHE_NO = 69;
 const CFG = window.RAMEN_CONFIG || {};
 // 기기 지역: 첫 실행에서만 감지해 저장하고, 국가별 1일 나트륨 기준을 엔진에 연결한다(사용자가 바꾼 값이 항상 우선).
 const Region = window.RamenRegion || null;
@@ -688,7 +688,9 @@ function filteredItems() {
   const qm = q.length >= 2 ? (state.offMeta || {})[`q|${offCountry()}|${q}`] : null;
   const fm = q && state.mfdsFull && state.mfdsFull.q === mfdsQ() ? state.mfdsFull.names : null;   // 띄어쓰기가 달라도 전체 자료에서 찾은 제품은 보인다
   const qNames = (qm && qm.names) || fm ? new Set([...((qm && qm.names) || []), ...(fm || [])]) : null;
-  const list = state.items.filter((item) => {
+  const P = window.RamenPacks;
+  const textOk = (item) => (q !== "cu" && `${item.name} ${item.brand} ${item.name_ko || ""} ${item.brand_ko || ""} ${item.barcode || ""}`.toLowerCase().includes(q)) || hit(item) || (qNames && qNames.has(item.name));
+  const keep = (ok) => state.items.filter((item) => {
     if (state.country !== "전체" && item.country !== state.country) return false;
     if (state.cat === "ramen" && state.form !== "전체" && item.form !== state.form) return false;
     if (state.cat !== "all" && window.RamenCategories && window.RamenCategories.of(item) !== state.cat) return false;
@@ -696,12 +698,17 @@ function filteredItems() {
     if (state.lowNa && !lowTest(item)) return false;
     if (state.rated4 && !((N.reviews.get(item.name) || {}).stars >= 4)) return false;
     if (state.onlyAgain && !(N.reviews.get(item.name) || {}).again) return false;
-    if (q && !(q !== "cu" && `${item.name} ${item.brand} ${item.name_ko || ""} ${item.brand_ko || ""} ${item.barcode || ""}`.toLowerCase().includes(q)) && !hit(item) && !(qNames && qNames.has(item.name))) return false;
+    if (q && !ok(item)) return false;
     if (state.hideAllergy && N.tags(item).some((name) => mine.has(name))) return false;
     if (state.sort === "mine" && !N.reviews.get(item.name)) return false;
     if (state.sort === "again" && !(N.reviews.get(item.name) || {}).again) return false;
     return true;
   });
+  let list = keep(textOk), fz = null;
+  // 하나도 없으면 오타를 너그럽게 본 '비슷한 이름'으로 다시 찾는다(가장 비슷한 것부터)
+  if (q && !list.length && P && P.fuzzy && (fz = P.fuzzy(q))) { const d = new Map(); list = keep((i) => { const v = fz(i); if (v < 0) return false; d.set(i, v); return true; });
+    const min = Math.min(...d.values()); if (list.length) list = list.filter((i) => d.get(i) <= min + (min ? 0 : 1)); fz = d; }   // 가장 비슷한 것만(딱 맞는 게 있으면 한 글자 차이까지)
+  state.fuzzyHit = !!(fz && list.length);
   // 값이 없는(null) 제품은 숫자 정렬에서 맨 뒤로 보낸다.
   const key = state.sort || "na";
   if (key === "name") { const cmp = new Intl.Collator(I.locale()).compare, nm = new Map(list.map((i) => [i, dn(i)])); list.sort((a, b) => cmp(nm.get(a), nm.get(b))); }
@@ -719,7 +726,7 @@ function filteredItems() {
     list.sort((a, b) => bad(a) - bad(b) || (a[key] || 0) - (b[key] || 0) || (state.country === "전체" ? koCmp(a.name, b.name) : 0));   // 한 나라만 볼 때는 이미 이름순이라 값이 같으면 그 순서를 그대로 둔다
   }
   // 검색할 때는 정확도 순서(검증·내 DB → 같은 나라의 충실한 최신 데이터 → 타국가 폴백)를 먼저 보이고, 그 안에서 고른 정렬을 따른다.
-  if (q && window.RamenWorld && window.RamenCategories) { const home = offCountry(); const rel = relSort() ? window.RamenPacks.relevance(q) : () => 0, sc = new Map(list.map((i) => [i, window.RamenWorld.tier(i, home) * 10000 + rel(i)])); list.sort((a, b) => sc.get(a) - sc.get(b)); }
+  if (q && window.RamenWorld && window.RamenCategories) { const home = offCountry(); const rel0 = relSort() ? window.RamenPacks.relevance(q) : () => 0, rel = fz && relSort() ? (i) => fz.get(i) * 400 + Math.min(399, String(i.name).replace(/\s*\([^)]*\)\s*$/, "").length) : rel0, sc = new Map(list.map((i) => [i, window.RamenWorld.tier(i, home) * 10000 + rel(i)])); list.sort((a, b) => sc.get(a) - sc.get(b)); }
   return list;
 }
 
@@ -877,6 +884,7 @@ function renderResults(more) {
     </div>
     ${window.RamenCharts && state.cat === "ramen" ? window.RamenCharts.dist(withNa.map((item) => item.na), state.refNa) : ""}
     <div class="colhead"><span>${t("제품")}</span>${ramenView() ? `<span>${t("열량")}</span><span>${t("나트륨")}</span>` : listRule().cols.map((k) => `<span>${t(METRIC[k][0])}</span>`).join("")}<span>${t("1일")}</span></div>
+    ${state.fuzzyHit ? `<div class="tip" style="margin:6px 0">${esc(t("'{q}' · 똑같은 이름이 없어 비슷한 이름으로 찾았습니다.", { q: state.query.trim() }))}</div>` : ""}
     <div class="rows">${shown.map(productRow).join("") || `<div class="empty">${t("조건에 맞는 제품 없음")}
       <div class="empty-acts">
         ${offQuery() ? `<button type="button" class="primary" id="off-find2" ${state.offBusy ? "disabled" : ""}>${t("‘{q}’ 오픈푸드DB에서 찾기", { q: offQuery() })}</button>` : ""}

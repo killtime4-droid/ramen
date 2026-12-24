@@ -174,14 +174,54 @@
   const wordsOf = (q) => [...new Set(String(q).split(/\s+/).map(fullNorm).filter(Boolean))];
   // 기본 목록 검색: 낱말마다 이름이나 업체명에 있으면 찾은 것으로 본다('농심 새우깡', 'CJ 만두')
   const hayMemo = new WeakMap();
+  // 영문 이름 라면은 화면에 보이는 한글 이름으로도 찾는다('닛신 컵누들' → Nissin Cup Noodle)
+  const koName = (it) => (window.RamenKo && /[A-Za-z]{2,}/.test(it.name || "") && !(it.cat && it.cat !== "ramen") ? window.RamenKo.name(it) || "" : "");
+  const hayOf = (it) => {
+    let h = hayMemo.get(it);
+    if (h == null) { h = `${fullNorm(`${it.name} ${it.name_ko || ""} ${koName(it)}`)}\n${fullNorm(it.brand)} ${brandNorm(`${it.brand || ""} ${it.brand_ko || ""}`)} ${fullNorm(it.seller)} ${brandNorm(it.seller)}`; hayMemo.set(it, h); }
+    return h;
+  };
+  /* 한글 자모: 초성 검색('ㅅㄹㅁ' → 신라면)과 오타 너그러운 검색('불닥볶음면' → 불닭볶음면)에 쓴다 */
+  const CHO = "ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ", JUNG = "ㅏㅐㅑㅒㅓㅔㅕㅖㅗㅘㅙㅚㅛㅜㅝㅞㅟㅠㅡㅢㅣ", JONG = " ㄱㄲㄳㄴㄵㄶㄷㄹㄺㄻㄼㄽㄾㄿㅀㅁㅂㅄㅅㅆㅇㅈㅊㅋㅌㅍㅎ";
+  const jamo = (s) => s.replace(/[가-힣]/g, (c) => { const n = c.charCodeAt(0) - 0xac00; return CHO[Math.floor(n / 588)] + JUNG[Math.floor((n % 588) / 28)] + (n % 28 ? JONG[n % 28] : ""); });
+  // 검색어는 NFKC 로 바뀌어 'ㅅ'(호환 자모)이 'ᄉ'(첫소리 자모, U+1100~)가 된다. 둘 다 받는다
+  const choIdx = (c) => { const k = c.charCodeAt(0); return k >= 0x1100 && k <= 0x1112 ? k - 0x1100 : CHO.indexOf(c); };
+  const SOFT = { 1: 0, 4: 3, 8: 7, 10: 9, 13: 12 };   // ㄲ·ㄸ·ㅃ·ㅆ·ㅉ 은 예사소리와 같이 본다(ㅈㅍㄱㅌ → 짜파게티)
+  const choRange = (i) => { const r = (x) => `${String.fromCharCode(0xac00 + x * 588)}-${String.fromCharCode(0xac00 + x * 588 + 587)}`; const pair = Object.entries(SOFT).find(([a, b]) => +a === i || b === i); return `[${pair ? `${r(+pair[0])}${r(pair[1])}` : r(i)}]`; };
+  // 초성이 든 낱말('ㅅㄹㅁ', 'ㅂㄷ볶음면')은 자음 자리마다 그 자음으로 시작하는 글자를 받는 정규식으로 바꾼다
+  const choRe = (w) => (w.length >= 2 && /[ㄱ-ㅎ\u1100-\u1112]/.test(w) && /^[ㄱ-ㅎ\u1100-\u1112가-힣a-z0-9]+$/.test(w) ? new RegExp([...w].map((c) => (choIdx(c) >= 0 ? choRange(choIdx(c)) : c)).join("")) : null);
   function matcher(query) {
-    const words = wordsOf(query).map((w) => [w, brandAlts(w)]);
+    const words = wordsOf(query).map((w) => [w, brandAlts(w), choRe(w)]);
     if (!words.length) return () => false;
     return (it) => {
-      let h = hayMemo.get(it);
-      if (h == null) { h = `${fullNorm(`${it.name} ${it.name_ko || ""}`)}\n${fullNorm(it.brand)} ${brandNorm(`${it.brand || ""} ${it.brand_ko || ""}`)} ${fullNorm(it.seller)} ${brandNorm(it.seller)}`; hayMemo.set(it, h); }
-      const cut = h.indexOf("\n");
-      return words.every(([w, alts]) => (h.includes(w) && alone(h, w)) || alts.some((b) => b !== "cu" && h.indexOf(b, cut) >= 0));
+      const h = hayOf(it), cut = h.indexOf("\n");
+      return words.every(([w, alts, re]) => (h.includes(w) && alone(h, w)) || (re && re.test(h.slice(0, cut))) || alts.some((b) => b !== "cu" && h.indexOf(b, cut) >= 0));
+    };
+  }
+  /* 찾은 게 하나도 없을 때만 쓰는 '비슷한 이름' 검색: 자모 단위로 몇 글자 틀려도(오타·받침 빠짐) 이름 속 어디든 맞으면 찾는다.
+     돌려주는 함수: 틀린 자모 수(작을수록 비슷함), 맞지 않으면 -1 */
+  const jamoMemo = new WeakMap();
+  function fuzzy(query) {
+    const q = fullNorm(query).replace(/[()[\]·.,/+\-]/g, "");
+    if (q.length < 2 || /[ㄱ-ㅎ\u1100-\u1112]/.test(q)) return null;   // 초성 검색은 위 matcher 가 맡는다
+    // 허용하는 오타 수: 한글 3글자까지 1, 6글자까지 2, 그 이상 3 (영문은 2.5자를 한 글자로 친다)
+    const qj = jamo(q), n = qj.length, units = (q.match(/[가-힣]/g) || []).length + (q.match(/[a-z]/g) || []).length / 2.5, allow = units <= 3.5 ? 1 : units <= 6.5 ? 2 : 3;
+    const sy = [...new Set(q)], need = sy.length <= 2 ? 1 : sy.length <= 4 ? sy.length - 1 : Math.ceil(sy.length * 0.6);
+    const col = new Array(n + 1);
+    return (it) => {
+      const h = hayOf(it), name = h.slice(0, h.indexOf("\n"));
+      let k = 0; for (const c of sy) if (name.includes(c) && ++k >= need) break;
+      if (k < need) return -1;   // 같은 글자가 거의 없으면 볼 필요 없음
+      let t = jamoMemo.get(it); if (t == null) { t = jamo(name); jamoMemo.set(it, t); }
+      // 이름 속 어디서 시작해도 되는 편집 거리(Sellers)
+      for (let i = 0; i <= n; i += 1) col[i] = i;
+      let best = n;
+      for (let j = 0; j < t.length; j += 1) {
+        let prev = 0, ch = t[j];
+        for (let i = 1; i <= n; i += 1) { const cur = col[i]; col[i] = Math.min(cur + 1, col[i - 1] + 1, prev + (qj[i - 1] === ch ? 0 : 1)); prev = cur; }
+        if (col[n] < best) best = col[n];
+      }
+      return best <= allow ? best : -1;
     };
   }
   // 검색 정확도 점수(작을수록 먼저): 이름이 같음 → 검색어로 시작 → 안에 있음 → 낱말이 흩어짐 → 업체명만 맞음. 같으면 짧은 이름이 먼저
@@ -377,5 +417,5 @@
       return null;
     };
   }
-  window.RamenPacks = { shopBars, shopItem, matcher, relevance, sellerHit, fullNorm, fullSearch, fullItems, foundCached, foundPut, FOUND_MAX, fullReady: () => !!full, mfdsCached, mfdsRefresh, convertMfds, mfdsLast: () => mfdsLast, twinIndex, ensure, cached, has: (c) => !!FILE[c], FILE, last: () => last, convert, PACK_VER };
+  window.RamenPacks = { shopBars, shopItem, matcher, fuzzy, relevance, sellerHit, fullNorm, fullSearch, fullItems, foundCached, foundPut, FOUND_MAX, fullReady: () => !!full, mfdsCached, mfdsRefresh, convertMfds, mfdsLast: () => mfdsLast, twinIndex, ensure, cached, has: (c) => !!FILE[c], FILE, last: () => last, convert, PACK_VER };
 })();
