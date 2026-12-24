@@ -510,8 +510,9 @@
       { label: "적응 이진화", make: () => X.grayToCanvas(X.adaptive(cache.clahe = cache.clahe || X.clahe(grayOf(), width, height), width, height, null, 10), width, height) },
       { label: "강한 이진화", make: () => X.grayToCanvas(X.adaptive(grayOf(), width, height, Math.round(Math.min(width, height) / 8) | 1, 15), width, height) },
     ];
-    const passes = [];
+    const passes = [], extra = [];
     let best = null;
+    const joined = () => [best ? best.text : "", ...extra].join("\n");
     for (let k = 0; k < Math.min(variants.length, maxPasses); k += 1) {
       if (k && performance.now() > deadline) break;
       const v = variants[k];
@@ -523,9 +524,54 @@
       passes.push({ label: v.label, ok: s >= enough, ms: performance.now() - t0, score: s });
       if (!best || s > best.score) best = { text, score: s, label: v.label };
       if (s >= enough) break;
+      // 앞면의 큰 제품명: 작게 줄여(약 600px) 흩어진 글자 모드로, 색을 여러 방식으로 갈라 빠르게 몇 번 더 읽는다(각 0.1~0.3초)
+      if (k === 0 && opts.title) {
+        let hit = false;
+        try {
+          await w.setParameters({ tessedit_pageseg_mode: "11" });
+          for (const tv of titleVariants(img, angle)) {
+            const t1 = performance.now(), r = await w.recognize(tv.make());
+            const tx = (r && r.data && r.data.text) || "";
+            if (tx.trim()) extra.push(tx);
+            const s2 = score(joined());
+            passes.push({ label: tv.label, ok: s2 >= enough, ms: performance.now() - t1, score: s2 });
+            if (s2 >= enough) { hit = true; break; }
+          }
+        } finally { await w.setParameters({ tessedit_pageseg_mode: "3" }).catch(() => null); }
+        if (hit) break;
+      }
     }
     progressTag = "";
-    return { text: best.text, passes, used: best.label };
+    return { text: best.text, passes, used: best.label, fuzzyText: joined() };
+  }
+  /* 앞면 큰 글씨용 보정본: 긴 변을 약 640px 로 줄이고(큰 제목이 Tesseract 가 잘 읽는 크기가 되게) 색을 세 방식으로 흑백으로 바꾼다.
+     ① 밝기 ② 가장 어두운 채널 반전(검정 바탕 노랑·흰 글씨) ③ 바탕색과의 거리(빨강·초록 바탕 흰 글씨) */
+  function titleVariants(img, angle) {
+    const w0 = img.naturalWidth || img.videoWidth || img.width, h0 = img.naturalHeight || img.videoHeight || img.height;
+    const k = Math.min(1, 640 / Math.max(w0, h0)), w = Math.max(1, Math.round(w0 * k)), h = Math.max(1, Math.round(h0 * k));
+    let px = null;
+    const src = () => {
+      if (px) return px;
+      const c = document.createElement("canvas"); c.width = w; c.height = h;
+      const x = c.getContext("2d", { willReadFrequently: true }); x.imageSmoothingQuality = "high"; x.drawImage(img, 0, 0, w, h);
+      px = x.getImageData(0, 0, w, h).data; return px;
+    };
+    const paint = (f) => {
+      const a = src(), c = document.createElement("canvas"); c.width = w; c.height = h;
+      const x = c.getContext("2d"), o = x.createImageData(w, h);
+      for (let i = 0; i < a.length; i += 4) { const v = f(a[i], a[i + 1], a[i + 2]); o.data[i] = o.data[i + 1] = o.data[i + 2] = v; o.data[i + 3] = 255; }
+      x.putImageData(o, 0, 0); return rotate(c, angle);
+    };
+    const bgColor = () => {
+      const a = src(), hist = new Map(); let bk = 0, bn = 0;
+      for (let i = 0; i < a.length; i += 16) { const key = ((a[i] >> 4) << 8) | ((a[i + 1] >> 4) << 4) | (a[i + 2] >> 4); const n = (hist.get(key) || 0) + 1; hist.set(key, n); if (n > bn) { bn = n; bk = key; } }
+      return [((bk >> 8) & 15) * 16 + 8, ((bk >> 4) & 15) * 16 + 8, (bk & 15) * 16 + 8];
+    };
+    return [
+      { label: "큰 글씨", make: () => paint((r, g, b) => 0.299 * r + 0.587 * g + 0.114 * b) },
+      { label: "큰 글씨 반전", make: () => paint((r, g, b) => 255 - Math.min(r, g, b)) },
+      { label: "큰 글씨 색 분리", make: () => { const [R, G, B] = bgColor(); return paint((r, g, b) => Math.max(0, 255 - Math.sqrt((r - R) ** 2 + (g - G) ** 2 + (b - B) ** 2) * 1.6)); } },
+    ];
   }
 
   /* ---------- 영양성분표 크롭 인식 ----------

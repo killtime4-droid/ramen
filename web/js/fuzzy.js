@@ -50,9 +50,27 @@
     return false;
   }
 
+  /* 받침 빼기: 굵은 테두리 글씨는 받침이 뭉개져 '불닭볶음' 이 '부다보으' 로 읽히곤 한다. 받침을 뺀 꼴끼리도 비교한다. */
+  const noFinal = (s) => s.replace(/[가-힣]/g, (c) => { const n = c.charCodeAt(0) - 0xac00; return String.fromCharCode(0xac00 + n - (n % 28)); });
+  let nfKey = null, nfVal = "";
+  const nfText = (t) => (t === nfKey ? nfVal : ((nfKey = t), (nfVal = noFinal(t))));
+  function finalLoose(text, tok) {
+    if (hangulCount(tok) < 3) return null;
+    const nt = noFinal(tok);
+    if (nt === tok) return null;   // 받침이 없는 이름은 해당 없음
+    const tx = nfText(text);
+    if (tx.includes(nt)) return { q: 0.7, d: 1 };
+    if (nt.length >= 5 && approx(tx, nt) <= 1) return { q: 0.55, d: 2 };
+    return null;
+  }
   // 단어 하나가 글자에 얼마나 들어 있나: 1(정확) / 0.75(1자 차이) / 0.6(2자 차이) / 0
   function quality(text, tok) {
     if (text.includes(tok)) return { q: 1, d: 0 };
+    const fl = finalLoose(text, tok);
+    const r = qualityCore(text, tok);
+    return fl && fl.q > r.q ? fl : r;
+  }
+  function qualityCore(text, tok) {
     if (tok.length === 3 && /^[가-힣]+$/.test(tok)) {
       if (subst3(text, tok)) return { q: 0.7, d: 1 };
       // 끝 글자가 잘렸거나 못 읽힌 경우("매운맛"→"매운"): 앞 두 글자만 맞으면 약하게 인정

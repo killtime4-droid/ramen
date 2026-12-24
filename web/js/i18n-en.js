@@ -718,3 +718,5 @@ Object.assign(window.RAMEN_EN = window.RAMEN_EN || {}, { "열량을 kJ로 적은
 Object.assign(window.RAMEN_EN, { "식약처 공식 값({d}) · {w}g 기준: 열량 {k}kcal · 나트륨 {n}mg": "MFDS official ({d}) · per {w} g: {k} kcal · sodium {n} mg", "내장 DB 값과 식약처 공식 값이 다름 (포장지 확인 필요)": "Built-in value differs from MFDS official value (check the package)" });
 /* v6.9 비슷한 이름 검색 */
 Object.assign(window.RAMEN_EN, { "'{q}' · 똑같은 이름이 없어 비슷한 이름으로 찾았습니다.": "'{q}' · No exact match, so showing similar names." });
+/* v7.1 앞면 큰 글씨 판독 */
+Object.assign(window.RAMEN_EN, { "큰 글씨": "Large text", "큰 글씨 반전": "Large text (inverted)", "큰 글씨 색 분리": "Large text (color split)" });

@@ -18,9 +18,9 @@ const STORE = {
   aiUse: "ramen-ai-use",       // { day, count } 이 휴대폰의 하루 AI 호출 수
 };
 // 앱 버전: version.json 과 다르면 묵은 캐시를 버리고 새로 받는다. 배포할 때 version.json·sw.js 와 같이 올린다.
-const APP_VERSION = "2027.01.31-gen42";
+const APP_VERSION = "2027.02.01-gen43";
 // sw.js 의 CACHE 번호와 같게 올린다. 드로어 하단에 v4.0 처럼 보인다.
-const CACHE_NO = 70;
+const CACHE_NO = 71;
 const CFG = window.RAMEN_CONFIG || {};
 // 기기 지역: 첫 실행에서만 감지해 저장하고, 국가별 1일 나트륨 기준을 엔진에 연결한다(사용자가 바꾼 값이 항상 우선).
 const Region = window.RamenRegion || null;
@@ -2949,14 +2949,15 @@ async function analyzeImage(img, pendingBarcode) {
         enough: 5,
         lang: ocrExtraLang(code),   // 바코드로 일본·태국·중국·대만·베트남이 확인될 때만 해당 언어 추가(최초 1회 내려받기)
         maxPasses: 2,        // 처음 1회 + 재시도 최대 1회
+        title: true,         // 앞면의 큰 제품명을 작게 줄여 따로 몇 번 더 읽는다(빠름)
         deadline: 8000,      // 8초가 넘으면 재시도를 건너뛴다
       }),
       new Promise((_, reject) => setTimeout(() => reject(new Error(t("글자 인식이 너무 오래 걸립니다. 네트워크를 확인하거나 직접 입력해 주세요."))), window.RamenSources.ocrReady(ocrExtraLang(code)) ? OCR_LIMIT_MS : OCR_FIRST_MS)),
     ]);
-    ocrText = ocr.text;
+    ocrText = ocr.fuzzyText || ocr.text;   // 제품 찾기에는 큰 글씨 판독까지 합친 글자를 쓴다
     ocrPasses = ocr.passes;
     diagLog(`${t("OCR 전처리")}: ${ocr.passes.map((x) => `${t(x.label)} ${x.score}`).join(" → ")} · ${Math.round(ocr.passes.reduce((s, x) => s + x.ms, 0))}ms · ${t("{v} 채택", { v: t(ocr.used) })}`);
-    parsed = window.RamenSources.parseNutrition(ocrText, learned);
+    parsed = window.RamenSources.parseNutrition(ocr.text, learned);   // 숫자는 원래 크기로 읽은 글자에서만
     if (parsed.applied.length) diagLog(`${t("학습 보정 적용")}: ${parsed.applied.join(", ")}`);
     setPipe({ ocr: parsed.found >= 2 || String(ocrText).replace(/\s+/g, "").length >= 3 ? "ok" : "miss", note: t("숫자 {n}개", { n: parsed.found }) + (parsed.applied.length ? ` · ${t("보정 {n}", { n: parsed.applied.length })}` : "") });
     const got = Object.entries(parsed.nutrition).filter(([, v]) => v != null).map(([k, v]) => `${k} ${v}`);
