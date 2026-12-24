@@ -165,7 +165,17 @@
     { k: "shinramyun", add: "농심 신라면" },
   ];
   /* search(items, rawText, { aliases, limit, min }) → [{ item, name, score, hit, learned }] 일치도 높은 순 */
+  // 약한 단서: 영문 'RAMYUN' 조각만 읽혔고 다른 제품이 또렷이 맞지 않으면, 가장 흔한 'RAMYUN' 포장인 신라면을 후보로 더해 본다(확정은 아님 · 사용자가 고른다)
   function search(items, rawText, opts) {
+    const res = searchCore(items, rawText, opts);
+    const t = norm(rawText);
+    if ((res[0] ? res[0].score : 0) >= 0.55 || !/amyun|ramyu/.test(t) || /jin|jjin|neoguri|ansung|chapag|yeul|kimchi|samyang|buldak/.test(t)) return res;
+    const more = searchCore(items, String(rawText) + " 농심 신라면", opts);
+    if (!more[0] || more[0].score <= (res[0] ? res[0].score : 0)) return res;
+    const top = Object.assign({}, more[0], { score: Math.min(more[0].score, 0.6) });   // 단서가 약하니 60%를 넘겨 '확신'으로 보이지 않게
+    return [top, ...res.filter((h) => h.name !== top.name)].slice(0, (opts && opts.limit) || 6);
+  }
+  function searchCore(items, rawText, opts) {
     const o = opts || {};
     let text = norm(stripUnits(rawText)).slice(0, 1500);
     for (const ph of PACK_PHRASE) if (text.includes(ph.k) && !text.includes(norm(ph.add))) text += norm(ph.add);
