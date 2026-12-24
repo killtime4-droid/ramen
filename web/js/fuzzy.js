@@ -11,14 +11,16 @@
   const stripUnits = (s) => String(s ?? "").replace(/\d+(?:[.,]\d+)?\s*(?:g|ml|kcal|mg|%|그램|개)/gi, " ");
 
   // 부분 문자열 근사 일치(Sellers): text 안 어디에서든 pat 과 가장 가까운 조각의 편집 거리.
+  // (속도) 줄마다 배열을 새로 만들지 않고 두 줄을 번갈아 쓴다
+  let bufA = new Int32Array(64), bufB = new Int32Array(64);
   function approx(text, pat) {
     const m = pat.length;
     if (!m) return 0;
-    let prev = new Array(m + 1);
+    if (bufA.length < m + 1) { bufA = new Int32Array(m + 1); bufB = new Int32Array(m + 1); }
+    let prev = bufA, cur = bufB;
     for (let i = 0; i <= m; i += 1) prev[i] = i;
     let best = m;
     for (let j = 1; j <= text.length; j += 1) {
-      const cur = new Array(m + 1);
       cur[0] = 0;
       const ch = text.charCodeAt(j - 1);
       for (let i = 1; i <= m; i += 1) {
@@ -26,10 +28,15 @@
         cur[i] = Math.min(prev[i - 1] + cost, prev[i] + 1, cur[i - 1] + 1);
       }
       if (cur[m] < best) best = cur[m];
-      prev = cur;
+      const sw = prev; prev = cur; cur = sw;
     }
     return best;
   }
+  // (속도) 글자에 아예 없는 글자 수는 편집 거리의 하한이다(그 글자마다 바꾸거나 지워야 한다). 이것만으로 허용 오타를 넘으면 근사 비교를 건너뛴다.
+  const charSets = new Map();
+  const charSet = (t) => { let s = charSets.get(t); if (!s) { if (charSets.size > 8) charSets.clear(); s = new Set(t); charSets.set(t, s); } return s; };
+  const missing = (text, pat) => { const s = charSet(text); let n = 0; for (let i = 0; i < pat.length; i += 1) if (!s.has(pat[i])) n += 1; return n; };
+  const near = (text, pat, a) => missing(text, pat) <= a && approx(text, pat) <= a;
   const lev = (a, b) => {
     const dp = Array.from({ length: a.length + 1 }, (_, i) => [i]);
     for (let j = 1; j <= b.length; j += 1) dp[0][j] = j;
@@ -62,11 +69,20 @@
     if (nt === tok) return null;   // 받침이 없는 이름은 해당 없음
     const tx = nfText(text);
     if (tx.includes(nt)) return { q: 0.7, d: 1 };
-    if (nt.length >= 5 && approx(tx, nt) <= 1) return { q: 0.55, d: 2 };
+    if (nt.length >= 5 && near(tx, nt, 1)) return { q: 0.55, d: 2 };
     return null;
   }
   // 단어 하나가 글자에 얼마나 들어 있나: 1(정확) / 0.75(1자 차이) / 0.6(2자 차이) / 0
+  // (속도) 같은 글자에서 같은 단어는 한 번만 계산한다(수만 개 제품이 '라면'·'농심' 같은 단어를 함께 쓴다)
+  let qText = null;
+  const qMemo = new Map();
   function quality(text, tok) {
+    if (text !== qText) { qText = text; qMemo.clear(); }
+    let r = qMemo.get(tok);
+    if (!r) { r = qualityRaw(text, tok); qMemo.set(tok, r); }
+    return r;
+  }
+  function qualityRaw(text, tok) {
     if (text.includes(tok)) return { q: 1, d: 0 };
     const fl = finalLoose(text, tok);
     let r = qualityCore(text, tok);
@@ -93,6 +109,8 @@
     }
     const a = allowed(tok.length);
     if (!a) return { q: 0, d: 9 };
+    const lo = missing(text, tok);
+    if (lo > a) return { q: 0, d: lo };
     const d = approx(text, tok);
     if (d <= a) return { q: d === 1 ? 0.75 : 0.6, d };
     return { q: 0, d };
@@ -109,12 +127,16 @@
     return best;
   }
 
+  // (속도) 브랜드 정규화(NFKC)는 브랜드 글자마다 한 번만 한다
+  const brandNorms = new Map();
+  const nb = (b) => { const k = b == null ? "" : String(b); let v = brandNorms.get(k); if (v === undefined) { v = norm(k); brandNorms.set(k, v); } return v; };
   const cache = new Map();
   function parts(item, variant) {
     const key = `${item.name}|${variant}`;
-    if (cache.has(key)) return cache.get(key);
+    const hit0 = cache.get(key);
+    if (hit0) return hit0;
     const raw = String(variant || "").replace(/\([^)]*\)/g, " ");
-    const brandN = norm(item.brand);
+    const brandN = nb(item.brand);
     const toks = raw.split(/[\s·_\-/]+/).map(norm).filter(Boolean)
       .filter((tk, i) => !(i === 0 && brandN && tk === brandN))
       .filter((tk) => !/^\d+$/.test(tk));
@@ -123,7 +145,7 @@
     return out;
   }
 
-  const coreOnly = (hit, item) => { const b = norm(item.brand); return hit.some((h) => h !== b && !(b && h.length >= 2 && b.includes(h))); };
+  const coreOnly = (hit, item) => { const b = nb(item.brand); return hit.some((h) => h !== b && !(b && h.length >= 2 && b.includes(h))); };
   function scoreItem(item, text, brandsInText, wantWeights, want, wantForm) {
     let best = null;
     const variants = [item.name];
@@ -131,11 +153,11 @@
     for (const v of variants) {
       const ts = parts(item, v);
       if (!ts.length) continue;
-      const brandN = norm(item.brand);
+      const brandN = nb(item.brand);
       let bh = 0;
       if (brandN.length >= 2) {
         if (text.includes(brandN)) bh = 1;
-        else if (brandN.length >= 3 && approx(text, brandN) <= 1) bh = 0.5;
+        else if (brandN.length >= 3 && near(text, brandN, 1)) bh = 0.5;
       }
       let W = 0, M = 0, chars = 0, coreHit = 0, coreChars = 0;
       const hit = [];
@@ -193,6 +215,7 @@
     const top = { item: it, name: it.name, score: 0.6, hit: [], hint: true };   // 단서가 약하니 60%: 확신으로 보이지 않게
     return [top, ...res.filter((h) => h.name !== top.name)].slice(0, (opts && opts.limit) || 6);
   }
+  let brandFor = null, brandLen = -1, brandAll = new Set();
   function searchCore(items, rawText, opts) {
     const o = opts || {};
     let text = norm(stripUnits(rawText)).slice(0, 1500);
@@ -205,12 +228,14 @@
     String(rawText || "").replace(/(\d{2,3})\s*(?:g|그램)/gi, (m, n) => { wantWeights.add(Number(n)); return m; });
     const rawS = String(rawText || "");
     const wantForm = /용기|컵|사발|cup|bowl/i.test(rawS) ? "컵라면" : /봉지/.test(rawS) ? "봉지라면" : "";
-    const brandSet = new Set();
-    for (const it of items) { const b = norm(it.brand); if (b.length >= 2) brandSet.add(b); }
-    const brandsInText = new Set([...brandSet].filter((b) => text.includes(b)));
+    // (속도) 브랜드 목록은 DB가 바뀔 때만 다시 만든다
+    if (brandFor !== items || brandLen !== items.length) { brandFor = items; brandLen = items.length; brandAll = new Set(); for (const it of items) { const b = nb(it.brand); if (b.length >= 2) brandAll.add(b); } }
+    const brandsInText = new Set([...brandAll].filter((b) => text.includes(b)));
     const byName = new Map();
     for (const item of items) {
-      const r = scoreItem(item, text, new Set([...brandsInText].filter((b) => b !== norm(item.brand))), wantWeights, want, wantForm);
+      // 이 제품 브랜드를 뺀 '글자에 있는 다른 브랜드' 수만 쓴다(제품마다 집합을 만들지 않음)
+      const others = { size: brandsInText.size - (brandsInText.has(nb(item.brand)) ? 1 : 0) };
+      const r = scoreItem(item, text, others, wantWeights, want, wantForm);
       if (r && r.score >= (o.min == null ? 0.3 : o.min)) byName.set(item.name, { item, name: item.name, score: r.score, hit: r.hit, learned: false });
     }
     // 학습된 별칭: 예전에 사용자가 "이 글자 = 이 제품"이라고 알려 준 것 + 기본 포장 문구(로고가 한자·붓글씨라 이름이 안 읽히는 제품)
@@ -218,7 +243,7 @@
       const key = norm(al.k);
       if (key.length < 3) continue;
       const exact = text.includes(key);
-      if (!exact && !(key.length >= 5 && approx(text, key) <= 1)) continue;
+      if (!exact && !(key.length >= 5 && near(text, key, 1))) continue;
       const item = items.find((it) => it.name === al.to);
       if (!item) continue;
       const cur = byName.get(item.name);

@@ -513,6 +513,9 @@
     const passes = [], extra = [];
     let best = null;
     const joined = () => [best ? best.text : "", ...extra].join("\n");
+    // (속도) 같은 글자는 다시 채점하지 않는다: 제품명 확신 검사는 DB 전체를 훑어 한 번에 수백 ms 가 든다
+    let lastT = null, lastS = 0;
+    const scoreOf = (t) => (t === lastT ? lastS : ((lastT = t), (lastS = score(t))));
     for (let k = 0; k < Math.min(variants.length, maxPasses); k += 1) {
       if (k && performance.now() > deadline) break;
       const v = variants[k];
@@ -520,7 +523,7 @@
       progressTag = k ? `${T("{v} 재시도", { v: T(v.label) })} · ` : "";
       const { data } = await w.recognize(rotate(v.make(), angle));
       const text = (data && data.text) || "";
-      const s = score(text);
+      const s = scoreOf(text);
       passes.push({ label: v.label, ok: s >= enough, ms: performance.now() - t0, score: s });
       if (!best || s > best.score) best = { text, score: s, label: v.label };
       if (s >= enough) break;
@@ -545,11 +548,12 @@
             const t1 = performance.now(), r = await w.recognize(im);
             const tx = (r && r.data && r.data.text) || "";
             if (tx.trim()) extra.push(tx);
-            const s2 = score(joined());
+            // 색 덩어리 첫 묶음 전에는 어차피 멈추지 않으므로 채점을 미룬다(글자가 안 늘었으면 앞 점수 그대로)
+            const s2 = ti >= minIdx - 1 ? scoreOf(joined()) : lastS;
             passes.push({ label: tv.label, ok: s2 >= enough, ms: performance.now() - t1, score: s2 });
             if (s2 >= enough && ti >= minIdx - 1) { hit = true; break; }
           }
-          if (!hit && score(joined()) >= enough) hit = true;
+          if (!hit && scoreOf(joined()) >= enough) hit = true;
         } finally { await w.setParameters({ tessedit_pageseg_mode: "3" }).catch(() => null); }
         if (hit) break;
       }
