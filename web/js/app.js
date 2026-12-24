@@ -18,9 +18,9 @@ const STORE = {
   aiUse: "ramen-ai-use",       // { day, count } 이 휴대폰의 하루 AI 호출 수
 };
 // 앱 버전: version.json 과 다르면 묵은 캐시를 버리고 새로 받는다. 배포할 때 version.json·sw.js 와 같이 올린다.
-const APP_VERSION = "2027.02.05-gen47";
+const APP_VERSION = "2027.02.06-gen48";
 // sw.js 의 CACHE 번호와 같게 올린다. 드로어 하단에 v4.0 처럼 보인다.
-const CACHE_NO = 75;
+const CACHE_NO = 76;
 const CFG = window.RAMEN_CONFIG || {};
 // 기기 지역: 첫 실행에서만 감지해 저장하고, 국가별 1일 나트륨 기준을 엔진에 연결한다(사용자가 바꾼 값이 항상 우선).
 const Region = window.RamenRegion || null;
@@ -2751,6 +2751,8 @@ function cutTable(raw, b, max) {
   return cv;
 }
 // 자른 영양표 인식: 바코드는 사진 전체에서 찾고, 숫자는 잘라 낸 표에서만 읽는다. 바코드 제품의 DB 값이 있으면 나란히 대조한다.
+// 이어 찍는 사진이 특정 제품에 묶여 있는지(바코드·기준 제품·고정 이름). 확인 화면의 "다시 찍기"처럼 빈 초안만 넘어온 것은 묶이지 않은 새 사진으로 보고 제품 찾기를 한다.
+function tiedPhoto(p) { return !!(p && (p.barcode || p.ref || p.keepName)); }
 async function analyzeTable(c) {
   const pending = c.pending, S = window.RamenSources;
   let code = (pending && pending.barcode) || "";
@@ -2784,7 +2786,7 @@ async function analyzeTable(c) {
   } catch (error) { err = (error && error.message) || t("글자를 읽지 못했습니다."); }
   if (state.view !== "camera") return;
   // 숫자를 거의 못 읽었고 바코드 제품도 없으면, 표가 아니라 앞면을 찍은 것일 수 있다: 사진 전체에서 제품명을 찾아 후보 카드를 먼저 보인다
-  if (!ref && !pending && !((got && got.parsed && got.parsed.found) >= 3) && window.RamenFuzzy) {
+  if (!ref && !tiedPhoto(pending) && !((got && got.parsed && got.parsed.found) >= 3) && window.RamenFuzzy) {
     setPipe({ local: "run", note: "제품/영양성분 매칭 중" });
     let hits = [], ocrText = (got && got.text) || "";
     try {
@@ -3066,10 +3068,10 @@ async function analyzeImage(img, pendingBarcode) {
     try { hits = window.RamenFuzzy.search(state.items, ocrText, { aliases: aliasList(), limit: 6, kr: regionIsKr(), country: originCountry(ocrText, code, true) }); } catch (_) { hits = []; }
     diagLog(`${t("2순위 로컬 DB 이름 검색")}: ${hits.length ? hits.slice(0, 3).map((h) => `${dn(h.item)} ${Math.round(h.score * 100)}%`).join(", ") : t("없음")}`);
   }
-  if (!pendingBarcode && !code) hits = withPhotoMem(hits, img);   // 글자로 못 찾아도 예전에 고른 사진과 비슷하면 후보로
+  if (!tiedPhoto(pendingBarcode) && !code) hits = withPhotoMem(hits, img);   // 글자로 못 찾아도 예전에 고른 사진과 비슷하면 후보로
   // 영양표만 찍어 숫자가 3개 이상 읽혔는데 이름 일치가 약하면(제품명이 안 찍힌 사진), 엉뚱한 후보 카드 대신 읽은 숫자가 채워진 입력 폼으로 바로 간다.
   const tableOnly = parsed && parsed.found >= 4 && (!hits.length || hits[0].score < 0.75);   // 영양표 숫자(예: 250kcal)가 이름과 우연히 겹친 약한 일치는 무시
-  if (!pendingBarcode && !tableOnly && hits.length && hits[0].score >= FUZZY_LOW && pickCands(hits, hits[0].score >= FUZZY_OK ? 0.5 : FUZZY_LOW).length) {
+  if (!tiedPhoto(pendingBarcode) && !tableOnly && hits.length && hits[0].score >= FUZZY_LOW && pickCands(hits, hits[0].score >= FUZZY_OK ? 0.5 : FUZZY_LOW).length) {
     setPipe({ local: "ok", off: "skip", ai: "skip", note: "후보 찾음" });
     showCandidates(hits, { img, code, pendingBarcode, base, parsed, ocrText, ocrError, ocrPasses });
     return;
