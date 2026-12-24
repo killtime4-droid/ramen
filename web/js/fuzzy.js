@@ -126,7 +126,9 @@
       const hit = [];
       for (const t of ts) {
         W += t.w;
-        const { q, d } = quality(text, t.tok);
+        let { q, d } = quality(text, t.tok);
+        // 브랜드가 든 이름 조각('오뚜기밥')이 브랜드만 읽혀서('오뚜기') 비슷하게 맞은 것은 인정하지 않는다: 나머지('밥')도 글자에 있어야 한다
+        if (q > 0 && d > 0 && brandN.length >= 2 && t.tok !== brandN && t.tok.includes(brandN) && !text.includes(t.tok.split(brandN).join(""))) q = 0;
         M += t.w * q;
         if (q > 0) {
           chars += Math.max(0, t.tok.length - d) * (t.generic ? 0.4 : 1);

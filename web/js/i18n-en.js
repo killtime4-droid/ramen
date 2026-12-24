@@ -720,3 +720,5 @@ Object.assign(window.RAMEN_EN, { "식약처 공식 값({d}) · {w}g 기준: 열�
 Object.assign(window.RAMEN_EN, { "'{q}' · 똑같은 이름이 없어 비슷한 이름으로 찾았습니다.": "'{q}' · No exact match, so showing similar names." });
 /* v7.1 앞면 큰 글씨 판독 */
 Object.assign(window.RAMEN_EN, { "큰 글씨": "Large text", "큰 글씨 반전": "Large text (inverted)", "큰 글씨 색 분리": "Large text (color split)" });
+Object.assign(window.RAMEN_EN, { "큰 글씨 90°": "Large text 90°", "큰 글씨 반전 90°": "Large text (inverted) 90°", "큰 글씨 270°": "Large text 270°", "큰 글씨 반전 270°": "Large text (inverted) 270°" });
+Object.assign(window.RAMEN_EN, { "큰 글씨 밝기 반전": "Large text (brightness inverted)", "큰 글씨 밝기 반전 90°": "Large text (brightness inverted) 90°", "큰 글씨 밝기 반전 270°": "Large text (brightness inverted) 270°", "큰 글씨 색 분리 90°": "Large text (color split) 90°", "큰 글씨 색 분리 270°": "Large text (color split) 270°" });

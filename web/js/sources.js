@@ -529,7 +529,10 @@
         let hit = false;
         try {
           await w.setParameters({ tessedit_pageseg_mode: "11" });
-          for (const tv of titleVariants(img, angle)) {
+          // 옆으로 누운 사진(휴대폰을 돌려 찍음)은 똑바른 쪽 3가지 다음에 90°·270° 돌린 것도 본다
+          const side = (deg, tag) => titleVariants(img, angle + deg).filter((v, i) => i !== 2).map((v) => Object.assign(v, { label: `${v.label} ${tag}` }));
+          const tvs = [...titleVariants(img, angle), ...side(90, "90°"), ...side(-90, "270°")];
+          for (const tv of tvs) {
             const t1 = performance.now(), r = await w.recognize(tv.make());
             const tx = (r && r.data && r.data.text) || "";
             if (tx.trim()) extra.push(tx);
@@ -569,6 +572,7 @@
     };
     return [
       { label: "큰 글씨", make: () => paint((r, g, b) => 0.299 * r + 0.587 * g + 0.114 * b) },
+      { label: "큰 글씨 밝기 반전", make: () => paint((r, g, b) => 255 - (0.299 * r + 0.587 * g + 0.114 * b)) },   // 검정 바탕 노랑 글씨
       { label: "큰 글씨 반전", make: () => paint((r, g, b) => 255 - Math.min(r, g, b)) },
       { label: "큰 글씨 색 분리", make: () => { const [R, G, B] = bgColor(); return paint((r, g, b) => Math.max(0, 255 - Math.sqrt((r - R) ** 2 + (g - G) ** 2 + (b - B) ** 2) * 1.6)); } },
     ];

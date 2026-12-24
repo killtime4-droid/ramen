@@ -18,9 +18,9 @@ const STORE = {
   aiUse: "ramen-ai-use",       // { day, count } 이 휴대폰의 하루 AI 호출 수
 };
 // 앱 버전: version.json 과 다르면 묵은 캐시를 버리고 새로 받는다. 배포할 때 version.json·sw.js 와 같이 올린다.
-const APP_VERSION = "2027.02.01-gen43";
+const APP_VERSION = "2027.02.02-gen44";
 // sw.js 의 CACHE 번호와 같게 올린다. 드로어 하단에 v4.0 처럼 보인다.
-const CACHE_NO = 71;
+const CACHE_NO = 72;
 const CFG = window.RAMEN_CONFIG || {};
 // 기기 지역: 첫 실행에서만 감지해 저장하고, 국가별 1일 나트륨 기준을 엔진에 연결한다(사용자가 바꾼 값이 항상 우선).
 const Region = window.RamenRegion || null;
@@ -2783,6 +2783,27 @@ async function analyzeTable(c) {
     diagLog(`${t("영양표 인식")}: ${got.passes.map((x) => `${t(x.label)} ${x.score}`).join(" → ")} · ${Math.round(got.passes.reduce((n, x) => n + x.ms, 0))}ms`);
   } catch (error) { err = (error && error.message) || t("글자를 읽지 못했습니다."); }
   if (state.view !== "camera") return;
+  // 숫자를 거의 못 읽었고 바코드 제품도 없으면, 표가 아니라 앞면을 찍은 것일 수 있다: 사진 전체에서 제품명을 찾아 후보 카드를 먼저 보인다
+  if (!ref && !pending && !((got && got.parsed && got.parsed.found) >= 3) && window.RamenFuzzy) {
+    setPipe({ local: "run", note: "제품/영양성분 매칭 중" });
+    let hits = [], ocrText = (got && got.text) || "";
+    try {
+      const front = await Promise.race([
+        S.recognize(c.raw || c.img, (msg) => setPipe({ note: msg }), { score: (tx) => (fuzzyConfident(tx) ? 5 : 0), enough: 5, maxPasses: 1, deadline: 6000, title: true }),
+        new Promise((_, no) => setTimeout(() => no(new Error("timeout")), 15000)),
+      ]);
+      ocrText = [front.fuzzyText || front.text, ocrText].join("\n");
+      hits = window.RamenFuzzy.search(state.items, ocrText, { aliases: aliasList(), limit: 6, kr: regionIsKr(), country: originCountry(ocrText, code, true) });
+      diagLog(`${t("2순위 로컬 DB 이름 검색")}: ${hits.length ? hits.slice(0, 3).map((h) => `${dn(h.item)} ${Math.round(h.score * 100)}%`).join(", ") : t("없음")}`);
+    } catch (_) { hits = []; }
+    if (state.view !== "camera") return;
+    if (hits.length && hits[0].score >= FUZZY_LOW && pickCands(hits, hits[0].score >= FUZZY_OK ? 0.5 : FUZZY_LOW).length) {
+      setPipe({ ocr: "ok", local: "ok", off: "skip", ai: "skip", note: "후보 찾음" });
+      showCandidates(hits, { img: c.img, code, pendingBarcode: null, base, parsed: got && got.parsed, ocrText, ocrError: err, ocrPasses: got ? got.passes : [] });
+      return;
+    }
+    setPipe({ local: "miss" });
+  }
   const parsed = got && got.parsed, draft = Object.assign({}, base || {});
   if (parsed) {
     for (const [k, v] of Object.entries(parsed.nutrition)) if (v != null) draft[k] = v;
