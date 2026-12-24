@@ -530,19 +530,26 @@
         try {
           await w.setParameters({ tessedit_pageseg_mode: "11" });
           // 옆으로 누운 사진(휴대폰을 돌려 찍음)은 똑바른 쪽 3가지 다음에 90°·270° 돌린 것도 본다
-          const side = (deg, tag) => titleVariants(img, angle + deg).filter((v, i) => i !== 2).map((v) => Object.assign(v, { label: `${v.label} ${tag}` }));
-          // 순서: 똑바른 '큰 글씨' → 90°·270° '큰 글씨' → 나머지 색 처리들 (시간 상한 안에 누운 사진도 한 번은 보도록)
-          const up = titleVariants(img, angle), s90 = side(90, "90°"), s270 = side(-90, "270°");
-          const tvs = [up[0], s90[0], s270[0], ...up.slice(1), ...s90.slice(1), ...s270.slice(1)];
-          for (const tv of tvs) {
+          // 표용 기울기 추정은 앞면 사진에서 크게 빗나가곤 한다(실제 2° → 추정 -16°). 제목 판은 사진 그대로(0°·90°·270°) 읽고, 보정본은 맨 뒤 보조로만.
+          const side = (deg, tag) => titleVariants(img, deg).filter((v, i) => i !== 2 && i < 4).map((v) => Object.assign(v, { label: `${v.label} ${tag}` }));
+          const up = titleVariants(img, 0), s90 = side(90, "90°"), s270 = side(-90, "270°");
+          // 똑바른 '큰 글씨' → 색 덩어리(테두리 굵은 제목) → 90°·270° → 나머지
+          const cm5 = up.filter((v) => v.cm === 5), cm7 = up.filter((v) => v.cm === 7);
+          const skew = Math.abs(angle) >= 3 ? [Object.assign(titleVariants(img, angle)[0], { label: "큰 글씨 기울기 보정" })] : [];
+          const tvs = [up[0], ...cm5, s90[0], s270[0], ...cm7, up[1], up[2], up[3], ...s90.slice(1), ...s270.slice(1), ...skew];
+          const minIdx = 1 + cm5.length;   // 색 덩어리 첫 묶음까지는 읽고 멈춘다('새우탕'만 보고 '큰사발면'을 놓치지 않게)
+          for (const [ti, tv] of tvs.entries()) {
             if (performance.now() > deadline) break;   // 시간 상한을 넘기면 더 읽지 않는다
-            const t1 = performance.now(), r = await w.recognize(tv.make());
+            const im = tv.make();
+            if (!im) continue;   // 색 덩어리가 없는 사진
+            const t1 = performance.now(), r = await w.recognize(im);
             const tx = (r && r.data && r.data.text) || "";
             if (tx.trim()) extra.push(tx);
             const s2 = score(joined());
             passes.push({ label: tv.label, ok: s2 >= enough, ms: performance.now() - t1, score: s2 });
-            if (s2 >= enough) { hit = true; break; }
+            if (s2 >= enough && ti >= minIdx - 1) { hit = true; break; }
           }
+          if (!hit && score(joined()) >= enough) hit = true;
         } finally { await w.setParameters({ tessedit_pageseg_mode: "3" }).catch(() => null); }
         if (hit) break;
       }
@@ -573,12 +580,43 @@
       for (let i = 0; i < a.length; i += 16) { const key = ((a[i] >> 4) << 8) | ((a[i + 1] >> 4) << 4) | (a[i + 2] >> 4); const n = (hist.get(key) || 0) + 1; hist.set(key, n); if (n > bn) { bn = n; bk = key; } }
       return [((bk >> 8) & 15) * 16 + 8, ((bk >> 4) & 15) * 16 + 8, (bk & 15) * 16 + 8];
     };
+    // 색 덩어리: 사진의 주요 색 K개를 찾고(간단한 k-평균), 2~40%를 차지하는 색마다 '그 색만 검게' 칠한 판을 따로 읽는다.
+    // 흰 테두리에 빨강·노랑을 채운 굵은 제품명처럼, 밝기로는 바탕과 구별되지 않는 글씨를 색으로 떼어 낸다.
+    const masks = {};
+    const colorMasks = (K) => {
+      if (masks[K]) return masks[K];
+      const a = src(), N = w * h, step = Math.max(1, Math.floor(N / 6000)), pts = [];
+      for (let i = 0; i < N; i += step) pts.push(i * 4);
+      let C = [];
+      for (let j = 0; j < K; j += 1) { const q = pts[Math.floor(((j + 0.5) * pts.length) / K)]; C.push([a[q], a[q + 1], a[q + 2]]); }
+      const near = (o) => { let bi = 0, bd = Infinity; for (let j = 0; j < K; j += 1) { const d = (a[o] - C[j][0]) ** 2 + (a[o + 1] - C[j][1]) ** 2 + (a[o + 2] - C[j][2]) ** 2; if (d < bd) { bd = d; bi = j; } } return bi; };
+      for (let it = 0; it < 8; it += 1) {
+        const S = C.map(() => [0, 0, 0, 0]);
+        for (const o of pts) { const s = S[near(o)]; s[0] += a[o]; s[1] += a[o + 1]; s[2] += a[o + 2]; s[3] += 1; }
+        C = S.map((s, j) => (s[3] ? [s[0] / s[3], s[1] / s[3], s[2] / s[3]] : C[j]));
+      }
+      const lab = new Uint8Array(N), cnt = new Array(K).fill(0);
+      for (let i = 0; i < N; i += 1) { lab[i] = near(i * 4); cnt[lab[i]] += 1; }
+      masks[K] = cnt.map((n, j) => [j, n / N]).filter(([, r]) => r >= 0.02 && r <= 0.4).map(([j]) => j);
+      masks[K].lab = lab;
+      return masks[K];
+    };
+    const colorMask = (K, n) => {
+      const keep = colorMasks(K), j = keep[n];
+      if (j == null) return null;
+      const lab = keep.lab, c = document.createElement("canvas"); c.width = w; c.height = h;
+      const x = c.getContext("2d"), o = x.createImageData(w, h);
+      for (let i = 0; i < lab.length; i += 1) { const v = lab[i] === j ? 0 : 255; o.data[i * 4] = o.data[i * 4 + 1] = o.data[i * 4 + 2] = v; o.data[i * 4 + 3] = 255; }
+      x.putImageData(o, 0, 0); return rotate(c, angle);
+    };
     return [
       { label: "큰 글씨", make: () => paint((r, g, b) => 0.299 * r + 0.587 * g + 0.114 * b) },
       { label: "큰 글씨 밝기 반전", make: () => paint((r, g, b) => 255 - (0.299 * r + 0.587 * g + 0.114 * b)) },   // 검정 바탕 노랑 글씨
       { label: "큰 글씨 반전", make: () => paint((r, g, b) => 255 - Math.min(r, g, b)) },
       { label: "큰 글씨 색 분리", make: () => { const [R, G, B] = bgColor(); return paint((r, g, b) => Math.max(0, 255 - Math.sqrt((r - R) ** 2 + (g - G) ** 2 + (b - B) ** 2) * 1.6)); } },
-    ];
+      { label: "큰 글씨 색 덩어리", make: () => colorMask(5, 0), group: [5, 4] },   // 5색: 최대 4판
+      { label: "큰 글씨 색 덩어리 7", make: () => colorMask(7, 0), group: [7, 5] },  // 7색: 최대 5판
+    ].flatMap((v) => (v.group ? Array.from({ length: v.group[1] }, (_, n) => ({ label: v.label, make: () => colorMask(v.group[0], n), cm: v.group[0] })) : [v]));
   }
 
   /* ---------- 영양성분표 크롭 인식 ----------

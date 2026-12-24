@@ -725,3 +725,4 @@ Object.assign(window.RAMEN_EN, { "큰 글씨 밝기 반전": "Large text (bright
 Object.assign(window.RAMEN_EN, { "사진 기억": "Photo memory" });
 Object.assign(window.RAMEN_EN, { "사진이 너무 작습니다({w}×{h}). 글자를 읽으려면 카메라로 원본 크기로 찍어 주세요.": "Photo is too small ({w}×{h}). Take it with the camera at full size so the text can be read." });
 Object.assign(window.RAMEN_EN, { "틀린 사진 기억을 지웠습니다.": "Removed the wrong photo memory." });
+Object.assign(window.RAMEN_EN, { "큰 글씨 색 덩어리": "Large text (color clusters)", "큰 글씨 색 덩어리 7": "Large text (7 color clusters)", "큰 글씨 기울기 보정": "Large text (deskewed)" });

@@ -18,9 +18,9 @@ const STORE = {
   aiUse: "ramen-ai-use",       // { day, count } 이 휴대폰의 하루 AI 호출 수
 };
 // 앱 버전: version.json 과 다르면 묵은 캐시를 버리고 새로 받는다. 배포할 때 version.json·sw.js 와 같이 올린다.
-const APP_VERSION = "2027.02.09-gen51";
+const APP_VERSION = "2027.02.10-gen52";
 // sw.js 의 CACHE 번호와 같게 올린다. 드로어 하단에 v4.0 처럼 보인다.
-const CACHE_NO = 79;
+const CACHE_NO = 80;
 const CFG = window.RAMEN_CONFIG || {};
 // 기기 지역: 첫 실행에서만 감지해 저장하고, 국가별 1일 나트륨 기준을 엔진에 연결한다(사용자가 바꾼 값이 항상 우선).
 const Region = window.RamenRegion || null;
@@ -2802,7 +2802,7 @@ async function analyzeTable(c) {
     let hits = [], ocrText = (got && got.text) || "";
     try {
       const front = await Promise.race([
-        S.recognize(c.raw || c.img, (msg) => setPipe({ note: msg }), { score: (tx) => (fuzzyConfident(tx) ? 5 : 0), enough: 5, maxPasses: 1, deadline: 9000, title: true }),   // 누운 사진은 90° 판독까지 가야 해서 9초
+        S.recognize(c.raw || c.img, (msg) => setPipe({ note: msg }), { score: (tx) => (fuzzySure(tx) ? 5 : 0), enough: 5, maxPasses: 1, deadline: 9000, title: true }),   // 누운 사진은 90° 판독까지 가야 해서 9초
         new Promise((_, no) => setTimeout(() => no(new Error("timeout")), 20000)),
       ]);
       ocrText = [front.fuzzyText || front.text, ocrText].join("\n");
@@ -2855,6 +2855,13 @@ function ocrExtraLang(code) {
 }
 function regionIsKr() { try { return Region && Region.current().code === "KR" ? true : undefined; } catch (_) { return undefined; } }
 function aliasList() { try { return window.RamenEvolution ? window.RamenEvolution.aliases() : []; } catch (_) { return []; } }
+// 앞면 판독을 일찍 멈춰도 될 만큼 확실한가(75%+). 55%짜리 일치에서 멈추면 '새우탕'만 읽고 '큰사발면'을 못 읽은 채 끝난다.
+function fuzzySure(text) {
+  try {
+    const top = window.RamenFuzzy && window.RamenFuzzy.search(state.items, text, { aliases: aliasList(), limit: 1, kr: regionIsKr(), country: originCountry(text, "", true) })[0];
+    return !!top && top.score >= 0.75;
+  } catch (_) { return false; }
+}
 function fuzzyConfident(text) {
   try {
     const top = window.RamenFuzzy && window.RamenFuzzy.search(state.items, text, { aliases: aliasList(), limit: 1, kr: regionIsKr(), country: originCountry(text, "", true) })[0];
@@ -3081,7 +3088,7 @@ async function analyzeImage(img, pendingBarcode) {
     const ocr = await Promise.race([
       window.RamenSources.recognize(img, (msg) => setPipe({ note: msg }), {
         // 숫자를 충분히 읽었거나, 글자가 로컬 DB 제품과 또렷이 맞으면 더 돌리지 않는다.
-        score: (text) => Math.max(window.RamenSources.parseNutrition(text, learned).found, fuzzyConfident(text) ? 5 : 0),
+        score: (text) => Math.max(window.RamenSources.parseNutrition(text, learned).found, fuzzySure(text) ? 5 : 0),
         enough: 5,
         lang: ocrExtraLang(code),   // 바코드로 일본·태국·중국·대만·베트남이 확인될 때만 해당 언어 추가(최초 1회 내려받기)
         maxPasses: 2,        // 처음 1회 + 재시도 최대 1회

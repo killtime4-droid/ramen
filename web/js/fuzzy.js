@@ -45,6 +45,8 @@
       if (d > 1) continue;
       // 맞은 두 글자가 "라면"·"국수"처럼 흔한 말이면(예: "쌀라면"↔"신라면") 우연의 일치로 본다.
       const same = [0, 1, 2].filter((k) => text[s + k] === tok[k]).map((k) => tok[k]).join("");
+      // 읽힌 쪽이 '사발면' 같은 흔한 말이면 한 글자 다른 이름('사리면')으로 보지 않는다
+      if (d === 1 && GENERIC.has(text.slice(s, s + 3))) continue;
       if (d === 0 || !GENERIC.has(same)) return true;
     }
     return false;
@@ -67,9 +69,22 @@
   function quality(text, tok) {
     if (text.includes(tok)) return { q: 1, d: 0 };
     const fl = finalLoose(text, tok);
-    const r = qualityCore(text, tok);
-    return fl && fl.q > r.q ? fl : r;
+    let r = qualityCore(text, tok);
+    if (fl && fl.q > r.q) r = fl;
+    // 비슷하게만 맞았는데 흔한 말('큰사발면')을 뺀 나머지('김치')가 글자에 없으면, 흔한 말만 겹친 것이므로 인정하지 않는다
+    if (r.q > 0 && r.d > 0) {
+      let rest = tok;
+      for (const g of GENERIC_LONG) if (rest.length > g.length) rest = rest.split(g).join("");
+      if (rest !== tok && rest.length >= 1 && !text.includes(rest)) r = { q: 0, d: 9 };
+    }
+    // 긴 이름의 앞부분만 읽힌 경우('까르보불닭' ← '까르보불닭볶음면'): 앞 60% 이상(4자 이상)이 그대로 있으면 인정
+    if (r.q < 0.7 && tok.length >= 6 && hangulCount(tok) >= 6) {
+      const n = Math.max(4, Math.ceil(tok.length * 0.6));
+      if (text.includes(tok.slice(0, n))) r = { q: 0.7, d: tok.length - n };
+    }
+    return r;
   }
+  const GENERIC_LONG = [...GENERIC].filter((g) => g.length >= 2).sort((x, y) => y.length - x.length);
   function qualityCore(text, tok) {
     if (tok.length === 3 && /^[가-힣]+$/.test(tok)) {
       if (subst3(text, tok)) return { q: 0.7, d: 1 };
@@ -109,7 +124,7 @@
   }
 
   const coreOnly = (hit, item) => { const b = norm(item.brand); return hit.some((h) => h !== b && !(b && h.length >= 2 && b.includes(h))); };
-  function scoreItem(item, text, brandsInText, wantWeights, want) {
+  function scoreItem(item, text, brandsInText, wantWeights, want, wantForm) {
     let best = null;
     const variants = [item.name];
     if (item.name_ko && item.name_ko !== item.name) variants.push(item.name_ko);
@@ -144,6 +159,8 @@
       // 글자가 짧고 깨끗한데 전부 설명되면(예: "너구리") 제품명에 맛 같은 단어가 더 있어도 후보로 올린다.
       if (ex >= 0.95 && coreHit && coreOnly(hit, item) && M / W >= 0.7) score = Math.max(score, 0.6 + 0.2 * (M / W));
       if (item.weight && wantWeights.has(Math.round(item.weight))) score += 0.06;
+      // 포장에 '용기·컵·사발'(또는 '봉지')이 읽혔으면 같은 형태를 앞세운다(진라면 순한맛 ↔ 진라면 순한맛 컵)
+      if (wantForm && item.form) score += item.form === wantForm ? 0.03 : /라면$/.test(item.form) ? -0.02 : 0;
       // 핵심 단어(브랜드 제외)가 하나도 안 맞으면 흔한 말(라면·국수·사발…)만 겹친 것이므로 후보가 될 수 없다.
       if (!coreHit) score = Math.min(score * 0.3, 0.28);   // 일반어만 겹치면 30% 미만
       else if (coreChars < 3 && !bh) score = Math.min(score, 0.5);
@@ -186,12 +203,14 @@
     const want = o.country || (kr ? "한국" : null);   // 판별된 포장지 국가(DB의 국가명). 같은 나라 제품을 앞세우고 다른 나라는 감점한다.
     const wantWeights = new Set();
     String(rawText || "").replace(/(\d{2,3})\s*(?:g|그램)/gi, (m, n) => { wantWeights.add(Number(n)); return m; });
+    const rawS = String(rawText || "");
+    const wantForm = /용기|컵|사발|cup|bowl/i.test(rawS) ? "컵라면" : /봉지/.test(rawS) ? "봉지라면" : "";
     const brandSet = new Set();
     for (const it of items) { const b = norm(it.brand); if (b.length >= 2) brandSet.add(b); }
     const brandsInText = new Set([...brandSet].filter((b) => text.includes(b)));
     const byName = new Map();
     for (const item of items) {
-      const r = scoreItem(item, text, new Set([...brandsInText].filter((b) => b !== norm(item.brand))), wantWeights, want);
+      const r = scoreItem(item, text, new Set([...brandsInText].filter((b) => b !== norm(item.brand))), wantWeights, want, wantForm);
       if (r && r.score >= (o.min == null ? 0.3 : o.min)) byName.set(item.name, { item, name: item.name, score: r.score, hit: r.hit, learned: false });
     }
     // 학습된 별칭: 예전에 사용자가 "이 글자 = 이 제품"이라고 알려 준 것 + 기본 포장 문구(로고가 한자·붓글씨라 이름이 안 읽히는 제품)
