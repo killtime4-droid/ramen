@@ -170,9 +170,10 @@
     const res = searchCore(items, rawText, opts);
     const t = norm(rawText);
     if ((res[0] ? res[0].score : 0) >= 0.55 || !/amyun|ramyu/.test(t) || /jin|jjin|neoguri|ansung|chapag|yeul|kimchi|samyang|buldak/.test(t)) return res;
-    const more = searchCore(items, String(rawText) + " 농심 신라면", opts);
-    if (!more[0] || more[0].score <= (res[0] ? res[0].score : 0)) return res;
-    const top = Object.assign({}, more[0], { score: Math.min(more[0].score, 0.6) });   // 단서가 약하니 60%를 넘겨 '확신'으로 보이지 않게
+    // 기본 DB의 국내 제품으로 정한다(영문 이름의 해외 묶음 제품이 끌려오지 않게) · '사발·컵' 글자가 보이면 컵 제품
+    const it = items.find((x) => x.name === (/사발|컵|용기|cup|bowl/i.test(String(rawText)) ? "농심 신라면 큰사발면 (114g)" : "농심 신라면 (120g)"));
+    if (!it) return res;
+    const top = { item: it, name: it.name, score: 0.6, hit: [], hint: true };   // 단서가 약하니 60%: 확신으로 보이지 않게
     return [top, ...res.filter((h) => h.name !== top.name)].slice(0, (opts && opts.limit) || 6);
   }
   function searchCore(items, rawText, opts) {
