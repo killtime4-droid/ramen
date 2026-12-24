@@ -713,3 +713,6 @@ Object.assign(window.RAMEN_EN = window.RAMEN_EN || {}, {
 Object.assign(window.RAMEN_EN = window.RAMEN_EN || {}, { "수입·판매 {b}": "Imported/sold by {b}" });
 /* v6.7 검색 정확도순 · 식약처 원본 오류 경고 */
 Object.assign(window.RAMEN_EN = window.RAMEN_EN || {}, { "정확도순": "Best match", "100g당 값이 지나치게 낮음(1개·1회 값일 수 있음)": "Per-100g value looks too low (may be per piece or serving)" });
+/* v6.8 단위 오류 자동 보정 */
+Object.assign(window.RAMEN_EN = window.RAMEN_EN || {}, { "열량을 kJ로 적은 값 → kcal로 환산": "Energy was entered in kJ → converted to kcal", "열량 단위 이중 환산 → 바로잡음": "Energy was converted twice → corrected", "나트륨 단위(g·mg) 오류 → 바로잡음": "Sodium unit (g/mg) error → corrected" });
+Object.assign(window.RAMEN_EN, { "식약처 공식 값({d}) · {w}g 기준: 열량 {k}kcal · 나트륨 {n}mg": "MFDS official ({d}) · per {w} g: {k} kcal · sodium {n} mg", "내장 DB 값과 식약처 공식 값이 다름 (포장지 확인 필요)": "Built-in value differs from MFDS official value (check the package)" });

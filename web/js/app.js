@@ -18,9 +18,9 @@ const STORE = {
   aiUse: "ramen-ai-use",       // { day, count } 이 휴대폰의 하루 AI 호출 수
 };
 // 앱 버전: version.json 과 다르면 묵은 캐시를 버리고 새로 받는다. 배포할 때 version.json·sw.js 와 같이 올린다.
-const APP_VERSION = "2027.01.28-gen39";
+const APP_VERSION = "2027.01.29-gen40";
 // sw.js 의 CACHE 번호와 같게 올린다. 드로어 하단에 v4.0 처럼 보인다.
-const CACHE_NO = 67;
+const CACHE_NO = 68;
 const CFG = window.RAMEN_CONFIG || {};
 // 기기 지역: 첫 실행에서만 감지해 저장하고, 국가별 1일 나트륨 기준을 엔진에 연결한다(사용자가 바꾼 값이 항상 우선).
 const Region = window.RamenRegion || null;
@@ -155,8 +155,43 @@ function mathIssues(v) {
   return S.checkNutrition(v, { alcohol }).issues;
 }
 const WET_SNACK = /젤리|제리|쁘띠첼|데르뜨|밀감|감귤|한라봉|망고|판나코타|타코야끼|떡볶이|돌체구스토|멘토스|구미|푸딩|곤약|양갱|무스|젤로|한천|크림|앙금|시럽|껌|무설탕|제로|저당|슈가프리|알룰로스|jelly|gummy|pudding|konjac|zero/i;   // 물이 많거나 당알코올이라 원래 낮은 것
+/* 외부 자료의 단위 실수 바로잡기(100g당 값으로 판단, 내가 저장·확인한 값과 내장 DB 값은 건드리지 않는다)
+   ① 열량을 kJ 로 적음(탄·단·지 계산의 약 4.18배) → ÷4.184   ② kJ 가 아닌데 ÷4.184 를 한 번 더 함(약 1/4.18) → ×4.184
+   ③ 나트륨 100g당 40,000mg 초과(소금 100%도 약 39,300mg) → mg 를 g 칸에 적은 것 → ÷1000 */
+const LOWCAL = /무설탕|제로|저당|슈가프리|알룰로스|스테비아|에리스리톨|자일리톨|말티톨|당알코올|씨드니처|zero|sugar.?free|no sugar|diet|light|lite|keto|allulose|erythritol|xylitol|stevia|sans sucre|ohne zucker/i;
+function unitFix(item) {
+  const n = item.n100;
+  if (!n || item.custom || item.confirmed || !item.fetched) return [];
+  const fixes = [], c = n.carbo, p = n.pro, f = n.fat, k = n.kcal;
+  const th = c != null && p != null && f != null ? 4 * c + 4 * p + 9 * f : null;
+  let kf = 1;
+  if (k != null && th >= 30 && c + p + f <= 105 && item.cat !== "alcohol" && !(Math.abs(k - th) <= th * 0.3)) {
+    if (Math.abs(k / 4.184 - th) <= th * 0.15) kf = 1 / 4.184;
+    // 반대 방향은 당알코올·알룰로스 제품(원래 열량이 낮음)과 헷갈리기 쉬워, 열량의 1/4 이상이 지방·단백질에서 나와야만 고친다
+    else if (Math.abs(k * 4.184 - th) <= th * 0.15 && 9 * f + 4 * p >= th * 0.25 && item.cat !== "drink" && !LOWCAL.test(`${item.name} ${item.brand || ""}`)) kf = 4.184;
+  }
+  const nf = n.na != null && n.na > 40000 && n.na / 1000 <= 40000 ? 1 / 1000 : 1;
+  if (kf === 1 && nf === 1) return [];
+  item.n100 = Object.assign({}, n);
+  if (kf !== 1) { item.n100.kcal = Math.round(k * kf); if (item.kcal != null) item.kcal = Math.round(item.kcal * kf); fixes.push(kf < 1 ? "열량을 kJ로 적은 값 → kcal로 환산" : "열량 단위 이중 환산 → 바로잡음"); }
+  if (nf !== 1) { item.n100.na = Math.round(n.na * nf); if (item.na != null) item.na = Math.round(item.na * nf); fixes.push("나트륨 단위(g·mg) 오류 → 바로잡음"); }
+  item.basis = [item.basis, ...fixes.map((x) => t(x))].filter(Boolean).join(" · ");
+  return fixes;
+}
+// 내장 DB 제품 ↔ 식약처 공식 값 대조: 같은 제품이 식약처 자료에 있으면 1개 기준으로 맞춰 보여 주고, 10% 넘게 다르면 알린다
+function officialHtml(src) {
+  const o = src && !src.custom && !src.fetched && state.official ? state.official.get(src.name) : null;
+  if (!o || !o.n100 || !src.weight) return "";
+  const k = src.weight / 100, ok = o.n100.kcal != null ? Math.round(o.n100.kcal * k) : null, on = o.n100.na != null ? Math.round(o.n100.na * k) : null;
+  const off = (a, b) => a != null && b != null && Math.abs(a - b) > Math.max(b * 0.1, 15);
+  const bad = off(src.kcal, ok) || off(src.na, on);
+  const d = o.lmt ? new Date(o.lmt * 1000) : null, date = d && !Number.isNaN(d.getTime()) ? `${d.getFullYear()}.${String(d.getMonth() + 1).padStart(2, "0")}` : "";
+  const line = t("식약처 공식 값({d}) · {w}g 기준: 열량 {k}kcal · 나트륨 {n}mg", { d: date, w: Math.round(src.weight), k: ok == null ? "-" : ok.toLocaleString("en-US"), n: on == null ? "-" : on.toLocaleString("en-US") });
+  return `<div class="${bad ? "warnbox" : "tip"}" style="margin:8px 0 0">${bad ? `<b class="mathbad">${t("내장 DB 값과 식약처 공식 값이 다름 (포장지 확인 필요)")}</b><br>` : ""}${esc(line)}</div>`;
+}
 function auditItem(raw) {
   const item = Object.assign({}, raw);
+  const fixed = unitFix(item);
   const reasons = [];
   let converted = false;
   const verified = !item.source && !item.custom;
@@ -191,7 +226,7 @@ function auditItem(raw) {
   }
   if (item.kcal == null) reasons.push(t("열량 정보 없음"));
   if (item.na == null && !other) reasons.push(t("나트륨 정보 없음"));
-  Object.defineProperty(item, "_audit", { value: { converted, check: reasons.length > 0, reasons, math }, enumerable: false });
+  Object.defineProperty(item, "_audit", { value: { converted, check: reasons.length > 0, reasons, math, fixed }, enumerable: false });
   return item;
 }
 
@@ -223,15 +258,18 @@ function rebuildItems() {
   const ownBlob = packItems.length ? `|${[...state.base.items, ...custom].map((i) => nz(i.name)).join("|")}|` : "";
   const ramenTwin = (item) => item.pack && item.cat === "ramen" && String(item.name).split(/[()]/).concat(item.name).map(nz).some((tk) => tk.length >= 3 && /[가-힣]/.test(tk) && ownBlob.includes(tk));
   // 식약처 공식 DB(3순위): 내 제품·내장 1,224개와 같은 제품은 버리고, 오픈푸드DB(4·5순위)에 같은 제품이 있으면 그쪽을 버리되 바코드·사진만 물려받는다(식약처 자료에는 바코드가 없다)
-  const Pk = window.RamenPacks, mfds = [];
+  const Pk = window.RamenPacks, mfds = [], official = state.official = new Map();
   let mfdsTwin = null;
   if (Pk && Pk.twinIndex && ((state.mfds || []).length || (state.mfdsFound || []).length)) {
     const ownTwin = Pk.twinIndex([...custom, ...state.base.items]);
     const M = mfdsReady("core", state.mfds || NO_ITEMS), F = mfdsReady("found", state.mfdsFound || NO_ITEMS);
     for (const X of [M, F]) { X.off.clear(); for (const it of X.list) {
       it.barcode = it._bc; it.image = it._img; delete it.bc_from;   // 지난번에 물려받은 바코드·사진은 아래에서 다시 정한다
-      if (!names.has(it.name) && !baseNames.has(it.name) && !(it.barcode && ownCodes.has(bcKey(it.barcode))) && !(X === F && (M.codes.has(it.code) || usedNames.has(it.name))) && !ownTwin(it)) { mfds.push(it); usedNames.add(it.name); }
+      let tw = null;
+      if (!names.has(it.name) && !baseNames.has(it.name) && !(it.barcode && ownCodes.has(bcKey(it.barcode))) && !(X === F && (M.codes.has(it.code) || usedNames.has(it.name))) && !(tw = ownTwin(it))) { mfds.push(it); usedNames.add(it.name); }
       else X.off.add(it);
+      // 내장 DB 제품과 같은 제품(용량까지 같은 것)의 식약처 값: 화면에서 나란히 대조한다(가장 최근 자료)
+      if (tw && !tw.custom && !tw.fetched && tw.weight && Math.abs((it.pack_g || it.weight) - tw.weight) <= Math.max(1, tw.weight * 0.02) && (!official.has(tw.name) || (it.lmt || 0) > (official.get(tw.name).lmt || 0))) official.set(tw.name, it);
     } }
     if (F.list.length) mfds.sort((a, b) => koCmp(a.name, b.name));
     mfdsTwin = (item) => M.twin(item) || F.twin(item);
@@ -1499,6 +1537,7 @@ function renderDetail() {
       ${src.source === "off" && !(src.fetched && src.country === offCountry()) ? `<div class="src-warn">${t("해외판 기준 · 국내 제품과 다를 수 있음")}</div>` : ""}
       ${src._audit && src._audit.check ? `<div class="warnbox" style="margin:8px 0 0">${(src._audit.math || []).length ? `<b class="mathbad">${t("수치 오차 의심 (포장지 확인 필요)")}</b><br>` : `${t("확인 필요")} · `}${esc(src._audit.reasons.join(" · "))}${src.verified === false || (src._audit.math || []).length ? `<br><button type="button" class="linkbtn" id="fix-values">${t("값 수정·제보 (저장하면 확인 완료)")}</button>` : ""}</div>` : ""}
       ${src.verified === true && src.vsrc ? `<p class="vtag${isAiEst(src) ? " aiest" : ""}">${t(VSRC_TEXT[src.vsrc] || "검증됨")}</p>` : ""}
+      ${officialHtml(src)}
       ${src._audit && src._audit.converted ? `<div class="tip" style="margin:8px 0 0">${t("100g 기준 값으로 보여 {w}g 1개 기준으로 환산했습니다.", { w: Math.round(src.weight) })}</div>` : ""}
       ${allergyHit.length ? `<div class="alert-bad">${A.icon("alert")}${t("알레르기 충돌")} · ${esc(allergyHit.map(tv).join(", "))}</div>` : ""}
       <div class="hero">
