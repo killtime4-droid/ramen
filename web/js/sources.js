@@ -531,8 +531,11 @@
           await w.setParameters({ tessedit_pageseg_mode: "11" });
           // 옆으로 누운 사진(휴대폰을 돌려 찍음)은 똑바른 쪽 3가지 다음에 90°·270° 돌린 것도 본다
           const side = (deg, tag) => titleVariants(img, angle + deg).filter((v, i) => i !== 2).map((v) => Object.assign(v, { label: `${v.label} ${tag}` }));
-          const tvs = [...titleVariants(img, angle), ...side(90, "90°"), ...side(-90, "270°")];
+          // 순서: 똑바른 '큰 글씨' → 90°·270° '큰 글씨' → 나머지 색 처리들 (시간 상한 안에 누운 사진도 한 번은 보도록)
+          const up = titleVariants(img, angle), s90 = side(90, "90°"), s270 = side(-90, "270°");
+          const tvs = [up[0], s90[0], s270[0], ...up.slice(1), ...s90.slice(1), ...s270.slice(1)];
           for (const tv of tvs) {
+            if (performance.now() > deadline) break;   // 시간 상한을 넘기면 더 읽지 않는다
             const t1 = performance.now(), r = await w.recognize(tv.make());
             const tx = (r && r.data && r.data.text) || "";
             if (tx.trim()) extra.push(tx);

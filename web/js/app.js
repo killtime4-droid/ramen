@@ -18,9 +18,9 @@ const STORE = {
   aiUse: "ramen-ai-use",       // { day, count } 이 휴대폰의 하루 AI 호출 수
 };
 // 앱 버전: version.json 과 다르면 묵은 캐시를 버리고 새로 받는다. 배포할 때 version.json·sw.js 와 같이 올린다.
-const APP_VERSION = "2027.02.02-gen44";
+const APP_VERSION = "2027.02.03-gen45";
 // sw.js 의 CACHE 번호와 같게 올린다. 드로어 하단에 v4.0 처럼 보인다.
-const CACHE_NO = 72;
+const CACHE_NO = 73;
 const CFG = window.RAMEN_CONFIG || {};
 // 기기 지역: 첫 실행에서만 감지해 저장하고, 국가별 1일 나트륨 기준을 엔진에 연결한다(사용자가 바꾼 값이 항상 우선).
 const Region = window.RamenRegion || null;
@@ -2789,8 +2789,8 @@ async function analyzeTable(c) {
     let hits = [], ocrText = (got && got.text) || "";
     try {
       const front = await Promise.race([
-        S.recognize(c.raw || c.img, (msg) => setPipe({ note: msg }), { score: (tx) => (fuzzyConfident(tx) ? 5 : 0), enough: 5, maxPasses: 1, deadline: 6000, title: true }),
-        new Promise((_, no) => setTimeout(() => no(new Error("timeout")), 15000)),
+        S.recognize(c.raw || c.img, (msg) => setPipe({ note: msg }), { score: (tx) => (fuzzyConfident(tx) ? 5 : 0), enough: 5, maxPasses: 1, deadline: 9000, title: true }),   // 누운 사진은 90° 판독까지 가야 해서 9초
+        new Promise((_, no) => setTimeout(() => no(new Error("timeout")), 20000)),
       ]);
       ocrText = [front.fuzzyText || front.text, ocrText].join("\n");
       hits = window.RamenFuzzy.search(state.items, ocrText, { aliases: aliasList(), limit: 6, kr: regionIsKr(), country: originCountry(ocrText, code, true) });

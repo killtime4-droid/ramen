@@ -159,10 +159,16 @@
     return best;
   }
 
+  /* 기본 포장 문구: 큰 로고가 한자 붓글씨(辛)라 한글·영문 판독으로는 이름이 안 나오는 제품. 포장에 함께 인쇄된 문구로 찾는다. */
+  const PACK_PHRASE = [
+    { k: "매울신", add: "농심 신라면" },   // '매울 辛' 이 읽히면 '농심 신라면' 이라고 읽힌 셈 친다(큰사발면·블랙 같은 형제 제품도 그대로 앞설 수 있게)
+    { k: "shinramyun", add: "농심 신라면" },
+  ];
   /* search(items, rawText, { aliases, limit, min }) → [{ item, name, score, hit, learned }] 일치도 높은 순 */
   function search(items, rawText, opts) {
     const o = opts || {};
-    const text = norm(stripUnits(rawText)).slice(0, 1500);
+    let text = norm(stripUnits(rawText)).slice(0, 1500);
+    for (const ph of PACK_PHRASE) if (text.includes(ph.k) && !text.includes(norm(ph.add))) text += norm(ph.add);
     if (text.length < 3 || !items || !items.length) return [];
     // 한글 비중이 높거나 호출 쪽이 KR 이라고 알려 주면 한국 제품 쪽으로 보정
     const kr = o.kr === true || (o.kr !== false && hangulCount(text) >= 3);
@@ -177,7 +183,7 @@
       const r = scoreItem(item, text, new Set([...brandsInText].filter((b) => b !== norm(item.brand))), wantWeights, want);
       if (r && r.score >= (o.min == null ? 0.3 : o.min)) byName.set(item.name, { item, name: item.name, score: r.score, hit: r.hit, learned: false });
     }
-    // 학습된 별칭: 예전에 사용자가 "이 글자 = 이 제품"이라고 알려 준 것
+    // 학습된 별칭: 예전에 사용자가 "이 글자 = 이 제품"이라고 알려 준 것 + 기본 포장 문구(로고가 한자·붓글씨라 이름이 안 읽히는 제품)
     for (const al of o.aliases || []) {
       const key = norm(al.k);
       if (key.length < 3) continue;
