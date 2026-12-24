@@ -18,9 +18,9 @@ const STORE = {
   aiUse: "ramen-ai-use",       // { day, count } 이 휴대폰의 하루 AI 호출 수
 };
 // 앱 버전: version.json 과 다르면 묵은 캐시를 버리고 새로 받는다. 배포할 때 version.json·sw.js 와 같이 올린다.
-const APP_VERSION = "2027.02.04-gen46";
+const APP_VERSION = "2027.02.05-gen47";
 // sw.js 의 CACHE 번호와 같게 올린다. 드로어 하단에 v4.0 처럼 보인다.
-const CACHE_NO = 74;
+const CACHE_NO = 75;
 const CFG = window.RAMEN_CONFIG || {};
 // 기기 지역: 첫 실행에서만 감지해 저장하고, 국가별 1일 나트륨 기준을 엔진에 연결한다(사용자가 바꾼 값이 항상 우선).
 const Region = window.RamenRegion || null;
@@ -2793,7 +2793,7 @@ async function analyzeTable(c) {
         new Promise((_, no) => setTimeout(() => no(new Error("timeout")), 20000)),
       ]);
       ocrText = [front.fuzzyText || front.text, ocrText].join("\n");
-      hits = window.RamenFuzzy.search(state.items, ocrText, { aliases: aliasList(), limit: 6, kr: regionIsKr(), country: originCountry(ocrText, code, true) });
+      hits = withPhotoMem(window.RamenFuzzy.search(state.items, ocrText, { aliases: aliasList(), limit: 6, kr: regionIsKr(), country: originCountry(ocrText, code, true) }), c.img);
       diagLog(`${t("2순위 로컬 DB 이름 검색")}: ${hits.length ? hits.slice(0, 3).map((h) => `${dn(h.item)} ${Math.round(h.score * 100)}%`).join(", ") : t("없음")}`);
     } catch (_) { hits = []; }
     if (state.view !== "camera") return;
@@ -2857,6 +2857,75 @@ function learnFrom(text, name) {
   } catch (_) { /* 학습 실패는 흐름을 막지 않는다 */ }
   return false;
 }
+// 사진 기억: 사진으로 찾아 고른 제품의 작은 색·모양 지문(약 100개 숫자)을 이 기기에만 남겨,
+// 다음에 비슷한 사진이 오면 후보로 먼저 보인다. 로고가 한자·붓글씨라 글자로는 못 찾는 포장용(서버·키 없음).
+STORE.photoMem = "ramen-photo-mem";
+const PM_MAX = 200, PM_MIN = 0.65;   // 같은 포장 다른 사진 76~91%, 다른 포장 38% 이하(시험)
+function photoPrint(img) {
+  try {
+    const W = img && (img.naturalWidth || img.width), H = img && (img.naturalHeight || img.height);
+    if (!W || !H) return null;
+    const N = 24, cv = document.createElement("canvas");
+    cv.width = N; cv.height = N;
+    const x = cv.getContext("2d", { willReadFrequently: true });
+    x.drawImage(img, W * 0.12, H * 0.12, W * 0.76, H * 0.76, 0, 0, N, N);   // 가운데만 본다(바탕·손가락을 덜 보게)
+    const p = x.getImageData(0, 0, N, N).data;
+    const hist = new Array(28).fill(0), lum = new Array(64).fill(0), cnt = new Array(64).fill(0);
+    for (let i = 0, k = 0; i < p.length; i += 4, k++) {
+      const r = p[i] / 255, g = p[i + 1] / 255, b = p[i + 2] / 255, mx = Math.max(r, g, b), d = mx - Math.min(r, g, b), s = mx ? d / mx : 0;
+      if (s > 0.25 && mx > 0.2) {   // 색 있는 칸: 색상 12칸 × 진하기 2칸
+        const h = mx === r ? ((g - b) / d + 6) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4;
+        hist[Math.min(11, Math.floor(h * 2)) * 2 + (s > 0.6 ? 1 : 0)]++;
+      } else hist[24 + Math.min(3, Math.floor(mx * 4))]++;   // 무채색: 밝기 4칸
+      const gi = Math.floor(Math.floor(k / N) / 3) * 8 + Math.floor((k % N) / 3);
+      lum[gi] += 0.299 * r + 0.587 * g + 0.114 * b; cnt[gi]++;
+    }
+    return { h: hist.map((v) => Math.round((v / (N * N)) * 1000)), g: lum.map((v, i) => Math.round((v / cnt[i]) * 255)) };
+  } catch (_) { return null; }
+}
+function pmCorr(a, b) {
+  const n = a.length, ma = a.reduce((s, v) => s + v, 0) / n, mb = b.reduce((s, v) => s + v, 0) / n;
+  let sab = 0, sa = 0, sb = 0;
+  for (let i = 0; i < n; i++) { const x = a[i] - ma, y = b[i] - mb; sab += x * y; sa += x * x; sb += y * y; }
+  return sa && sb ? sab / Math.sqrt(sa * sb) : 0;
+}
+function pmRot(g) { const o = new Array(64); for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) o[y * 8 + x] = g[(7 - x) * 8 + y]; return o; }
+// 0~1: 색 분포 겹침 60% + 밝기 배치 상관 40%(휴대폰을 돌려 찍어도 되게 4방향 중 가장 비슷한 쪽)
+function photoSim(a, b) {
+  if (!a || !b || !a.h || !b.h) return 0;
+  let inter = 0;
+  for (let i = 0; i < 28; i++) inter += Math.min(a.h[i] || 0, b.h[i] || 0);
+  let g = b.g, best = -1;
+  for (let k = 0; k < 4; k++) { best = Math.max(best, pmCorr(a.g, g)); g = pmRot(g); }
+  return 0.6 * (inter / 1000) + 0.4 * Math.max(0, best);
+}
+function photoLearn(img, name) {
+  const fp = name && photoPrint(img);
+  if (!fp || !findItem(name)) return;
+  const list = loadJSON(STORE.photoMem, []).filter((e) => !(e.n === name && photoSim(e.f, fp) > 0.97));   // 거의 같은 사진은 하나만
+  list.unshift({ n: name, f: fp, t: Date.now() });
+  saveJSON(STORE.photoMem, list.slice(0, PM_MAX));
+}
+function photoRecall(img) {
+  const list = loadJSON(STORE.photoMem, []);
+  if (!Array.isArray(list) || !list.length) return [];
+  const fp = photoPrint(img);
+  if (!fp) return [];
+  const best = new Map();
+  for (const e of list) { const s = photoSim(e.f, fp); if (s >= PM_MIN && !(best.get(e.n) >= s)) best.set(e.n, s); }
+  return [...best].sort((a, b) => b[1] - a[1]).slice(0, 2).map(([n, s]) => ({ item: findItem(n), name: n, s })).filter((m) => m.item);
+}
+// 글자 후보에 사진 기억을 더한다: 기억과 같은 제품은 점수를 올리고, 없던 제품은 후보로 넣는다(최대 75% · 자동으로 열지 않음)
+function withPhotoMem(hits, img) {
+  let mem = [];
+  try { mem = photoRecall(img); } catch (_) { mem = []; }
+  if (!mem.length) return hits || [];
+  diagLog(`${t("사진 기억")}: ${mem.map((m) => `${dn(m.item)} ${Math.round(m.s * 100)}%`).join(", ")}`);
+  const sc = (m) => Math.max(0.6, Math.min(0.75, m.s - 0.15));
+  const out = (hits || []).map((h) => { const m = mem.find((x) => x.name === h.name); return m ? Object.assign({}, h, { score: Math.max(h.score, sc(m)), photo: true }) : h; });
+  for (const m of mem) if (!out.some((h) => h.name === m.name)) out.push({ item: m.item, name: m.name, score: sc(m), hit: [], photo: true });
+  return out.sort((a, b) => b.score - a.score).slice(0, 6);
+}
 function pickCands(hits, min) {
   const top = hits && hits[0] ? hits[0].score : 0;
   return (hits || []).filter((h) => h.score >= (min || 0.5) && h.score >= top - 0.25).slice(0, 3);
@@ -2866,7 +2935,7 @@ function candCards(list, vision) {
     const it = h.item;
     return `<button type="button" class="cand" data-i="${i}">
       <span class="cd-nm"><b>${esc(dn(it).replace(/\s*\((?:[\d.]+g|100g당)\)\s*$/, ""))}</b>
-        <small>${esc(dbrand(it))}${it.weight ? ` · ${Math.round(it.weight)}g` : ""} · ${esc(tv(it.country))}${it.form === "컵라면" ? ` · ${t("컵")}` : ""}${h.learned ? ` · ${t("학습한 글자")}` : ""}${vision ? `<br>${it.kcal == null ? "-" : Math.round(it.kcal)} kcal · Na ${it.na == null ? "-" : Math.round(it.na).toLocaleString("en-US")} mg` : ""}</small></span>
+        <small>${esc(dbrand(it))}${it.weight ? ` · ${Math.round(it.weight)}g` : ""} · ${esc(tv(it.country))}${it.form === "컵라면" ? ` · ${t("컵")}` : ""}${h.learned ? ` · ${t("학습한 글자")}` : ""}${h.photo ? ` · ${t("사진 기억")}` : ""}${vision ? `<br>${it.kcal == null ? "-" : Math.round(it.kcal)} kcal · Na ${it.na == null ? "-" : Math.round(it.na).toLocaleString("en-US")} mg` : ""}</small></span>
       <span class="cd-pct">${t("일치 {n}%", { n: Math.round(h.score * 100) })}</span>
     </button>`;
   }).join("");
@@ -2909,6 +2978,7 @@ function chooseCandidate(name, text, ctx) {
     if (h) { visionPick(h.item, ctx.vision); return; }
   }
   learnFrom(text, name);
+  if (ctx && ctx.img) photoLearn(ctx.img, name);   // 사진 기억(다음에 비슷한 사진이면 후보로)
   if (ctx && ctx.code && !barcodeLinks()[ctx.code]) linkBarcode(ctx.code, name);
   state.cands = null;
   openKnownProduct(name, ctx && ctx.code ? { source: "barcode", barcode: ctx.code } : { source: "photo" }, ctx && ctx.img);
@@ -2996,6 +3066,7 @@ async function analyzeImage(img, pendingBarcode) {
     try { hits = window.RamenFuzzy.search(state.items, ocrText, { aliases: aliasList(), limit: 6, kr: regionIsKr(), country: originCountry(ocrText, code, true) }); } catch (_) { hits = []; }
     diagLog(`${t("2순위 로컬 DB 이름 검색")}: ${hits.length ? hits.slice(0, 3).map((h) => `${dn(h.item)} ${Math.round(h.score * 100)}%`).join(", ") : t("없음")}`);
   }
+  if (!pendingBarcode && !code) hits = withPhotoMem(hits, img);   // 글자로 못 찾아도 예전에 고른 사진과 비슷하면 후보로
   // 영양표만 찍어 숫자가 3개 이상 읽혔는데 이름 일치가 약하면(제품명이 안 찍힌 사진), 엉뚱한 후보 카드 대신 읽은 숫자가 채워진 입력 폼으로 바로 간다.
   const tableOnly = parsed && parsed.found >= 4 && (!hits.length || hits[0].score < 0.75);   // 영양표 숫자(예: 250kcal)가 이름과 우연히 겹친 약한 일치는 무시
   if (!pendingBarcode && !tableOnly && hits.length && hits[0].score >= FUZZY_LOW && pickCands(hits, hits[0].score >= FUZZY_OK ? 0.5 : FUZZY_LOW).length) {
@@ -3413,6 +3484,7 @@ function renderLinking() {
     button.onclick = () => {
       if (link.barcode) { linkBarcode(link.barcode, button.dataset.name); toast(t("바코드 연결")); }
       if (link.ocrText) learnFrom(link.ocrText, button.dataset.name);   // 직접 고른 제품으로 글자 오인식을 배운다
+      if (link.img) photoLearn(link.img, button.dataset.name);         // 사진 기억
       state.linking = null;
       openProduct(button.dataset.name, { source: "barcode", barcode: link.barcode });
     };

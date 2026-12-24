@@ -722,3 +722,4 @@ Object.assign(window.RAMEN_EN, { "'{q}' · 똑같은 이름이 없어 비슷한 
 Object.assign(window.RAMEN_EN, { "큰 글씨": "Large text", "큰 글씨 반전": "Large text (inverted)", "큰 글씨 색 분리": "Large text (color split)" });
 Object.assign(window.RAMEN_EN, { "큰 글씨 90°": "Large text 90°", "큰 글씨 반전 90°": "Large text (inverted) 90°", "큰 글씨 270°": "Large text 270°", "큰 글씨 반전 270°": "Large text (inverted) 270°" });
 Object.assign(window.RAMEN_EN, { "큰 글씨 밝기 반전": "Large text (brightness inverted)", "큰 글씨 밝기 반전 90°": "Large text (brightness inverted) 90°", "큰 글씨 밝기 반전 270°": "Large text (brightness inverted) 270°", "큰 글씨 색 분리 90°": "Large text (color split) 90°", "큰 글씨 색 분리 270°": "Large text (color split) 270°" });
+Object.assign(window.RAMEN_EN, { "사진 기억": "Photo memory" });
