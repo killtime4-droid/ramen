@@ -18,9 +18,9 @@ const STORE = {
   aiUse: "ramen-ai-use",       // { day, count } 이 휴대폰의 하루 AI 호출 수
 };
 // 앱 버전: version.json 과 다르면 묵은 캐시를 버리고 새로 받는다. 배포할 때 version.json·sw.js 와 같이 올린다.
-const APP_VERSION = "2027.02.08-gen50";
+const APP_VERSION = "2027.02.09-gen51";
 // sw.js 의 CACHE 번호와 같게 올린다. 드로어 하단에 v4.0 처럼 보인다.
-const CACHE_NO = 78;
+const CACHE_NO = 79;
 const CFG = window.RAMEN_CONFIG || {};
 // 기기 지역: 첫 실행에서만 감지해 저장하고, 국가별 1일 나트륨 기준을 엔진에 연결한다(사용자가 바꾼 값이 항상 우선).
 const Region = window.RamenRegion || null;
@@ -2920,6 +2920,15 @@ function photoLearn(img, name) {
   list.unshift({ n: name, f: fp, t: Date.now() });
   saveJSON(STORE.photoMem, list.slice(0, PM_MAX));
 }
+// "이 중에 없어요": 이 사진으로 보인 사진 기억 후보는 틀린 것이므로, 이 사진과 비슷한 그 제품의 기억을 지운다
+function photoForget(img, names) {
+  const fp = names && names.length && photoPrint(img);
+  if (!fp) return 0;
+  const list = loadJSON(STORE.photoMem, []);
+  const keep = list.filter((e) => !(names.includes(e.n) && photoSim(e.f, fp) >= 0.85));
+  if (keep.length !== list.length) saveJSON(STORE.photoMem, keep);
+  return list.length - keep.length;
+}
 function photoRecall(img) {
   const list = loadJSON(STORE.photoMem, []);
   if (!Array.isArray(list) || !list.length) return [];
@@ -3680,6 +3689,8 @@ function renderCamera() {
       b.onclick = () => { const h = c.list[Number(b.dataset.i)]; if (h) chooseCandidate(h.name, c.text, c.ctx); };
     });
     if ($("cd-none")) $("cd-none").onclick = async () => {
+      const wrong = (c.list || []).filter((h) => h.photo).map((h) => h.name);
+      if (wrong.length && c.ctx && c.ctx.img && photoForget(c.ctx.img, wrong)) toast(t("틀린 사진 기억을 지웠습니다."));
       if (c.ctx.vision) {   // 이 단계에 없으면 다음 DB → 끝까지 없으면 AI 추정치
         const v = c.ctx.vision, seq = visionSeq;
         state.cands = null; state.busy = true; setPipe({ note: "실제 DB와 대조하는 중" }); renderCamera();
