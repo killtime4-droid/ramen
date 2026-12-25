@@ -339,9 +339,41 @@
     }
     // ' · 공장명' 꼬리만 다른 같은 제품은 하나만 남긴다(후보 칸이 같은 제품으로 차지 않게)
     const seen = new Set();
-    return [...byName.values()].sort((a, b) => b.score - a.score || (b.wm || 0) - (a.wm || 0) || (b.bn || 0) - (a.bn || 0) || a.name.length - b.name.length)
+    const arr = [...byName.values()].sort((a, b) => b.score - a.score || (b.wm || 0) - (a.wm || 0) || (b.bn || 0) - (a.bn || 0) || a.name.length - b.name.length);
+    coverFirst(arr, text);
+    return arr
       .filter((h) => { const k = h.name.replace(/\s+·\s+.*$/, ""); if (seen.has(k)) return false; seen.add(k); return true; })
       .slice(0, o.limit || 6);
+  }
+
+  // 점수가 거의 같으면(6점 안) 사진 글자를 더 많이 설명하는 이름을 앞에 둔다: '포트넘앤메이슨 로제 스파클링티'에서
+  // '로제'가 빠진 제품보다 '로제'까지 든 제품, '디카페인 왕메가카페라떼'에서 '디카페인'까지 든 제품. 그 이름의 글자 묶음이
+  // 대부분(75%+) 사진 글자에 있어야 하고(없는 말이 많은 긴 이름은 아님), 2글자 이상 더 설명해야 바꾼다.
+  function coverOf(name, text) {
+    const n = norm(String(name).replace(/\s+·\s+.*$/, "").replace(/\([^)]*\d[^)]*\)\s*$/, ""));
+    if (n.length < 2) return { c: 0, r: 0 };
+    const cov = new Uint8Array(text.length); let inT = 0, tot = 0;
+    for (let i = 0; i + 1 < n.length; i += 1) {
+      const g = n.slice(i, i + 2); tot += 1;
+      let p = text.indexOf(g);
+      if (p >= 0) inT += 1;
+      while (p >= 0) { cov[p] = 1; cov[p + 1] = 1; p = text.indexOf(g, p + 1); }
+    }
+    let c = 0; for (const v of cov) c += v;
+    return { c, r: tot ? inT / tot : 0 };
+  }
+  function coverFirst(arr, text) {
+    if (arr.length < 2 || text.length > 120) return;
+    const top = arr[0], t = coverOf(top.name, text);
+    let best = null, bc = null;
+    for (const h of arr.slice(1, 8)) {
+      if (h.score < top.score - 0.06 || h.learned || top.learned) continue;
+      const c = coverOf(h.name, text);
+      if (c.r >= 0.75 && c.c >= t.c + 2 && (!bc || c.c > bc.c)) { best = h; bc = c; }
+    }
+    if (!best) return;
+    arr.splice(arr.indexOf(best), 1);
+    arr.unshift(Object.assign(best, { score: Math.max(best.score, Math.min(top.score, 1)) }));
   }
 
   // 후보를 골라 줬을 때 배울 "잘못 읽힌 글자 조각": 제품 단어들이 글자 속에서 놓인 구간 전체
