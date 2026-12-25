@@ -1,0 +1,42 @@
+name: Weekly data update
+# 매주 월요일 새벽 3시(한국 시간)에 식약처 표준데이터·오픈푸드DB 신제품을 받아 web/data 의 식약처 자료와 바코드 표를 다시 만든다.
+# 점검(tools/weekly_update.py)을 통과하고 바뀐 것이 있을 때만 커밋하고, 사이트 배포(pages.yml)를 부른다. 앱 코드·라면 DB는 건드리지 않는다.
+on:
+  schedule:
+    - cron: "0 18 * * 0"   # UTC 일요일 18:00 = 한국 월요일 03:00
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: weekly-data
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: 받기 · 다시 만들기 · 점검 · 반영
+        run: python tools/weekly_update.py
+      - name: 바뀐 것이 있으면 커밋하고 배포
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git add web/data tools/data
+          if git diff --cached --quiet -- web/data; then
+            echo "앱 자료는 그대로"; git diff --cached --quiet || { git config user.name "ramen-data-bot"; git config user.email "41898282+github-actions[bot]@users.noreply.github.com"; git commit -q -m "Data: 오픈푸드DB 반영 시점만 갱신"; git push; }
+            exit 0
+          fi
+          git config user.name "ramen-data-bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -q -F tools/data/last_update.txt
+          git push
+          # 봇이 올린 커밋은 push 이벤트로 배포가 돌지 않으므로 직접 부른다
+          gh workflow run pages.yml --ref main
