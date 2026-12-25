@@ -80,6 +80,22 @@
     }
     return null;
   }
+  // 한 글자만 잘못 읽혔나: 같은 길이 구간에서 딱 한 글자만 다르고, 그 글자도 첫소리(자음)는 같다('새물'↔'샘물', '추코라떼'↔'초코라떼', '듬쁙'↔'듬뿍')
+  function oneSlip(text, s) {
+    const L = s.length;
+    if (L < 2 || text.length < L) return false;
+    const c0 = s.charCodeAt(0), c1 = s.charCodeAt(1);
+    for (let i = 0; i + L <= text.length; i += 1) {
+      // (속도) 앞 두 글자 중 하나는 그대로여야 한다
+      if (text.charCodeAt(i) !== c0 && text.charCodeAt(i + 1) !== c1) continue;
+      let bad = -1, k = 0;
+      for (; k < L; k += 1) if (text[i + k] !== s[k]) { if (bad >= 0) break; bad = k; }
+      if (k < L || bad < 0) continue;
+      const x = syl(text[i + bad]), y = syl(s[bad]);
+      if (x && y && x[0] === y[0]) return true;
+    }
+    return false;
+  }
   function finalLoose(text, tok) {
     if (hangulCount(tok) < 3) return twoLoose(text, tok);
     const nt = noFinal(tok);
@@ -109,7 +125,7 @@
       let rest = tok;
       for (const g of GENERIC_LONG) if (rest.length > g.length) rest = rest.split(g).join("");
       // (받침·모음을 느슨하게 맞춘 경우는 나머지도 느슨한 꼴로 찾는다: '참께라먼'의 '참께' ↔ '참깨')
-      if (rest !== tok && rest.length >= 1 && !text.includes(rest) && !(fl && nfText(text).includes(noFinal(rest)))) r = { q: 0, d: 9 };
+      if (rest !== tok && rest.length >= 1 && !text.includes(rest) && !(fl && nfText(text).includes(noFinal(rest))) && !(hangulCount(rest) >= 2 && oneSlip(text, rest)) && !(hangulCount(tok) >= 4 && oneSlip(text, tok))) r = { q: 0, d: 9 };
     }
     // 긴 이름의 앞부분만 읽힌 경우('까르보불닭' ← '까르보불닭볶음면'): 앞 60% 이상(4자 이상)이 그대로 있으면 인정
     if (r.q < 0.7 && tok.length >= 6 && hangulCount(tok) >= 6) {
@@ -230,7 +246,7 @@
         W += t.w;
         let { q, d } = quality(text, t.tok);
         // 브랜드가 든 이름 조각('오뚜기밥')이 브랜드만 읽혀서('오뚜기') 비슷하게 맞은 것은 인정하지 않는다: 나머지('밥')도 글자에 있어야 한다
-        if (q > 0 && d > 0 && brandN.length >= 2 && t.tok !== brandN && t.tok.includes(brandN) && !text.includes(t.tok.split(brandN).join(""))) q = 0;
+        if (q > 0 && d > 0 && brandN.length >= 2 && t.tok !== brandN && t.tok.includes(brandN) && !text.includes(t.tok.split(brandN).join("")) && !oneSlip(text, t.tok.split(brandN).join(""))) q = 0;
         // 정확히 맞았어도 더 긴 낱말의 일부일 뿐이고, 남는 글자(2자+)를 이 제품의 다른 단어·브랜드로 설명할 수 없으면 덜 믿는다
         const emb = q === 1 && t.tok.length <= 5 && /^[가-힣]+$/.test(t.tok) ? embedIn(t.tok) : null;
         if (emb) {
@@ -250,6 +266,8 @@
       if (!W) continue;
       // 두 글자 단어로만 된 이름('말차 차지 라떼', '단팥 도넛')이 통째로(4자+) 그대로 읽혔으면 우연이 아니다: 핵심으로 인정
       if (!coreHit && ts.length >= 2 && ts.full && ts.full.length >= 4 && text.includes(ts.full) && hangulCount(ts.full) >= 4) { coreHit = 1; coreChars = ts.full.length; hit.push(ts.full); }
+      // 같은 이름이 한 글자만 잘못 읽힌 경우('추코 라떼', '스프쿠림'): 이름 조각이 하나라도 맞았을 때만 본다(속도)
+      else if (!coreHit && M > 0 && ts.length >= 2 && ts.full && ts.full.length >= 4 && hangulCount(ts.full) >= 4 && oneSlip(text, ts.full)) { coreHit = 1; coreChars = ts.full.length - 1; hit.push(ts.full); }
       let conflict = false;
       // 글자에 다른 브랜드가 또렷이 있으면 감점(그 브랜드 글자가 제품 이름에 들어 있으면 예외: '비비고 왕교자', '상하목장 우유')
       if (!bh && brandsInText.size) { let nm = nameNorms.get(v); if (nm === undefined) { nm = norm(v); nameNorms.set(v, nm); } for (const k of brandsInText) if (!keys.has(k) && !nm.includes(k) && !(BRAND_ALIAS.get(k) || []).some((a) => nm.includes(a) || keys.has(a))) { conflict = true; break; } }
@@ -386,7 +404,7 @@
     if (arr.length < 2 || text.length > 120) return;
     const top = arr[0], t = coverOf(top.name, text);
     let best = null, bc = null;
-    for (const h of arr.slice(1, 8)) {
+    for (const h of arr.slice(1, 16)) {
       if (h.score < top.score - 0.08 || h.learned || top.learned || (top.wm && !h.wm)) continue;   // 용량까지 맞은 1순위는 그대로
       const c = coverOf(h.name, text);
       // 정확히 맞은 글자가 2자+ 더 많거나, 정확한 글자는 같고 모음·받침 오인식까지 치면 2자+ 더 많을 때
