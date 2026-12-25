@@ -18,9 +18,9 @@ const STORE = {
   aiUse: "ramen-ai-use",       // { day, count } 이 휴대폰의 하루 AI 호출 수
 };
 // 앱 버전: version.json 과 다르면 묵은 캐시를 버리고 새로 받는다. 배포할 때 version.json·sw.js 와 같이 올린다.
-const APP_VERSION = "2027.02.13-gen55";
+const APP_VERSION = "2027.02.14-gen56";
 // sw.js 의 CACHE 번호와 같게 올린다. 드로어 하단에 v4.0 처럼 보인다.
-const CACHE_NO = 83;
+const CACHE_NO = 84;
 const CFG = window.RAMEN_CONFIG || {};
 // 기기 지역: 첫 실행에서만 감지해 저장하고, 국가별 1일 나트륨 기준을 엔진에 연결한다(사용자가 바꾼 값이 항상 우선).
 const Region = window.RamenRegion || null;
@@ -2299,6 +2299,20 @@ async function handleBarcode(code, snap) {
     openReview(off.draft, { source: "off", barcode: code, basis: off.basis, error: off.warn || "" });
     return;
   }
+  // 오픈푸드DB에 이름만 있고 영양성분이 없으면: 그 이름(+제조사)으로 기본 DB·식약처 전체 자료에서 후보를 찾는다. 고르면 이 바코드가 그 제품에 이어진다
+  const offName = off && off.found && off.draft ? `${off.draft.brand || ""} ${off.draft.name || ""}`.trim() : "";
+  if (offName && /[가-힣]{2}/.test(offName) && window.RamenFuzzy) {
+    setPipe({ local: "run", note: "제품/영양성분 매칭 중" });
+    let hits = [];
+    try { hits = await withFullMfds(window.RamenFuzzy.search(state.items, offName, { aliases: aliasList(), limit: 6, kr: regionIsKr(), country: originCountry(offName, code, true) }), offName, code); } catch (_) { hits = []; }
+    if (state.view !== "camera") return;
+    if (hits.length && hits[0].score >= FUZZY_OK) {
+      setPipe({ local: "ok", note: "후보 찾음" });
+      diagLog(`${t("오픈푸드DB 이름으로 찾은 후보")}: ${hits.slice(0, 3).map((h) => `${dn(h.item)} ${Math.round(h.score * 100)}%`).join(", ")}`);
+      showCandidates(hits, { img: snap, code, pendingBarcode: null, base: null, parsed: null, ocrText: offName, ocrError: "", ocrPasses: [] });
+      return;
+    }
+  }
   if (off && off.found) note = `${t("오픈푸드DB")}: ${off.draft.name || t("이름 없음")} · ${t("영양성분 없음")}`;
   state.linking = { barcode: code, query: "", note, draft: off && off.found ? off.draft : null };
   state.cameraMsg = "";
@@ -2525,6 +2539,7 @@ async function analyzePhoto(file) {
   state.crop = null;
   state.view = "camera";
   state.cameraMsg = "";
+  if (window.RamenPacks && window.RamenPacks.fullWarm && navigator.onLine !== false) window.RamenPacks.fullWarm();   // 사진 판독하는 동안 식약처 전체 이름 색인을 미리 받아 둔다(한 번 받으면 저장)
   try { setPhotoUrl(URL.createObjectURL(file)); } catch (_) { setPhotoUrl(""); }   // 고르자마자 미리보기부터
   state.busy = true;
   if (!pendingBarcode) setPipe({ barcode: "run", note: "바코드 먼저 찾는 중" }, true);
@@ -2837,7 +2852,7 @@ async function analyzeTable(c) {
         new Promise((_, no) => setTimeout(() => no(new Error("timeout")), 20000)),
       ]);
       ocrText = [front.fuzzyText || front.text, ocrText].join("\n");
-      hits = withFamily(withPhotoMem(window.RamenFuzzy.search(state.items, ocrText, { aliases: aliasList(), limit: 6, kr: regionIsKr(), country: originCountry(ocrText, code, true) }), c.img));
+      hits = withFamily(withPhotoMem(await withFullMfds(window.RamenFuzzy.search(state.items, ocrText, { aliases: aliasList(), limit: 6, kr: regionIsKr(), country: originCountry(ocrText, code, true) }), ocrText, code), c.img));
       diagLog(`${t("2순위 로컬 DB 이름 검색")}: ${hits.length ? hits.slice(0, 3).map((h) => `${dn(h.item)} ${Math.round(h.score * 100)}%`).join(", ") : t("없음")}`);
     } catch (_) { hits = []; }
     if (state.view !== "camera") return;
@@ -2887,6 +2902,40 @@ function ocrExtraLang(code) {
 function regionIsKr() { try { return Region && Region.current().code === "KR" ? true : undefined; } catch (_) { return undefined; } }
 function aliasList() { try { return window.RamenEvolution ? window.RamenEvolution.aliases() : []; } catch (_) { return []; } }
 // 앞면 판독을 일찍 멈춰도 될 만큼 확실한가(75%+). 55%짜리 일치에서 멈추면 '새우탕'만 읽고 '큰사발면'을 못 읽은 채 끝난다.
+/* 사진 글자 → 식약처 전체 자료(약 30만)에서도 후보 찾기: 기본 5만 건에서 또렷한 일치(85%+)가 없을 때만.
+   이름 색인으로 후보를 좁혀(packs.fullPool) 상위 10개만 받아 같은 점수로 견주고, 후보에 든 제품은 기기에 저장한다(고르면 바로 열리게). */
+const FULL_PHOTO_SURE = 0.85;
+async function withFullMfds(hits, ocrText, code) {
+  const P = window.RamenPacks, F = window.RamenFuzzy;
+  if (!P || !P.fullPool || !F || !ocrText || (hits[0] && hits[0].score >= FULL_PHOTO_SURE)) return hits;
+  if (!(state.country === "전체" || state.country === "한국") || (String(ocrText).match(/[가-힣]/g) || []).length < 2) return hits;
+  const late = (ms) => new Promise((_, no) => setTimeout(() => no(new Error("timeout")), ms));
+  try {
+    const pool = await Promise.race([P.fullPool(ocrText, 400), late(P.fullReady() ? 5000 : 12000)]);
+    if (!pool.length) return hits;
+    const pre = F.search(pool, ocrText, { limit: 10, kr: true, country: "한국" }).filter((h) => h.score >= FUZZY_LOW * 0.8);
+    if (!pre.length) return hits;
+    const have = new Map((state.mfdsFound || []).map((i) => [i.code, i]));
+    const real = await Promise.race([P.fullItems(pre.map((h) => h.item._fid), new Set([...state.items, ...(state.mfdsFound || [])].map((i) => i.name)), have), late(8000)]);
+    const known = new Set(state.items.map((i) => i.code).filter(Boolean));
+    const fresh = real.filter((i) => !known.has(i.code));
+    if (!fresh.length) return hits;
+    const extra = F.search(fresh, ocrText, { aliases: [], limit: 6, kr: regionIsKr(), country: originCountry(ocrText, code, true) });
+    const seen = new Set();
+    // 거의 같은 점수면 기본 자료(검증·사진 기억이 붙은 쪽)를 앞세운다
+    const merged = [...hits, ...extra.map((h) => Object.assign({}, h, { full: true, score: Math.max(0, h.score - 0.01) }))].sort((a, b) => b.score - a.score)
+      .filter((h) => (seen.has(h.name) ? false : (seen.add(h.name), true))).slice(0, 6);
+    const add = merged.filter((h) => h.full).map((h) => h.item);
+    if (add.length) {
+      const now = new Set((state.mfdsFound || []).map((i) => i.code));
+      state.mfdsFound = [...(state.mfdsFound || []), ...add.filter((i) => !now.has(i.code))].slice(-P.FOUND_MAX);
+      rebuildItems();
+      P.foundPut(state.mfdsFound).catch(() => 0);
+      diagLog(`${t("식약처 전체 자료 후보")}: ${add.slice(0, 3).map((i) => dn(i)).join(", ")}`);
+    }
+    return merged;
+  } catch (_) { return hits; }
+}
 function fuzzySure(text) {
   try {
     const top = window.RamenFuzzy && window.RamenFuzzy.search(state.items, text, { aliases: aliasList(), limit: 1, kr: regionIsKr(), country: originCountry(text, "", true) })[0];
@@ -3148,6 +3197,8 @@ async function analyzeImage(img, pendingBarcode) {
   if (window.RamenFuzzy && ocrText) {
     setPipe({ local: "run", note: "제품/영양성분 매칭 중" });
     try { hits = window.RamenFuzzy.search(state.items, ocrText, { aliases: aliasList(), limit: 6, kr: regionIsKr(), country: originCountry(ocrText, code, true) }); } catch (_) { hits = []; }
+    // 바코드가 없거나, 읽힌 바코드가 어디에도 없는 제품이면 식약처 전체 자료에서도 찾는다(고르면 그 바코드를 이 제품에 잇는다)
+    if (!tiedPhoto(pendingBarcode) && (!code || !localHit)) hits = await withFullMfds(hits, ocrText, code);
     diagLog(`${t("2순위 로컬 DB 이름 검색")}: ${hits.length ? hits.slice(0, 3).map((h) => `${dn(h.item)} ${Math.round(h.score * 100)}%`).join(", ") : t("없음")}`);
   }
   if (!tiedPhoto(pendingBarcode) && !code) hits = withFamily(withPhotoMem(hits, img));   // 글자로 못 찾아도 예전에 고른 사진과 비슷하면 후보로

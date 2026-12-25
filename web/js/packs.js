@@ -318,6 +318,42 @@
     }
     return hits.sort((a, b) => a[0] - b[0] || a[1] - b[1]).map((h) => h[1]);
   }
+  /* 사진 글자 → 식약처 전체(약 30만) 이름 후보: OCR 글자는 띄어쓰기·오타가 엉망이라 낱말 대신 한글 3글자 조각(영문은 4자+ 낱말)마다
+     그 조각이 든 이름을 세어, 많이 겹친 이름 순으로 돌려준다. 너무 흔한 조각(3천 곳+)은 구별력이 없어 건너뛴다. 이름·업체명만 쓰므로 받는 자료는 색인뿐이다. */
+  const LABELS = /영양정보|영양성분|원재료명|총내용량|내용량|소비기한|유통기한|품목보고번호|보관방법|1일영양성분기준치/g;
+  async function fullPool(raw, cap) {
+    const f = await fullIndex();
+    try { await fullNames(); } catch (_) { /* 업체명 없이 이름으로만 */ }
+    const { text, at, meta: m } = f, lim = cap || 400;
+    const runs = String(raw || "").normalize("NFKC").toLowerCase().replace(/\s+/g, "").replace(LABELS, " ").match(/[가-힣]{2,}|[a-z]{4,}/g) || [];
+    const grams = new Set();
+    for (const r of runs) {
+      if (/^[a-z]/.test(r) || r.length <= 3) { grams.add(r); continue; }
+      for (let i = 0; i + 3 <= r.length; i += 1) grams.add(r.slice(i, i + 3));
+    }
+    const cnt = new Map();
+    let used = 0;
+    for (const g of grams) {
+      if (used >= 160) break;
+      const lines = [];
+      let line = 0, over = false;
+      for (let p = text.indexOf(g); p >= 0; p = text.indexOf(g, at[line + 1])) {
+        let lo = line, hi = m.n - 1;
+        while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (at[mid] <= p) lo = mid; else hi = mid - 1; }
+        line = lo; lines.push(line);
+        if (lines.length > 3000) { over = true; break; }
+        if (line + 1 >= m.n) break;
+      }
+      if (over || !lines.length) continue;
+      used += 1;
+      const w = g.length >= 4 ? 2 : 1;
+      for (const l of lines) cnt.set(l, (cnt.get(l) || 0) + w);
+    }
+    const nameAt = (i) => { const s = text.slice(at[i], at[i + 1] - 1); return s.endsWith("~") ? s.slice(0, -1) : s; };
+    const ids = [...cnt.entries()].filter(([i, c]) => c >= 2 || nameAt(i).length <= 3)
+      .sort((x, y) => y[1] - x[1] || nameAt(x[0]).length - nameAt(y[0]).length).slice(0, lim).map((e) => e[0]);
+    return ids.map((i) => ({ name: nameAt(i), brand: f.brands && f.brandOf ? String(f.brands[f.brandOf[i]] || "").split(" ")[0] : "", country: "한국", _fid: i, big: text[at[i + 1] - 2] === "~" }));
+  }
   async function chunk(no) {
     if (chunks.has(no)) return chunks.get(no);
     const { meta: m } = await fullIndex(), d = await getJson(`${FULL}c/${no}.json?v=${m.v}`);
@@ -417,5 +453,5 @@
       return null;
     };
   }
-  window.RamenPacks = { shopBars, shopItem, matcher, fuzzy, relevance, sellerHit, fullNorm, fullSearch, fullItems, foundCached, foundPut, FOUND_MAX, fullReady: () => !!full, mfdsCached, mfdsRefresh, convertMfds, mfdsLast: () => mfdsLast, twinIndex, ensure, cached, has: (c) => !!FILE[c], FILE, last: () => last, convert, PACK_VER };
+  window.RamenPacks = { shopBars, shopItem, matcher, fuzzy, relevance, sellerHit, fullNorm, fullSearch, fullItems, fullPool, fullWarm: () => fullNames().then(() => true, () => false), foundCached, foundPut, FOUND_MAX, fullReady: () => !!full, mfdsCached, mfdsRefresh, convertMfds, mfdsLast: () => mfdsLast, twinIndex, ensure, cached, has: (c) => !!FILE[c], FILE, last: () => last, convert, PACK_VER };
 })();
