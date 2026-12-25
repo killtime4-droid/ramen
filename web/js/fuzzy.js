@@ -125,7 +125,7 @@
       let rest = tok;
       for (const g of GENERIC_LONG) if (rest.length > g.length) rest = rest.split(g).join("");
       // (받침·모음을 느슨하게 맞춘 경우는 나머지도 느슨한 꼴로 찾는다: '참께라먼'의 '참께' ↔ '참깨')
-      if (rest !== tok && rest.length >= 1 && !text.includes(rest) && !(fl && nfText(text).includes(noFinal(rest))) && !(hangulCount(rest) >= 2 && oneSlip(text, rest)) && !(hangulCount(tok) >= 4 && oneSlip(text, tok))) r = { q: 0, d: 9 };
+      if (rest !== tok && rest.length >= 1 && !text.includes(rest) && !(fl && nfText(text).includes(noFinal(rest))) && !(hangulCount(rest) >= 2 && oneSlip(text, rest)) && !(hangulCount(tok) >= 4 && oneSlip(text, tok)) && !(r.d === 1 && hangulCount(tok) >= 6)) r = { q: 0, d: 9 };   // 6자+ 이름이 딱 한 글자만 빠지거나 다르면 인정('사르르미니본파이')
     }
     // 긴 이름의 앞부분만 읽힌 경우('까르보불닭' ← '까르보불닭볶음면'): 앞 60% 이상(4자 이상)이 그대로 있으면 인정
     if (r.q < 0.7 && tok.length >= 6 && hangulCount(tok) >= 6) {
@@ -408,7 +408,9 @@
       if (h.score < top.score - 0.08 || h.learned || top.learned || (top.wm && !h.wm)) continue;   // 용량까지 맞은 1순위는 그대로
       const c = coverOf(h.name, text);
       // 정확히 맞은 글자가 2자+ 더 많거나, 정확한 글자는 같고 모음·받침 오인식까지 치면 2자+ 더 많을 때
-      if (c.r >= 0.75 && (c.c >= t.c + 2 || (c.c >= t.c && c.cl >= t.cl + 2)) && (!bc || c.cl > bc.cl)) { best = h; bc = c; }
+      // 1순위는 용량이 안 맞고, 거의 같은 점수(0.07 안)의 후보가 용량까지 맞으면서 글자도 더 설명하면 그쪽('아침애주스 100g' → 아침에주스 (100g))
+      const wRescue = !top.wm && h.wm && h.score >= top.score - 0.07 && c.c >= t.c && c.cl > t.cl;
+      if (((c.r >= 0.75 && (c.c >= t.c + 2 || (c.c >= t.c && c.cl >= t.cl + 2))) || wRescue) && (!bc || c.cl > bc.cl)) { best = h; bc = c; }
     }
     if (!best) return;
     arr.splice(arr.indexOf(best), 1);
