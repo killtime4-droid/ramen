@@ -48,13 +48,13 @@
     if (item.barcode) delete m[`barcode:${item.barcode}`];
     sv(K.misses, m);
   }
-  function onLink(code, name) {
+  function onLink(code, name, fcode) {
     if (!code || !name) return;
     const m = ld(K.misses, {});
     delete m[`barcode:${code}`];
     sv(K.misses, m);
     if ((host.baseBarcodes() || {})[code] === name) return;
-    upsert({ id: `b:${code}`, type: "barcode", code, name });
+    upsert(Object.assign({ id: `b:${code}`, type: "barcode", code, name }, /^[A-Z]\d{3}-/.test(String(fcode || "")) ? { fcode: String(fcode) } : {}));
   }
   // 확인 화면에서 사용자가 고친 값(처음 값 → 저장 값)
   const FIX_KEYS = ["weight", "kcal", "na", "carbo", "sugar", "fat", "sat_fat", "trans", "chol", "pro"];
