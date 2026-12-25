@@ -64,7 +64,7 @@ def main():
         out = tmp / "out" / "foods_kr_mfds.json"
         out.parent.mkdir()
         src = sorted((tmp / "src").glob("*.csv"))
-        run(T / "build_mfds_foods.py", *src, "--barcodes", next(DATA.glob("코레일유통_편의점취급상품_*.csv")), "--off", DATA / "off_kr_barcodes.jsonl", "--out", out)
+        run(T / "build_mfds_foods.py", *src, "--max", "54000", "--barcodes", next(DATA.glob("코레일유통_편의점취급상품_*.csv")), "--off", DATA / "off_kr_barcodes.jsonl", "--out", out)   # 기본 목록 5만→5.4만: 원재료성 3.7천을 넣어도 가공식품이 줄지 않게
         keep_links(out.parent / "mfds", WEB / "mfds", out)
         old, new = stats(WEB / "foods_kr_mfds.json", WEB / "mfds"), stats(out, out.parent / "mfds")
         lost = old["bars"] - new["bars"]
@@ -89,7 +89,7 @@ def main():
             shutil.copyfile(out.parent / "mfds" / f, WEB / "mfds" / f)
         shutil.rmtree(WEB / "mfds" / "c")
         shutil.copytree(out.parent / "mfds" / "c", WEB / "mfds" / "c")
-        msg = f"Data: 자동 주간 갱신 — 식약처 검색용 {old['rest']:,}→{new['rest']:,} · 바코드 연결 {len(old['bars']):,}→{len(new['bars']):,}"
+        msg = f"Data: 자동 주간 갱신 — 식약처 기본 목록 {old['base']:,}→{new['base']:,} · 검색용 {old['rest']:,}→{new['rest']:,} · 바코드 연결 {len(old['bars']):,}→{len(new['bars']):,}"
         (DATA / "last_update.txt").write_text(msg + "\n", encoding="utf-8", newline="")   # 워크플로가 커밋 메시지로 쓴다
         print(msg)
 
