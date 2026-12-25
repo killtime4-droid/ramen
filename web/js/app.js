@@ -18,9 +18,9 @@ const STORE = {
   aiUse: "ramen-ai-use",       // { day, count } 이 휴대폰의 하루 AI 호출 수
 };
 // 앱 버전: version.json 과 다르면 묵은 캐시를 버리고 새로 받는다. 배포할 때 version.json·sw.js 와 같이 올린다.
-const APP_VERSION = "2027.02.12-gen54";
+const APP_VERSION = "2027.02.13-gen55";
 // sw.js 의 CACHE 번호와 같게 올린다. 드로어 하단에 v4.0 처럼 보인다.
-const CACHE_NO = 82;
+const CACHE_NO = 83;
 const CFG = window.RAMEN_CONFIG || {};
 // 기기 지역: 첫 실행에서만 감지해 저장하고, 국가별 1일 나트륨 기준을 엔진에 연결한다(사용자가 바꾼 값이 항상 우선).
 const Region = window.RamenRegion || null;
@@ -242,6 +242,34 @@ function mfdsReady(slot, src) {
   const off = new Set();
   return (mfdsMemo[slot] = { src, lang, list, off, codes: new Set(src.map((i) => i.code)), twin: window.RamenPacks.twinIndex(list, (i) => off.has(i)) });
 }
+/* 먹는샘물(생수): 식약처 영양성분 DB에는 먹는샘물이 없어 사진·이름으로 찾을 수 없었다. 국내에서 흔한 생수를 용량별로 넣어 둔다.
+   열량·당·지방·단백질은 0. 나트륨은 L당 수 mg 수준이라 표시 기준(5mg 미만은 0)대로 0으로 두고, 무기물은 라벨을 보라고 적는다.
+   내 제품·내장 DB·다른 DB에 같은 이름이 있으면 그쪽을 남긴다(rebuildItems). */
+const WATER = [
+  ["제주삼다수", "제주특별자치도개발공사", [330, 500, 1000, 2000]],
+  ["백산수", "농심", [330, 500, 1000, 2000]],
+  ["아이시스 8.0", "롯데칠성음료", [300, 500, 1000, 2000]],
+  ["아이시스 평화공원 산림수", "롯데칠성음료", [500, 2000]],
+  ["강원 평창수", "해태htb", [500, 2000]],
+  ["석수", "하이트진로음료", [500, 2000]],
+  ["퓨리스", "하이트진로음료", [500, 2000]],
+  ["풀무원샘물", "풀무원", [500, 2000]],
+  ["동원샘물", "동원F&B", [500, 2000]],
+  ["스파클 생수", "스파클(주)", [500, 2000]],
+  ["몽베스트 생수", "몽베스트(주)", [500, 2000]],
+  ["휘오순수", "코카콜라음료", [500, 2000]],
+  ["에비앙", "다논", [330, 500, 1500]],
+  ["볼빅", "다논", [500, 1500]],
+  ["피지워터", "FIJI Water", [500, 1000]],
+  ["먹는샘물", "", [330, 500, 1000, 2000]],   // 브랜드를 못 읽었거나 목록에 없는 생수
+];
+const WATER_NOTE = "먹는샘물 · 열량·당류·지방 0 · 나트륨은 L당 수 mg(표시 기준상 0) · 무기물 함량은 라벨 참고";
+let waterMemo = null;
+function waterItems() {
+  if (waterMemo) return waterMemo;
+  const z = { kcal: 0, na: 0, carbo: 0, sugar: 0, fat: 0, sat_fat: 0, trans: 0, chol: 0, pro: 0 };
+  return (waterMemo = WATER.flatMap(([n, brand, sizes]) => sizes.map((ml) => Object.assign({ name: `${n} (${ml}ml)`, brand, country: "한국", cat: "drink", water: true, weight: ml, unit: "ml", pack_g: ml, serving_g: ml, note: WATER_NOTE, vsrc: "water-rule" }, z))));
+}
 function rebuildItems() {
   const custom = loadJSON(STORE.custom, []);
   const names = new Set(custom.map((item) => item.name));
@@ -290,8 +318,10 @@ function rebuildItems() {
     const rk = (i) => (i.pack ? 1 : 0);
     if (!ex || rk(item) > rk(ex) || (rk(item) === rk(ex) && (comp(item) > comp(ex) || (comp(item) === comp(ex) && (item.lmt || 0) > (ex.lmt || 0))))) best.set(code, item);
   }
+  const water = waterItems().filter((i) => !names.has(i.name) && !baseNames.has(i.name) && !usedNames.has(i.name));   // 생수(식약처 DB에 없음)
+  for (const i of water) usedNames.add(i.name);
   const fetched = [...best.values(), ...noCode].filter((i) => (usedNames.has(i.name) ? false : (usedNames.add(i.name), true)));   // 같은 이름은 하나만(식사 기록이 이름으로 찾으므로)
-  state.items = [...state.base.items.filter((item) => !names.has(item.name)), ...custom, ...fetched].map(auditItem);
+  state.items = [...state.base.items.filter((item) => !names.has(item.name)), ...custom, ...water, ...fetched].map(auditItem);
   const order = state.base.countries;
   const byCountryName = (a, b) => {
     const ca = order.indexOf(a.country) < 0 ? 99 : order.indexOf(a.country);
@@ -768,6 +798,7 @@ function srcBadge0(item) {
   if (item.source === "off") return `<span class="src off">Open Food Facts</span>`;   // 식단에 기록하느라 내 기기에 복사된 제품도 출처는 그대로 보인다
   if (item.source === "mfds") return `<span class="src mfds">${t("식약처 공식 DB")}</span>`;
   if (item.custom) return `<span class="src mine">${t("내 DB")}</span>`;
+  if (item.water) return `<span class="src manual">${t("먹는샘물 표시 기준")}</span>`;   // 생수는 실측이 아니라 표시 기준(열량·당·지방 0)으로 넣은 값
   return `<span class="src manual">${t("수동검증")}</span>`;
 }
 

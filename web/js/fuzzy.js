@@ -8,7 +8,9 @@
   const hangulCount = (s) => (String(s || "").match(/[가-힣]/g) || []).length;
   const norm = (s) => String(s ?? "").normalize("NFKC").toLowerCase().replace(/[^0-9a-z가-힣]/g, "");
   // 숫자+단위는 비교에서 뺀다(용량은 따로 쓴다).
-  const stripUnits = (s) => String(s ?? "").replace(/\d+(?:[.,]\d+)?\s*(?:g|ml|kcal|mg|%|그램|개)/gi, " ");
+  const stripUnits = (s) => String(s ?? "").replace(/\d+(?:[.,]\d+)?\s*(?:g|ml|kcal|mg|%|그램|개)/gi, " ").replace(LABEL_WORDS, " ");
+  // 포장 뒷면·옆면 표시 항목 이름('영양정보'·'원재료명'…)은 제품명이 아니다: '영양정보'가 '영양전복죽'에 맞아 버리지 않게 비교에서 뺀다
+  var LABEL_WORDS = /영\s*양\s*정\s*보|영양성분|1일\s*영양성분\s*기준치|원\s*재\s*료\s*명|총\s*내용량|내\s*용\s*량|소비기한|유통기한|품목보고번호|보관\s*방법|nutrition\s*facts/gi;
 
   // 부분 문자열 근사 일치(Sellers): text 안 어디에서든 pat 과 가장 가까운 조각의 편집 거리.
   // (속도) 줄마다 배열을 새로 만들지 않고 두 줄을 번갈아 쓴다
@@ -60,7 +62,9 @@
   }
 
   /* 받침 빼기: 굵은 테두리 글씨는 받침이 뭉개져 '불닭볶음' 이 '부다보으' 로 읽히곤 한다. 받침을 뺀 꼴끼리도 비교한다. */
-  const noFinal = (s) => s.replace(/[가-힣]/g, (c) => { const n = c.charCodeAt(0) - 0xac00; return String.fromCharCode(0xac00 + n - (n % 28)); });
+  // 헷갈리기 쉬운 모음(ㅐ/ㅔ·ㅒ/ㅖ·ㅓ/ㅕ·ㅗ/ㅛ·ㅜ/ㅠ·ㅙ/ㅚ/ㅞ·ㅑ/ㅏ)도 한 꼴로 본다: '참께라먼' ↔ '참깨라면'
+  const VMAP = [0, 5, 0, 7, 4, 5, 4, 7, 8, 9, 15, 15, 8, 13, 14, 15, 16, 13, 18, 19, 20];
+  const noFinal = (s) => s.replace(/[가-힣]/g, (c) => { const n = c.charCodeAt(0) - 0xac00; const cho = Math.floor(n / 588), jung = Math.floor((n % 588) / 28); return String.fromCharCode(0xac00 + (cho * 21 + VMAP[jung]) * 28); });
   let nfKey = null, nfVal = "";
   const nfText = (t) => (t === nfKey ? nfVal : ((nfKey = t), (nfVal = noFinal(t))));
   function finalLoose(text, tok) {
@@ -91,7 +95,8 @@
     if (r.q > 0 && r.d > 0) {
       let rest = tok;
       for (const g of GENERIC_LONG) if (rest.length > g.length) rest = rest.split(g).join("");
-      if (rest !== tok && rest.length >= 1 && !text.includes(rest)) r = { q: 0, d: 9 };
+      // (받침·모음을 느슨하게 맞춘 경우는 나머지도 느슨한 꼴로 찾는다: '참께라먼'의 '참께' ↔ '참깨')
+      if (rest !== tok && rest.length >= 1 && !text.includes(rest) && !(fl && r === fl && nfText(text).includes(noFinal(rest)))) r = { q: 0, d: 9 };
     }
     // 긴 이름의 앞부분만 읽힌 경우('까르보불닭' ← '까르보불닭볶음면'): 앞 60% 이상(4자 이상)이 그대로 있으면 인정
     if (r.q < 0.7 && tok.length >= 6 && hangulCount(tok) >= 6) {
@@ -133,7 +138,7 @@
   /* 브랜드 열쇠: DB(식약처) 브랜드에는 공장·법인 이름이 붙어 있다('빙그레김해공장', '씨제이제일제당진천BLOSSOMCAMPUS', '매일유업상하공장').
      포장에 찍힌 짧은 이름('빙그레', 'CJ', '매일')도 같은 브랜드로 보도록, 꼬리를 떼어 낸 열쇠들과 영문 별칭을 만든다. */
   const PLANT = /공장|협동조합|blossom|campus|진천/;
-  const CORP = /(제일제당|유업|식품|제과|음료|웰푸드|푸드|에프앤비|fb|칠성|냉동|라면|에이치티비|가루비|코리아|korea)$/;
+  const CORP = /(제일제당|유업|식품|제과|음료|웰푸드|푸드|에프앤비|fb|칠성|냉동|라면|에이치티비|htb|가루비|코리아|korea)$/;
   const BRAND_EN = [["씨제이", "cj"], ["롯데", "lotte"], ["오리온", "orion"], ["농심", "nongshim"], ["빙그레", "binggrae"], ["해태", "haitai"], ["크라운", "crown"], ["오뚜기", "ottogi"], ["동원", "dongwon"], ["매일", "maeil"], ["남양", "namyang"], ["삼양", "samyang"], ["팔도", "paldo"], ["동서", "dongsuh"], ["풀무원", "pulmuone"], ["대상", "daesang"], ["하림", "harim"], ["사조", "sajo"], ["광동", "kwangdong"], ["웅진", "woongjin"], ["에스피씨삼립", "삼립"], ["에스피씨삼립", "spc"], ["스팸", "spam"], ["프링글스", "pringles"], ["맥심", "maxim"], ["코카콜라", "cocacola"], ["펩시", "pepsi"], ["오레오", "oreo"], ["허쉬", "hershey"], ["네슬레", "nestle"], ["켈로그", "kellogg"], ["하인즈", "heinz"]];
   const BRAND_ALIAS = new Map();
   for (const [a, b] of BRAND_EN) { BRAND_ALIAS.set(a, (BRAND_ALIAS.get(a) || []).concat(b)); BRAND_ALIAS.set(b, (BRAND_ALIAS.get(b) || []).concat(a)); }
@@ -169,10 +174,12 @@
     // ' · 서울우유협동조합안산공장' 같은 꼬리(같은 이름 구분용)는 제품명 단어가 아니다
     const raw = String(variant || "").replace(/\s+·\s+.*$/, "").replace(/\([^)]*\)/g, " ");
     const keys = brandKeys(item.brand);
-    const toks = raw.split(/[\s·_\-/]+/).map(norm).filter(Boolean)
-      .filter((tk, i) => !(i === 0 && keys.has(tk)))
-      .filter((tk) => !/^\d+$/.test(tk));
+    const toks0 = raw.split(/[\s·_\-/]+/).map(norm).filter(Boolean)
+      .filter((tk, i) => !(i === 0 && keys.has(tk)));
+    const toks = toks0.filter((tk) => !/^\d+$/.test(tk));
     const out = toks.filter((tok) => tok.length >= 2 && !(/^[a-z]+$/.test(tok) && tok.length < 3)).map((tok) => ({ tok, generic: GENERIC.has(tok), w: GENERIC.has(tok) ? 0.3 : Math.min(tok.length, 5) }));
+    // 이름 전체(숫자·한 글자 단어 포함)를 이어 붙인 꼴: 글자에 그대로 순서대로 있으면 더 믿는다('74 봉어묵' ≠ '54 봉어묵', '스무디요거트' ≠ '요거트 스무디')
+    out.full = toks0.join("");
     cache.set(key, out);
     return out;
   }
@@ -202,8 +209,9 @@
       const brandN = nb(item.brand), keys = brandKeys(item.brand);
       let bh = 0, bLen = 0;
       for (const k of keys) if (text.includes(k) && k.length > bLen) { bh = 1; bLen = k.length; }
-      if (!bh) for (const k of keys) if (k.length >= 3 && /[가-힣]/.test(k) && near(text, k, 1)) { bh = 0.5; bLen = k.length; break; }
-      let W = 0, M = 0, chars = 0, coreHit = 0, coreChars = 0;
+      // 브랜드 한 글자 오타: 세 글자 브랜드는 같은 길이에서 한 글자만 다른 경우만('버거' ≠ '버거킹', 빠진 글자는 인정하지 않는다)
+      if (!bh) for (const k of keys) if (k.length >= 3 && /[가-힣]/.test(k) && (k.length === 3 ? /^[가-힣]{3}$/.test(k) && missing(text, k) <= 1 && subst3(text, k) : near(text, k, 1))) { bh = 0.5; bLen = k.length; break; }
+      let W = 0, M = 0, chars = 0, coreHit = 0, coreChars = 0, all = 0;
       const hit = [];
       for (const t of ts) {
         W += t.w;
@@ -220,6 +228,7 @@
         M += t.w * q;
         if (q > 0) {
           chars += Math.max(0, t.tok.length - d) * (t.generic ? 0.4 : 1);
+          all += Math.max(0, t.tok.length - d);
           // 두 글자짜리 이름 조각("육개" 등)은 브랜드까지 맞아야 핵심으로 인정한다(우연 방지).
           // 이름 전체가 두 글자 한 단어('햇반', '산도')이고 그대로 읽혔으면 핵심으로 인정한다
           if (!t.generic && (t.tok.length >= 3 || bh || (ts.length === 1 && q === 1))) { coreHit += 1; coreChars += t.tok.length - d; hit.push(t.tok); }
@@ -233,7 +242,16 @@
       let score = 0.62 * (M / W) + 0.2 * ex + 0.12 * bh;
       // 글자가 짧고 깨끗한데 전부 설명되면(예: "너구리") 제품명에 맛 같은 단어가 더 있어도 후보로 올린다.
       if (ex >= 0.95 && coreHit && coreOnly(hit, item) && M / W >= 0.7) score = Math.max(score, 0.6 + 0.2 * (M / W));
-      if (item.weight && wantWeights.has(Math.round(item.weight))) score += 0.06;
+      // 짧은 제목 글자에서는 그 글자를 제품 이름이 얼마나 설명하나도 본다: '치즈블라썸 스테이크 피자 크림치즈'를 '스테이크 피자'보다 앞세운다
+      if (text.length <= 48) {
+        const fullIn = ts.full && ts.full.length >= 3 && text.includes(ts.full);
+        if (fullIn) { all = Math.max(all, ts.full.length); score += 0.02; }
+        score -= 0.08 * (1 - Math.min(1, (all + (bh ? bLen : 0)) / text.length));
+      }
+      const wm = item.weight && wantWeights.has(Math.round(item.weight)) ? 1 : 0;
+      if (wm) score += 0.06;
+      // 브랜드를 모르는 '먹는샘물'은 브랜드가 읽힌 생수보다 한발 뒤에
+      if (item.water && !item.brand) score -= 0.02;
       // 포장에 '용기·컵·사발'(또는 '봉지')이 읽혔으면 같은 형태를 앞세운다(진라면 순한맛 ↔ 진라면 순한맛 컵)
       if (wantForm && item.form) score += item.form === wantForm ? 0.03 : /라면$/.test(item.form) ? -0.02 : 0;
       // 핵심 단어(브랜드 제외)가 하나도 안 맞으면 흔한 말(라면·국수·사발…)만 겹친 것이므로 후보가 될 수 없다.
@@ -249,7 +267,7 @@
       // 점수가 같으면 브랜드가 이름에 적힌 쪽('오뚜기 스낵면')을 앞세운다(정렬용)
       let bn = 0;
       if (bh) { let nm2 = nameNorms.get(v); if (nm2 === undefined) { nm2 = norm(v); nameNorms.set(v, nm2); } for (const k of keys) if (text.includes(k) && nm2.includes(k)) { bn = 1; break; } }
-      if (!best || score > best.score) best = { score: Math.min(1, score), hit, bn };
+      if (!best || score > best.score) best = { score: Math.min(1, score), hit, bn, wm };
     }
     return best;
   }
@@ -258,6 +276,10 @@
   const PACK_PHRASE = [
     { k: "매울신", add: "농심 신라면" },   // '매울 辛' 이 읽히면 '농심 신라면' 이라고 읽힌 셈 친다(큰사발면·블랙 같은 형제 제품도 그대로 앞설 수 있게)
     { k: "shinramyun", add: "농심 신라면" },
+    // 생수: 영문 표기만 읽혀도 그 제품으로, '생수'·'MINERAL WATER'만 읽혀도 '먹는샘물'(제품 유형 표시)로 본다
+    { k: "samdasoo", add: "제주삼다수" }, { k: "baeksan", add: "백산수" }, { k: "icis", add: "아이시스" }, { k: "pyeongchang", add: "평창수" },
+    { k: "evian", add: "에비앙" }, { k: "volvic", add: "볼빅" }, { k: "fijiwater", add: "피지워터" },
+    { k: "생수", add: "먹는샘물" }, { k: "mineralwater", add: "먹는샘물" }, { k: "springwater", add: "먹는샘물" }, { k: "drinkingwater", add: "먹는샘물" },
   ];
   /* search(items, rawText, { aliases, limit, min }) → [{ item, name, score, hit, learned }] 일치도 높은 순 */
   // 약한 단서: 영문 'RAMYUN' 조각만 읽혔고 다른 제품이 또렷이 맞지 않으면, 가장 흔한 'RAMYUN' 포장인 신라면을 후보로 더해 본다(확정은 아님 · 사용자가 고른다)
@@ -283,7 +305,11 @@
     const kr = o.kr === true || (o.kr !== false && hangulCount(text) >= 3);
     const want = o.country || (kr ? "한국" : null);   // 판별된 포장지 국가(DB의 국가명). 같은 나라 제품을 앞세우고 다른 나라는 감점한다.
     const wantWeights = new Set();
-    String(rawText || "").replace(/(\d{2,3})\s*(?:g|그램)/gi, (m, n) => { wantWeights.add(Number(n)); return m; });
+    // 용량 글자는 OCR이 '2Ｌ'(전각)·'2ㄴ'(L을 ㄴ으로)·'sooml'(500ml)처럼 읽곤 한다: 숫자 꼴로 되돌려 읽는다
+    const rawW = String(rawText || "").normalize("NFKC").replace(/(\d)\s*[ㄴ\u1102]/g, "$1L").replace(/\b([0-9sSoO]{3,4})\s*m[lI1]\b/g, (m, d) => /\d/.test(d) || /^s/i.test(d) ? `${d.replace(/[oO]/g, "0").replace(/[sS]/g, "5")}ml` : m);
+    rawW.replace(/(\d{2,4})\s*(?:g|그램|ml|㎖)/gi, (m, n) => { wantWeights.add(Number(n)); return m; });
+    // 음료 용량: '2L'·'1.5L' → 2000·1500(ml 무게로 저장된 음료와 맞춘다)
+    rawW.replace(/(\d(?:\.\d)?)\s*(?:l|ℓ|리터)(?![a-z])/gi, (m, n) => { wantWeights.add(Math.round(Number(n) * 1000)); return m; });
     const rawS = String(rawText || "");
     const wantForm = /용기|컵|사발|cup|bowl/i.test(rawS) ? "컵라면" : /봉지/.test(rawS) ? "봉지라면" : "";
     // (속도) 브랜드 목록은 DB가 바뀔 때만 다시 만든다
@@ -297,7 +323,7 @@
     for (const item of items) {
       // 글자에 있는 브랜드 중 이 제품 브랜드가 아닌 것만 scoreItem 이 본다(이름에 든 브랜드 글자는 거기서 예외 처리)
       const r = scoreItem(item, text, brandsInText, wantWeights, want, wantForm);
-      if (r && r.score >= (o.min == null ? 0.3 : o.min)) byName.set(item.name, { item, name: item.name, score: r.score, hit: r.hit, learned: false, bn: r.bn });
+      if (r && r.score >= (o.min == null ? 0.3 : o.min)) byName.set(item.name, { item, name: item.name, score: r.score, hit: r.hit, learned: false, bn: r.bn, wm: r.wm });
     }
     // 학습된 별칭: 예전에 사용자가 "이 글자 = 이 제품"이라고 알려 준 것 + 기본 포장 문구(로고가 한자·붓글씨라 이름이 안 읽히는 제품)
     for (const al of o.aliases || []) {
@@ -313,7 +339,7 @@
     }
     // ' · 공장명' 꼬리만 다른 같은 제품은 하나만 남긴다(후보 칸이 같은 제품으로 차지 않게)
     const seen = new Set();
-    return [...byName.values()].sort((a, b) => b.score - a.score || (b.bn || 0) - (a.bn || 0) || a.name.length - b.name.length)
+    return [...byName.values()].sort((a, b) => b.score - a.score || (b.wm || 0) - (a.wm || 0) || (b.bn || 0) - (a.bn || 0) || a.name.length - b.name.length)
       .filter((h) => { const k = h.name.replace(/\s+·\s+.*$/, ""); if (seen.has(k)) return false; seen.add(k); return true; })
       .slice(0, o.limit || 6);
   }
