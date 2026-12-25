@@ -67,8 +67,21 @@
   const noFinal = (s) => s.replace(/[가-힣]/g, (c) => { const n = c.charCodeAt(0) - 0xac00; const cho = Math.floor(n / 588), jung = Math.floor((n % 588) / 28); return String.fromCharCode(0xac00 + (cho * 21 + VMAP[jung]) * 28); });
   let nfKey = null, nfVal = "";
   const nfText = (t) => (t === nfKey ? nfVal : ((nfKey = t), (nfVal = noFinal(t))));
+  // 두 글자 이름 조각의 한 글자 오인식: 자음은 그대로이고 모음만 다르거나('라떼'↔'러떼', '채소'↔'체소'), 받침만 빠진 경우('망고'↔'마고')
+  const syl = (c) => { const n = c.charCodeAt(0) - 0xac00; return n < 0 || n > 11171 ? null : [Math.floor(n / 588), Math.floor((n % 588) / 28), n % 28]; };
+  function twoLoose(text, tok) {
+    if (tok.length !== 2 || hangulCount(tok) !== 2 || GENERIC.has(tok)) return null;
+    const a = syl(tok[0]), b = syl(tok[1]);
+    for (let i = 0; i + 1 < text.length; i += 1) {
+      const x = syl(text[i]), y = syl(text[i + 1]);
+      if (!x || !y || x[0] !== a[0] || y[0] !== b[0]) continue;
+      const diff = (p, q) => (p[1] !== q[1] ? 1 : 0) + (p[2] !== q[2] ? (q[2] === 0 ? 1 : 9) : 0);   // 모음 다름 1 · 받침 빠짐 1 · 다른 받침은 인정 안 함
+      if (diff(x, a) + diff(y, b) === 1) return { q: 0.65, d: 1 };
+    }
+    return null;
+  }
   function finalLoose(text, tok) {
-    if (hangulCount(tok) < 3) return null;
+    if (hangulCount(tok) < 3) return twoLoose(text, tok);
     const nt = noFinal(tok);
     if (nt === tok) return null;   // 받침이 없는 이름은 해당 없음
     const tx = nfText(text);
@@ -349,27 +362,33 @@
   // 점수가 거의 같으면(6점 안) 사진 글자를 더 많이 설명하는 이름을 앞에 둔다: '포트넘앤메이슨 로제 스파클링티'에서
   // '로제'가 빠진 제품보다 '로제'까지 든 제품, '디카페인 왕메가카페라떼'에서 '디카페인'까지 든 제품. 그 이름의 글자 묶음이
   // 대부분(75%+) 사진 글자에 있어야 하고(없는 말이 많은 긴 이름은 아님), 2글자 이상 더 설명해야 바꾼다.
+  // 자음 뼈대(첫소리만): 한 글자 모음·받침 오인식('러떼'·'마고')도 같은 꼴이 된다
+  const cho = (s) => s.replace(/[가-힣]/g, (c) => String.fromCharCode(0x3131 + Math.floor((c.charCodeAt(0) - 0xac00) / 588)));
   function coverOf(name, text) {
     const n = norm(String(name).replace(/\s+·\s+.*$/, "").replace(/\([^)]*\d[^)]*\)\s*$/, ""));
-    if (n.length < 2) return { c: 0, r: 0 };
-    const cov = new Uint8Array(text.length); let inT = 0, tot = 0;
+    if (n.length < 2) return { c: 0, r: 0, cl: 0 };
+    const nc = cho(n), tc = cho(text);
+    const cov = new Float32Array(text.length), ex = new Uint8Array(text.length); let inT = 0, tot = 0;
     for (let i = 0; i + 1 < n.length; i += 1) {
-      const g = n.slice(i, i + 2); tot += 1;
-      let p = text.indexOf(g);
-      if (p >= 0) inT += 1;
-      while (p >= 0) { cov[p] = 1; cov[p + 1] = 1; p = text.indexOf(g, p + 1); }
+      tot += 1;
+      // 정확히 맞은 두 글자는 1, 한 글자 모음·받침만 다른 경우(자음 뼈대만 같음)는 0.5로 센다
+      let g = n.slice(i, i + 2), v = 1, src = text, p = text.indexOf(g);
+      if (p < 0 && /[가-힣]{2}/.test(g)) { g = nc.slice(i, i + 2); v = 0.5; src = tc; p = tc.indexOf(g); }
+      if (p >= 0 && v === 1) inT += 1;
+      while (p >= 0) { cov[p] = Math.max(cov[p], v); cov[p + 1] = Math.max(cov[p + 1], v); if (v === 1) ex[p] = ex[p + 1] = 1; p = src.indexOf(g, p + 1); }
     }
-    let c = 0; for (const v of cov) c += v;
-    return { c, r: tot ? inT / tot : 0 };
+    let c = 0, cl = 0; for (let i = 0; i < cov.length; i += 1) { c += ex[i]; cl += cov[i]; }
+    return { c, r: tot ? inT / tot : 0, cl };
   }
   function coverFirst(arr, text) {
     if (arr.length < 2 || text.length > 120) return;
     const top = arr[0], t = coverOf(top.name, text);
     let best = null, bc = null;
     for (const h of arr.slice(1, 8)) {
-      if (h.score < top.score - 0.06 || h.learned || top.learned) continue;
+      if (h.score < top.score - 0.08 || h.learned || top.learned || (top.wm && !h.wm)) continue;   // 용량까지 맞은 1순위는 그대로
       const c = coverOf(h.name, text);
-      if (c.r >= 0.75 && c.c >= t.c + 2 && (!bc || c.c > bc.c)) { best = h; bc = c; }
+      // 정확히 맞은 글자가 2자+ 더 많거나, 정확한 글자는 같고 모음·받침 오인식까지 치면 2자+ 더 많을 때
+      if (c.r >= 0.75 && (c.c >= t.c + 2 || (c.c >= t.c && c.cl >= t.cl + 2)) && (!bc || c.cl > bc.cl)) { best = h; bc = c; }
     }
     if (!best) return;
     arr.splice(arr.indexOf(best), 1);
