@@ -96,6 +96,23 @@
     }
     return false;
   }
+  // 세 글자 이름이 자모 두 개까지만 다르게 읽힌 경우('내우깜' ↔ '새우깡': 첫소리 ㅅ→ㄴ, 받침 ㅇ→ㅁ). 한 글자는 그대로여야 한다. 브랜드가 읽혔을 때만 쓴다.
+  function jamoNear(text, tok) {
+    if (tok.length !== 3 || hangulCount(tok) !== 3) return false;
+    const T = [...tok].map(syl);
+    for (let i = 0; i + 3 <= text.length; i += 1) {
+      let d = 0, same = 0;
+      for (let k = 0; k < 3 && d <= 2; k += 1) {
+        const x = syl(text[i + k]);
+        if (!x) { d = 9; break; }
+        const n = (x[0] !== T[k][0]) + (x[1] !== T[k][1]) + (x[2] !== T[k][2]);
+        if (!n) same += 1;
+        d += n;
+      }
+      if (d <= 2 && same >= 1) return true;
+    }
+    return false;
+  }
   function finalLoose(text, tok) {
     if (hangulCount(tok) < 3) return twoLoose(text, tok);
     const nt = noFinal(tok);
@@ -252,12 +269,15 @@
       // 브랜드 한 글자 오타: 세 글자 브랜드는 같은 길이에서 한 글자만 다른 경우만('버거' ≠ '버거킹', 빠진 글자는 인정하지 않는다)
       if (!bh) for (const k of keys) if (k.length >= 3 && /[가-힣]/.test(k) && (k.length === 3 ? /^[가-힣]{3}$/.test(k) && missing(text, k) <= 1 && subst3(text, k) : near(text, k, 1))) { bh = 0.5; bLen = k.length; break; }
       let W = 0, M = 0, chars = 0, coreHit = 0, coreChars = 0, all = 0;
+      // 짧은 글자(4자 이하)가 이름 첫 낱말(두 글자+ 한글, 일반어 아님)과 같은 경우: '카스'·'햇반'·'테라'처럼 그 이름만 또렷이 읽힌 것
+      const shortExact = ts[0] && !ts[0].generic && hangulCount(ts[0].tok) >= 2 && ((text.length <= 4 && text === ts[0].tok) || soloRun === ts[0].tok) && !((firstBrands.get(ts[0].tok) || { size: 0 }).size >= 6);
       const hit = [];
       for (const t of ts) {
         W += t.w;
         let { q, d } = quality(text, t.tok);
         // 브랜드가 든 이름 조각('오뚜기밥')이 브랜드만 읽혀서('오뚜기') 비슷하게 맞은 것은 인정하지 않는다: 나머지('밥')도 글자에 있어야 한다
         if (q > 0 && d > 0 && brandN.length >= 2 && t.tok !== brandN && t.tok.includes(brandN) && !text.includes(t.tok.split(brandN).join("")) && !oneSlip(text, t.tok.split(brandN).join(""))) q = 0;
+        if (!q && bh === 1 && !t.generic && jamoNear(text, t.tok)) { q = 0.6; d = 1; }
         // 글자에 읽힌 다른 브랜드로 시작하는 이름 조각('양반김'·'오뚜기진짜장')도 같다: 브랜드 뒤 글자('김'·'진짜장')가 글자에 없으면 비슷하게 맞은 것으로 치지 않는다('양반 전복' ≠ 양반김)
         if (q > 0 && d > 0) for (const k of brandsInText) if (k.length >= 2 && t.tok !== k && t.tok.startsWith(k)) { const rest = t.tok.slice(k.length); if (!text.includes(rest) && !oneSlip(text, rest)) q = 0; break; }
         // 정확히 맞았어도 더 긴 낱말의 일부일 뿐이고, 남는 글자(2자+)를 이 제품의 다른 단어·브랜드로 설명할 수 없으면 덜 믿는다
@@ -273,7 +293,7 @@
           all += Math.max(0, t.tok.length - d);
           // 두 글자짜리 이름 조각("육개" 등)은 브랜드까지 맞아야 핵심으로 인정한다(우연 방지).
           // 이름 전체가 두 글자 한 단어('햇반', '산도')이고 그대로 읽혔으면 핵심으로 인정한다
-          if (!t.generic && (t.tok.length >= 3 || bh || (ts.length === 1 && q === 1))) { coreHit += 1; coreChars += t.tok.length - d; hit.push(t.tok); }
+          if (!t.generic && (t.tok.length >= 3 || bh || (ts.length === 1 && q === 1) || (shortExact && t === ts[0]))) { coreHit += 1; coreChars += t.tok.length - d; hit.push(t.tok); }
         }
       }
       if (!W) continue;
@@ -289,13 +309,14 @@
       // 글자가 짧고 깨끗한데 전부 설명되면(예: "너구리") 제품명에 맛 같은 단어가 더 있어도 후보로 올린다.
       if (ex >= 0.95 && coreHit && coreOnly(hit, item) && M / W >= 0.7) score = Math.max(score, 0.6 + 0.2 * (M / W));
       // 제품 이름의 앞 낱말(시리즈 이름, 한글 3자+)이 그대로 읽히고 글자가 그것으로 다 설명되면, 맛 이름이 더 붙은 제품('꼬깔콘 스트로베리')도 후보로 올린다(어느 맛인지 고르게)
-      else if (ex >= 0.95 && coreHit && coreOnly(hit, item) && ts[0] && !ts[0].generic && hangulCount(ts[0].tok) >= 3 && text.includes(ts[0].tok)) score = Math.max(score, 0.56 + 0.1 * (M / W));
+      else if ((ex >= 0.95 || shortExact || (bh === 1 && hangulCount(ts[0] ? ts[0].tok : "") >= 3)) && coreHit && coreOnly(hit, item) && ts[0] && !ts[0].generic && (hangulCount(ts[0].tok) >= 3 || shortExact) && text.includes(ts[0].tok)) score = Math.max(score, 0.56 + 0.1 * (M / W));
       // 짧은 제목 글자에서는 그 글자를 제품 이름이 얼마나 설명하나도 본다: '치즈블라썸 스테이크 피자 크림치즈'를 '스테이크 피자'보다 앞세운다
       if (text.length <= 48) {
         const fullIn = ts.full && ts.full.length >= 3 && text.includes(ts.full);
         if (fullIn) { all = Math.max(all, ts.full.length); score += 0.02; }
         score -= 0.08 * (1 - Math.min(1, (all + (bh ? bLen : 0)) / text.length));
       }
+      if (shortExact && ts.length === 1) score = Math.max(score, 0.62);   // 이름 전체가 그 낱말 하나('햇반', '테라'): 잡글자가 섞여도(짧은 글자 감점 뒤에)
       const wm = item.weight && wantWeights.has(Math.round(item.weight)) ? 1 : 0;
       if (wm) score += 0.06;
       // 브랜드를 모르는 '먹는샘물'은 브랜드가 읽힌 생수보다 한발 뒤에
@@ -304,7 +325,7 @@
       if (wantForm && item.form) score += item.form === wantForm ? 0.03 : /라면$/.test(item.form) ? -0.02 : 0;
       // 핵심 단어(브랜드 제외)가 하나도 안 맞으면 흔한 말(라면·국수·사발…)만 겹친 것이므로 후보가 될 수 없다.
       if (!coreHit) score = Math.min(score * 0.3, 0.28);   // 일반어만 겹치면 30% 미만
-      else if (coreChars < 3 && !bh) score = Math.min(score, 0.5);
+      else if (coreChars < 3 && !bh && !shortExact) score = Math.min(score, 0.5);
       // 브랜드만 맞고 제품명 핵심 단어는 안 맞으면 높은 점수를 주지 않는다.
       else if (!coreOnly(hit, item)) score = Math.min(score, 0.45);
       if (conflict) score *= 0.6;
@@ -342,6 +363,9 @@
     return [top, ...res.filter((h) => h.name !== top.name)].slice(0, (opts && opts.limit) || 6);
   }
   let brandFor = null, brandLen = -1, brandAll = new Set();
+  // 이름 첫 낱말 → 그 낱말로 시작하는 제품의 회사 수: '우유'·'김밥'처럼 여러 회사가 쓰는 낱말은 그 낱말만 읽혀도 어느 제품인지 모른다
+  let firstBrands = new Map();
+  let soloRun = "";   // 글자 속 두 글자+ 한글 낱말이 (브랜드 말고) 모두 같은 낱말이면 그 낱말('[에 햇반 1208 햇반 …' → '햇반')
   function searchCore(items, rawText, opts) {
     const o = opts || {};
     let text = norm(stripUnits(rawText)).slice(0, 1500);
@@ -365,8 +389,11 @@
       brandFor = items; brandLen = items.length; brandAll = new Set(); cleanBrands = new Set(); brandKeysMemo.clear(); cache.clear(); nameNorms.clear();
       for (const it of items) { const b = nb(it.brand); if (b.length >= 2 && !PLANT.test(b)) cleanBrands.add(b); }
       for (const it of items) for (const k of brandKeys(it.brand)) brandAll.add(k);
+      firstBrands = new Map();
+      for (const it of items) { const f = parts(it, it.name)[0]; if (!f || f.tok.length !== 2) continue; let st = firstBrands.get(f.tok); if (!st) firstBrands.set(f.tok, (st = new Set())); if (st.size < 9) st.add(nb(it.brand).slice(0, 4)); }
     }
     const brandsInText = new Set([...brandAll].filter((b) => text.includes(b)));
+    { const all = String(rawText || "").match(/[가-힣]{2,}/g) || [], nb2 = all.filter((w) => !brandsInText.has(w)), runs = nb2.length ? nb2 : all; soloRun = runs.length && runs.every((w) => w === runs[0]) ? runs[0] : ""; }   // '햇반'처럼 브랜드이기도 한 낱말만 있으면 그대로
     const byName = new Map();
     for (const item of items) {
       // 글자에 있는 브랜드 중 이 제품 브랜드가 아닌 것만 scoreItem 이 본다(이름에 든 브랜드 글자는 거기서 예외 처리)

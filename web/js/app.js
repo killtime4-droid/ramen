@@ -18,9 +18,9 @@ const STORE = {
   aiUse: "ramen-ai-use",       // { day, count } 이 휴대폰의 하루 AI 호출 수
 };
 // 앱 버전: version.json 과 다르면 묵은 캐시를 버리고 새로 받는다. 배포할 때 version.json·sw.js 와 같이 올린다.
-const APP_VERSION = "2027.03.13-gen83";
+const APP_VERSION = "2027.03.14-gen84";
 // sw.js 의 CACHE 번호와 같게 올린다. 드로어 하단에 v4.0 처럼 보인다.
-const CACHE_NO = 111;
+const CACHE_NO = 112;
 const CFG = window.RAMEN_CONFIG || {};
 // 기기 지역: 첫 실행에서만 감지해 저장하고, 국가별 1일 나트륨 기준을 엔진에 연결한다(사용자가 바꾼 값이 항상 우선).
 const Region = window.RamenRegion || null;
@@ -3082,7 +3082,7 @@ async function analyzeTable(c) {
         new Promise((_, no) => setTimeout(() => no(new Error("timeout")), 20000)),
       ]);
       ocrText = enName([front.fuzzyText || front.text, ocrText].join("\n"));
-      hits = keepEvidence(withFamily(withPhotoMem(await withFullMfds(window.RamenFuzzy.search(packItems(), ocrText, { aliases: aliasList(), limit: 6, kr: regionIsKr(), country: originCountry(ocrText, code, true) }), ocrText, code), c.img)), ocrText);
+      hits = keepEvidence(withFamily(withPhotoMem(await withFullMfds(window.RamenFuzzy.search(packItems(), ocrText, { aliases: aliasList(), limit: 6, kr: regionIsKr(), country: originCountry(ocrText, code, true) }), ocrText, code), c.img, ocrText)), ocrText);
       diagLog(`${t("2순위 로컬 DB 이름 검색")}: ${hits.length ? hits.slice(0, 3).map((h) => `${dn(h.item)} ${Math.round(h.score * 100)}%`).join(", ") : t("없음")}`);
     } catch (_) { hits = []; }
     if (state.view !== "camera") return;
@@ -3332,9 +3332,13 @@ function dishRecall(img) {
   for (const e of loadJSON(STORE.photoMem, [])) { const it = findItem(e.n); if (!it || !it.dish) continue; const s = photoSim(e.f, fp); if (s >= PM_MIN && !(best.get(e.n) >= s)) best.set(e.n, s); }
   return [...best].sort((a, b) => b[1] - a[1]).slice(0, 4).map(([n]) => findItem(n));
 }
-function withPhotoMem(hits, img) {
+// 포장에 또렷이 읽힌 큰 회사 이름(포장 사진 지문 후보가 다른 회사 제품이면 버린다: 검정 포장 '삼양' → 'Kimchi' 지문 같은 경우)
+const PACK_BRANDS = ["농심", "오뚜기", "삼양", "팔도", "오리온", "롯데", "해태", "크라운", "비비고", "동원", "풀무원", "빙그레", "매일", "남양", "서울우유", "하이트", "진로", "오비", "청정원", "대상", "사조", "샘표"];
+function withPhotoMem(hits, img, text) {
   let mem = [];
   try { mem = photoRecall(img); } catch (_) { mem = []; }
+  const readB = PACK_BRANDS.filter((b) => String(text || "").includes(b));
+  if (readB.length) mem = mem.filter((m) => !m.pack || readB.some((b) => `${m.item.brand || ""} ${m.item.name}`.includes(b)));
   if (!mem.length) return hits || [];
   diagLog(`${t("사진 기억")}: ${mem.map((m) => `${dn(m.item)} ${Math.round(m.s * 100)}%`).join(", ")}`);
   const sc = (m) => (m.pack ? 0.72 : m.s >= 0.95 ? 0.9 : Math.max(0.6, Math.min(0.75, m.s - 0.15)));   // 포장 사진 지문은 후보로만(최대 72%)   // 거의 같은 사진(95%+)은 90%로 맨 앞
@@ -3372,6 +3376,8 @@ function candEvidence(h, text) {
   // 약한 후보(일치 낮음)의 근거: 글자의 한글 3자 이상이 이름에 그대로 있거나, 두 글자가 이름 낱말의 '앞부분'(육개 → 육개장)일 때만.
   // 잡글자 두 글자가 이름 가운데와 우연히 겹친 것('트로' → 듀트로·시트로, '아비' → 끙아비)은 근거로 치지 않는다. 두 글자 낱말은 브랜드도 읽혀야 한다.
   const words2 = name.match(/[가-힣]{2,}/g) || [], brandK = String(h.item.brand || "").normalize("NFKC").toLowerCase().replace(/[^가-힣a-z0-9]/g, "");
+  // 그 제품의 회사 이름이 글자에 또렷이 있고 이름 조각도 맞았으면(자모 한두 개 오독: '농심 내우깜' → 새우깡) 근거로 친다
+  if (brandK.length >= 2 && /[가-힣]/.test(brandK) && raw.replace(/[^가-힣a-z0-9]/g, "").includes(brandK) && (h.hit || []).length) return true;
   for (const run of raw.match(/[가-힣]{2,}/g) || []) {
     for (let i = 0; i + 3 <= run.length; i += 1) if (name.includes(run.slice(i, i + 3))) return true;
     for (let i = 0; i + 2 <= run.length; i += 1) {
@@ -3630,7 +3636,7 @@ async function analyzeImage(img, pendingBarcode) {
     if (!tiedPhoto(pendingBarcode) && (!code || !localHit)) hits = await withFullMfds(hits, ocrText, code);
     diagLog(`${t("2순위 로컬 DB 이름 검색")}: ${hits.length ? hits.slice(0, 3).map((h) => `${dn(h.item)} ${Math.round(h.score * 100)}%`).join(", ") : t("없음")}`);
   }
-  if (!tiedPhoto(pendingBarcode) && !code) hits = withFamily(withPhotoMem(hits, img));   // 글자로 못 찾아도 예전에 고른 사진과 비슷하면 후보로
+  if (!tiedPhoto(pendingBarcode) && !code) hits = withFamily(withPhotoMem(hits, img, ocrText));   // 글자로 못 찾아도 예전에 고른 사진과 비슷하면 후보로
   hits = keepEvidence(hits, ocrText);
   // 영양표만 찍어 숫자가 3개 이상 읽혔는데 이름 일치가 약하면(제품명이 안 찍힌 사진), 엉뚱한 후보 카드 대신 읽은 숫자가 채워진 입력 폼으로 바로 간다.
   const tableOnly = parsed && parsed.found >= 4 && (!hits.length || hits[0].score < 0.75);   // 영양표 숫자(예: 250kcal)가 이름과 우연히 겹친 약한 일치는 무시
