@@ -109,8 +109,23 @@ if NAMES.exists():
 print(f"바코드·언어별 이름으로 이은 짝 {nb} (바코드→한글 {len(bc_ko)})")
 for k, v in BRANDS.items(): pairs[norm(k)][v] += 100
 
+# 잘못 이어진 짝(바코드로 얻은 한글이 다른 맛·다른 제품이거나 뜻 없는 말): 앱 검색에 엉뚱한 한글을 붙이므로 뺀다
+BAD = set("""daypurpleredgrapeblueberryaronia dayredtomatoappleredbeet kpopdemonhunter instantnoodles instantnoodlesoriginalflavor
+ramennoodleschickenflavor noodleschiken kyushuramentonkotsu yuzushioramen yuzuchickenramen srirachayakisoba beefflavororientalnoodlesoup
+instantnoodlesbeefflavour stringlightswith20ledlights medihealteatreeessencemask cocopalm specialk momoslab thalorge currentnoodles5pack
+deeperorangebits lightgreenbits lighttanbits darkredbits purplebits orangebits pooporangebit greenchunk orangechunk greenchicken bombburrito
+balancemeal fruitsbowls orangesnack sweetpeach proteinshake proteindrink blueberrysmoothie 3berries3nuts chocolateproteindrink proteinbar
+vicpiestrawberry whitechocoorange delightproject cookieandcream edwardlees jejumatcha crackercoreen bigchewinggum fullgrainrice koreansoupbags
+koreantunacan softbarricesnack sugarfreepiezero premiumgrapejuice abcjuice matchapowder hnbmacadamianut gtgreattaste sweetredbean peanutbutter
+kitchenstory koreancookie koreanpotatobiscuit mochapresso chipsonion nccheesyseafood ncseafoodcheesy pazztamasalapenne melissalimoncella 160kcal
+bapclub teazenzerosugar seoulmilkcarton damizleadlaytea tastyteablend ospicyroyalramen ramencorenpice slimfit chocolatemilk
+cupnoodlesstirfryteriyakichicken nissincupnoodlesgalinhacaipira campfiresmorescupnoodlesramen cupnoodleskyushuwhiteflavour nissincupnoodlestomyumshrimp
+cupnoodlesextramysterymeat cupnoodlesteriyakichicken cupnoodlesgalinhacaipira beefflavorcupnoodles cupnoodlebeefflavour cupnoodlecrabflavour
+cupnoodlesbeefflavor cupnoodlescheddar gamingcupnoodle cupnoodlescrab koreansojuzerosugarapricotflavor koreansojuzerosugarkiwiflavor
+gooddaystrawberrysoju gooddaypeachsoju cookiecreamicecreamsandwich chickenbreastcubescharcoalgalbi lemondressingmadewithlemonjuice""".split())
 out = []
 for k, c in pairs.items():
+    if k in BAD: continue
     best = [v for v, _ in c.most_common(2)]
     if len(c) > 4 and c.most_common(1)[0][1] < 3 and k not in {norm(x) for x in BRANDS}: continue   # 같은 영문이 여러 제품에 흩어져 있으면 뜻이 흐리다
     out.append([k, " ".join(dict.fromkeys(best))])

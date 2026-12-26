@@ -207,7 +207,10 @@
     const keys = brandKeys(item.brand);
     const toks0 = raw.split(/[\s·_\-/]+/).map(norm).filter(Boolean)
       .filter((tk, i) => !(i === 0 && keys.has(tk)));
-    const toks = toks0.filter((tk) => !/^\d+$/.test(tk) && !EN_FILLER.has(tk));   // 'with'·'and' 같은 이음말은 제품을 가리키지 않는다('Porridge with ABALONE' ≠ 'Rice Porridge with Chicken')
+    let toks = toks0.filter((tk) => !/^\d+$/.test(tk) && !EN_FILLER.has(tk));
+    // 브랜드의 영문·한글 짝('삼양 Samyang Ramen …'의 samyang)은 제품명 핵심이 아니다: 다른 단어가 남을 때만 뺀다
+    const brandAlt = new Set([...keys].flatMap((k) => BRAND_ALIAS.get(k) || []));
+    if (brandAlt.size) { const rest = toks.filter((tk) => !brandAlt.has(tk) && !keys.has(tk)); if (rest.length) toks = rest; }   // 'with'·'and' 같은 이음말은 제품을 가리키지 않는다('Porridge with ABALONE' ≠ 'Rice Porridge with Chicken')
     const out = toks.filter((tok) => tok.length >= 2 && !(/^[a-z]+$/.test(tok) && tok.length < 3)).map((tok) => ({ tok, generic: GENERIC.has(tok), w: GENERIC.has(tok) ? 0.3 : Math.min(tok.length, 5) }));
     // 이름 전체(숫자·한 글자 단어 포함)를 이어 붙인 꼴: 글자에 그대로 순서대로 있으면 더 믿는다('74 봉어묵' ≠ '54 봉어묵', '스무디요거트' ≠ '요거트 스무디')
     out.full = toks0.join("");
