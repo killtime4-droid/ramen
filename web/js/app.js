@@ -18,9 +18,9 @@ const STORE = {
   aiUse: "ramen-ai-use",       // { day, count } 이 휴대폰의 하루 AI 호출 수
 };
 // 앱 버전: version.json 과 다르면 묵은 캐시를 버리고 새로 받는다. 배포할 때 version.json·sw.js 와 같이 올린다.
-const APP_VERSION = "2027.02.21-gen63";
+const APP_VERSION = "2027.02.22-gen64";
 // sw.js 의 CACHE 번호와 같게 올린다. 드로어 하단에 v4.0 처럼 보인다.
-const CACHE_NO = 91;
+const CACHE_NO = 92;
 const CFG = window.RAMEN_CONFIG || {};
 // 기기 지역: 첫 실행에서만 감지해 저장하고, 국가별 1일 나트륨 기준을 엔진에 연결한다(사용자가 바꾼 값이 항상 우선).
 const Region = window.RamenRegion || null;
@@ -270,6 +270,28 @@ function waterItems() {
   const z = { kcal: 0, na: 0, carbo: 0, sugar: 0, fat: 0, sat_fat: 0, trans: 0, chol: 0, pro: 0 };
   return (waterMemo = WATER.flatMap(([n, brand, sizes]) => sizes.map((ml) => Object.assign({ name: `${n} (${ml}ml)`, brand, country: "한국", cat: "drink", water: true, weight: ml, unit: "ml", pack_g: ml, serving_g: ml, note: WATER_NOTE, vsrc: "water-rule" }, z))));
 }
+// 주류(data/alcohol.json): 술은 영양표시 의무가 없어 식약처 영양 DB에 거의 없다. 국내 주요 술(라벨 대표값)과 오픈푸드DB의 술을 도수·용량으로 넣는다.
+const ALC_NA = { beer: 4, makgeolli: 5, cheongju: 2, liqueur: 2, wine: 1, sake: 2, other: 3 };   // 100ml당 나트륨(대략, 소주·증류주는 0)
+let alcRaw = null, alcMemo = null;
+function alcoholItems() {
+  if (alcMemo) return alcMemo;
+  if (!alcRaw || !Array.isArray(alcRaw.items)) return [];
+  return (alcMemo = alcRaw.items.map(([name, brand, country, abv, vol, kcal, kind, src, barcode, note]) => ({
+    name, brand, country, cat: "alcohol", alc: true, alcSrc: src, abv, vol, weight: vol, unit: "ml", pack_g: vol, serving_g: vol, barcode: barcode || "",
+    kcal, na: Math.round(((ALC_NA[kind] || 0) * vol) / 100), sugar: null, carbo: null, fat: null, sat_fat: null, pro: null, vsrc: "alcohol",
+    alcNote: src === "kr" ? (note && /기사|표기/.test(note) ? "도수는 최근 기사·판매 표기 기준입니다. 라벨과 다르면 위 도수·용량을 고쳐 주세요." : "도수는 라벨 대표값입니다. 라벨과 다르면 위 도수·용량을 고쳐 주세요.") : "오픈푸드DB에 등록된 도수·용량입니다.",
+    alcKcalNote: src === "kr" ? "총 열량은 알코올 열량에 탄수화물 열량(종류별 대략값)을 더한 추정값입니다." : "",
+  })));
+}
+async function loadAlcohol() {
+  try {
+    const res = await fetch("data/alcohol.json");
+    if (!res.ok) return;
+    alcRaw = await res.json(); alcMemo = null;
+    rebuildItems();
+    if (state.view === "list" && $("results")) renderList();
+  } catch (_) { /* 주류 목록이 없어도 앱은 그대로 */ }
+}
 function rebuildItems() {
   const custom = loadJSON(STORE.custom, []);
   const names = new Set(custom.map((item) => item.name));
@@ -320,8 +342,11 @@ function rebuildItems() {
   }
   const water = waterItems().filter((i) => !names.has(i.name) && !baseNames.has(i.name) && !usedNames.has(i.name));   // 생수(식약처 DB에 없음)
   for (const i of water) usedNames.add(i.name);
+  const alc = alcoholItems().filter((i) => !names.has(i.name) && !baseNames.has(i.name) && !usedNames.has(i.name) && !(i.barcode && ownCodes.has(bcKey(i.barcode))));   // 주류(식약처 DB에 거의 없음)
+  const alcBc = new Set();   // 같은 바코드의 오픈푸드DB 항목보다 도수·용량이 있는 주류 항목을 쓴다
+  for (const i of alc) { usedNames.add(i.name); if (i.barcode) alcBc.add(bcKey(i.barcode)); }
   const fetched = [...best.values(), ...noCode].filter((i) => (usedNames.has(i.name) ? false : (usedNames.add(i.name), true)));   // 같은 이름은 하나만(식사 기록이 이름으로 찾으므로)
-  state.items = [...state.base.items.filter((item) => !names.has(item.name)), ...custom, ...water, ...fetched].map(auditItem);
+  state.items = [...state.base.items.filter((item) => !names.has(item.name)), ...custom, ...water, ...alc, ...(alcBc.size ? fetched.filter((i) => !(i.barcode && alcBc.has(bcKey(i.barcode)))) : fetched)].map(auditItem);
   const order = state.base.countries;
   const byCountryName = (a, b) => {
     const ca = order.indexOf(a.country) < 0 ? 99 : order.indexOf(a.country);
@@ -798,7 +823,8 @@ function srcBadge0(item) {
   if (item.source === "off") return `<span class="src off">Open Food Facts</span>`;   // 식단에 기록하느라 내 기기에 복사된 제품도 출처는 그대로 보인다
   if (item.source === "mfds") return `<span class="src mfds">${t("식약처 공식 DB")}</span>`;
   if (item.custom) return `<span class="src mine">${t("내 DB")}</span>`;
-  if (item.water) return `<span class="src manual">${t("먹는샘물 표시 기준")}</span>`;   // 생수는 실측이 아니라 표시 기준(열량·당·지방 0)으로 넣은 값
+  if (item.water) return `<span class="src manual">${t("먹는샘물 표시 기준")}</span>`;
+  if (item.alc) return `<span class="src ${item.alcSrc === "off" ? "off" : "manual"}">${t(item.alcSrc === "off" ? "오픈푸드DB 주류" : "주류 라벨 기준")}</span>`;   // 생수는 실측이 아니라 표시 기준(열량·당·지방 0)으로 넣은 값
   return `<span class="src manual">${t("수동검증")}</span>`;
 }
 
@@ -1354,8 +1380,9 @@ function catBody(src, report) {
     const al = C.alcohol((src.vol || 0) * p, src.abv);
     html += `<div class="alc-in"><label>${t("도수(%)")}<input id="alc-abv" type="number" inputmode="decimal" min="0" max="96" step="0.1" value="${src.abv || ""}"></label><label>${t("용량(ml)")}<input id="alc-vol" type="number" inputmode="numeric" min="0" max="5000" step="10" value="${src.vol || ""}"></label></div>
       <div class="kv"><span>${t("순수 알코올")}</span><b>${al ? `${al.g}g` : "-"}</b></div>
-      <div class="kv"><span>${t("추정 열량")}</span><b>${al ? `${al.kcal}kcal` : "-"}</b></div>
+      <div class="kv"><span>${t(src.alc ? "알코올 열량" : "추정 열량")}</span><b>${al ? `${al.kcal}kcal` : "-"}</b></div>
       <p class="sub">${t("순수 알코올(g) = 용량 × 도수 × 0.789 · 열량은 알코올 1g당 7kcal로 추정")}</p>
+      ${src.alcNote ? `<p class="sub">${t(src.alcNote)}${src.alcKcalNote ? ` ${t(src.alcKcalNote)}` : ""}</p>` : ""}
       <button type="button" class="ghost block" id="alc-log" ${al ? "" : "disabled"}>${t("기록하기")}</button>`;
   }
   return html;
@@ -1492,7 +1519,12 @@ function renderDetail() {
   const src = findItem(report.name) || {};
   const noNa = src.na == null;
   const noKcal = src.kcal == null;
-  const brief = noNa
+  // 주류: 국물·소스 문장 대신 순수 알코올을 하루 기준 20g(목록 점수와 같은 기준)에 견준다
+  const alcG = window.RamenCategories && window.RamenCategories.of(src) === "alcohol" ? (window.RamenCategories.alcohol((src.vol || 0) * report.portion, src.abv) || {}).g : null;
+  const brief = alcG != null
+    ? [{ level: alcG > 20 ? "bad" : alcG > 10 ? "warn" : "ok", text: t("순수 알코올 {g}g · 하루 기준 20g의 {pct}%.", { g: alcG, pct: Math.round((alcG / 20) * 100) }) + (alcG > 20 ? ` ${t("나눠 마시거나 물을 함께 드세요.")}` : "") }]
+      .concat(A.allergyHits(report.allergy, ctx.mine).length ? [{ level: "bad", text: t("알레르기 주의: {list} 포함.", { list: A.allergyHits(report.allergy, ctx.mine).map(tv).join(", ") }) }] : [])
+    : noNa
     ? [{ level: "warn", text: t("나트륨 정보 없음 · 포장 영양성분표를 찍어 보완하면 분석됩니다.") }]
       .concat(A.allergyHits(report.allergy, ctx.mine).length ? [{ level: "bad", text: t("알레르기 주의: {list} 포함.", { list: A.allergyHits(report.allergy, ctx.mine).map(tv).join(", ") }) }] : [])
     : A.briefDetail(report, Object.assign(ctx, { todayNa: baseNa, todayKcal: baseKcal }));
@@ -4469,6 +4501,7 @@ async function boot() {
   }
   if (window.RamenEvolution) window.RamenEvolution.bind({ meals: () => meals(), lookup: (name) => findItem(name) });
   if (window.RamenGoals) window.RamenGoals.bind({ toast: (m) => toast(m) });
+  loadAlcohol();   // 주류 목록(기다리지 않는다)
   if (window.RamenGenesis) {
     window.RamenGenesis.bind({
       meals: () => meals(), saveMeals, lookup: (name) => findItem(name), items: () => state.items, baseItems: () => state.base.items,
@@ -4545,7 +4578,7 @@ boot().catch((error) => {
 /* ---------- 배포 갱신 ----------
    1) 서비스 워커는 HTTP 캐시를 거치지 않고(updateViaCache: none) 확인하고, 새 워커가 자리 잡으면 한 번 새로고침.
    2) version.json 을 캐시 없이 받아 APP_VERSION 과 다르면 앱 파일을 강제로 다시 받고 새로고침. */
-const APP_FILES = ["./", "index.html", "app.css", "js/config.js", "js/i18n-en.js", "js/region.js", "js/i18n.js", "js/ko-data.js", "js/ko.js", "js/thumbs.js", "js/engine.js", "js/enhance.js", "js/barcode.js", "js/sources.js", "js/agent.js", "js/evolution.js", "js/genesis.js", "js/charts.js", "js/acc.js", "js/ui.js", "js/fuzzy.js", "js/autoupdate.js", "js/categories.js", "js/worldsync.js", "js/packs.js", "js/vision.js", "js/insight.js", "js/coach.js", "js/goals.js", "js/qr.js", "js/vault.js", "js/app.js", "data/ramen.json", "data/db-version.json"];
+const APP_FILES = ["./", "index.html", "app.css", "js/config.js", "js/i18n-en.js", "js/region.js", "js/i18n.js", "js/ko-data.js", "js/ko.js", "js/thumbs.js", "js/engine.js", "js/enhance.js", "js/barcode.js", "js/sources.js", "js/agent.js", "js/evolution.js", "js/genesis.js", "js/charts.js", "js/acc.js", "js/ui.js", "js/fuzzy.js", "js/autoupdate.js", "js/categories.js", "js/worldsync.js", "js/packs.js", "js/vision.js", "js/insight.js", "js/coach.js", "js/goals.js", "js/qr.js", "js/vault.js", "js/app.js", "data/ramen.json", "data/alcohol.json", "data/db-version.json"];
 let waitingWorker = null;
 function registerWorker() {
   if (!("serviceWorker" in navigator)) return;

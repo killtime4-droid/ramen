@@ -748,3 +748,11 @@ Object.assign(window.RAMEN_EN, { "QR 코드": "QR code", "제품 홈페이지 �
   "빛 반사가 있습니다. 비스듬히 기울여 반사를 피하면 더 정확합니다.": "There is glare. Tilting the package to avoid it improves accuracy.",
   "사진이 흐리거나 흔들렸습니다. 잠깐 멈추고 초점이 맞은 뒤 찍으면 더 정확합니다.": "The photo is blurry. Hold still until it focuses for better accuracy.",
   "성공 (QR)": "Success (QR)" });
+Object.assign(window.RAMEN_EN, { "오픈푸드DB 주류": "Open Food Facts (alcohol)", "주류 라벨 기준": "Alcohol label values",
+  "도수는 최근 기사·판매 표기 기준입니다. 라벨과 다르면 위 도수·용량을 고쳐 주세요.": "ABV is from recent news or store listings. If it differs from the label, edit ABV and volume above.",
+  "도수는 라벨 대표값입니다. 라벨과 다르면 위 도수·용량을 고쳐 주세요.": "ABV is a typical label value. If it differs from the label, edit ABV and volume above.",
+  "오픈푸드DB에 등록된 도수·용량입니다.": "ABV and volume as listed on Open Food Facts.",
+  "벨기에": "Belgium", "네덜란드": "Netherlands", "이탈리아": "Italy", "스페인": "Spain", "멕시코": "Mexico", "아일랜드": "Ireland", "칠레": "Chile", "호주": "Australia",
+  "체코": "Czechia", "뉴질랜드": "New Zealand", "캐나다": "Canada", "아르헨티나": "Argentina", "포르투갈": "Portugal" });
+Object.assign(window.RAMEN_EN, { "순수 알코올 {g}g · 하루 기준 20g의 {pct}%.": "Pure alcohol {g}g · {pct}% of the 20g daily guide.", "나눠 마시거나 물을 함께 드세요.": "Split it up or drink water alongside." });
+Object.assign(window.RAMEN_EN, { "알코올 열량": "Calories from alcohol", "총 열량은 알코올 열량에 탄수화물 열량(종류별 대략값)을 더한 추정값입니다.": "Total calories are an estimate: alcohol calories plus typical carbohydrate calories for this type." });
