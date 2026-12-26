@@ -1,14 +1,13 @@
-# 주류 목록 만들기: tools/data/alcohol_kr.csv(국내 주요 술) + tools/data/off_alcohol.jsonl(오픈푸드DB에서 뽑은 술) → web/data/alcohol.json
+# 주류 목록 만들기: tools/data/alcohol_kr.csv(국내 주요 술) + off_kr_barcodes.jsonl(한국 제품) + off_alcohol_all.jsonl.gz(오픈푸드DB 술)
 # 술은 영양표시 의무가 없어 식약처 영양 DB에 거의 없다. 앱은 도수·용량으로 알코올 열량을 계산하므로 이름·도수·용량만 있으면 된다.
-# 사용: python tools/build_alcohol.py [--world 2500]
-import csv, json, re, sys
+# 사용: python tools/build_alcohol.py   (출력: web/data/alcohol.json 기본 · web/data/alcohol_more.json 도수 추정)
+import csv, gzip, json, re, sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 KR_CSV = ROOT / "tools" / "data" / "alcohol_kr.csv"
-OFF = ROOT / "tools" / "data" / "off_alcohol.jsonl"
 OUT = ROOT / "web" / "data" / "alcohol.json"
-WORLD = int(sys.argv[sys.argv.index("--world") + 1]) if "--world" in sys.argv else 2500
+MORE = ROOT / "web" / "data" / "alcohol_more.json"   # 도수 추정 해외 술(앱이 필요할 때만 받는다)
 
 # 종류: 알코올 말고 100ml당 더해지는 탄수화물 열량(대략) — 표시 열량이 없을 때만 쓴다
 KIND = {"소주": ("soju", 2), "맥주": ("beer", 13), "막걸리": ("makgeolli", 13), "청주·약주": ("cheongju", 10), "과실주·리큐르": ("liqueur", 25),
@@ -73,59 +72,119 @@ n_kr = len(items)
 CURATED_EN = {re.sub(r"[^a-z0-9 ]", "", m.group(0).lower()).strip() for it in items for m in [re.search(r"[A-Za-z][A-Za-z0-9 .'&-]+$", it[0].rsplit(" (", 1)[0])] if m}
 CURATED_EN = {c for c in CURATED_EN if len(c) >= 5}
 
-# ② 오픈푸드DB: 한국 관련은 모두, 그 밖은 스캔 수 상위
-recs = [json.loads(l) for l in open(OFF, encoding="utf-8")] if OFF.exists() else []
+# 도수가 적혀 있지 않을 때 쓰는 종류별 평균 도수(추정 표시)
+EST_ABV = {"맥주": 5.0, "와인": 12.5, "사케": 15.0, "소주": 15.7, "막걸리": 6.0, "위스키·증류주": 40.0, "과실주·리큐르": 20.0, "사이다·기타": 5.0, "청주·약주": 13.0}
+FRUIT = re.compile(r"(?i)strawberr|peach|p[eê]che|grape|plum|prune|apple|mango|mangue|lychee|watermelon|pineapple|pomegranate|melon|citron|yogh?urt|raspberr|framboise|blueberr|raisin|fraise|muscat|kiwi|apricot|자몽|청포도|복숭아|딸기|자두|사과|망고|리치|수박|파인애플|석류|메론|유자|요구르트|블루베리|머스캣|키위|살구")
+
+def clean_name(name, brand):
+    disp = re.sub(r"(?i)\(?\s*\d+(?:[.,]\d+)?\s*%\s*(?:vol\.?|alc\.?|abv)?\s*\)?|\b\d+\s*[x×]\s*|\b\d+s\b|\b\d{8,14}\b|\bcan\b|\bpack\d*\b|\b\d+(?:[.,]\d+)?\s*(?:ml|cl|l|litres?|liters?)\b\.?|\(\s*\)|[\U0001F300-\U0001FAFF\u2600-\u27BF]", " ", name)
+    name2 = re.sub(r"\s+", " ", disp).strip(" -·,/") or name
+    if brand and len(brand) <= 25 and brand.lower() not in name2.lower(): name2 = f"{brand} {name2}"   # 'Super Dry' → 'Asahi Super Dry'
+    if len(name2) > 60: name2 = name2[:60].rsplit(" ", 1)[0]
+    return name2
+
+def abv_from(name, txt):
+    # 제품명의 '40%'·'16도', 또는 다른 글의 '5% vol'·'alc. 4.5%'만 믿는다(원재료 '맥아 2%' 같은 숫자는 버린다)
+    m = re.search(r"(\d{1,2}(?:[.,]\d{1,2})?)\s*(?:%|도|度)", name) or \
+        re.search(r"(?i)(?:alc\.?|alcohol|alkohol|alcool|abv)[^\d]{0,8}(\d{1,2}(?:[.,]\d{1,2})?)\s*%|(\d{1,2}(?:[.,]\d{1,2})?)\s*%\s*(?:vol|alc|abv|v/v)", txt or "")
+    return float(next(g for g in m.groups() if g).replace(",", ".")) if m else None
+
+def barcode_of(c):
+    code = re.sub(r"\D", "", str(c or ""))
+    return "" if code.startswith(("2", "02", "04")) or len(code) not in (8, 12, 13) else code
+
+seen_bc = set(BARCODE.values())
+# ② 오픈푸드DB 한국 제품 목록(tools/data/off_kr_barcodes.jsonl): 한국 술은 '주류' 분류 없이 이름만 있는 경우가 많아 이름으로 찾는다
+KR_OFF = ROOT / "tools" / "data" / "off_kr_barcodes.jsonl"
+KR_ALC = re.compile(r"(?i)소주|soju|참이슬|chamisul|처음처럼|chum ?chu ?rum|진로|jinro|좋은데이|good ?day|새로|saero|순하리|soonhari|에이슬|7 ?drops|chuga soju|맥주|\bbeer\b|\bcass\b|\bterra\b|\bhite\b|kelly|켈리|클라우드|kloud|필라이트|막걸리|makgeolli|makkoli|생탁|walmae|rice wine|청하|백세주|매화수|복분자")
+KR_NOT = re.compile(r"(?i)gochugaru|pepper|고춧가루|고추장|gochujang|gochugang|non.?alcohol|ganoderma|paektusan|vinegar|식초|0\.0|zero(?! ?sugar)|제로(?! ?슈거)|무알콜|non-?alcohol|카스테라|castella|cassia|카스타드|bacchus|박카스|어포|ski ?bar|스키바|white rice|cooked|햇반|jelly|젤리|\btea\b|toothpaste|serum|cream|cookie|bread|빵|과자|snack|ice ?cream|syrup|물엿|ramen|라면|noodle|sauce|소스|kimchi|candy|사탕|chocolate|wafer|pepero")
+n_kr_off = n_kr_est = 0
+if KR_OFF.exists():
+    for line in open(KR_OFF, encoding="utf-8"):
+        r = json.loads(line)
+        raw = (r.get("ko") or r.get("n") or "").strip()
+        both = f"{r.get('ko') or ''} {r.get('n') or ''}"
+        if not KR_ALC.search(both) or KR_NOT.search(both): continue
+        code = barcode_of(r.get("c"))
+        if not code or code in seen_bc: continue
+        low = both.lower()
+        k = "막걸리" if re.search(r"막걸리|makgeolli|makkoli|생탁|walmae|rice wine", low) else \
+            "맥주" if re.search(r"맥주|\bbeer|bi[eè]re|cass|terra|hite|kelly|켈리|클라우드|kloud|필라이트", low) else \
+            "청주·약주" if re.search(r"청하|백세주|매화수", low) else "과실주·리큐르" if "복분자" in low else "소주"
+        vol = vol_of(r) or (lambda m: float(m.group(1)) * (1000 if m.group(2).lower() == "l" else 1) if m else None)(re.search(r"(\d+(?:\.\d+)?)\s*(ml|l)\b", both, re.I))
+        vest = not vol
+        if vest: vol = {"소주": 360, "맥주": 355, "막걸리": 750, "청주·약주": 300, "과실주·리큐르": 375}[k]
+        if not (100 <= vol <= 2000): continue
+        abv = abv_from(both, "")
+        fruit = bool(FRUIT.search(both))
+        if abv is not None and not (ABV_RANGE[k][0] <= abv <= ABV_RANGE[k][1]): abv = None
+        est = abv is None
+        if est: abv = 13.0 if k == "소주" and fruit else 5.0 if k == "막걸리" and fruit else {"소주": 15.7, "맥주": 4.5, "막걸리": 6.0, "청주·약주": 13.0, "과실주·리큐르": 15.0}[k]
+        brand = (r.get("b") or "").split(",")[0].strip()[:30]
+        name = clean_name(raw, brand)
+        # 이름이 'Soju'·'Makgeolli'처럼 종류만이면 바코드는 있어도 고를 수 없으니 뺀다
+        if len(re.sub(r"(?i)soju|makgeolli|beer|소주|막걸리|맥주|[^a-z가-힣]", "", name)) < 2: continue
+        before = len(items)
+        note = " · ".join(x for x, on in (("추정: 도수", est), ("추정: 용량" if not est else "용량", vest)) if on)
+        add(name, brand, "한국", abv, vol, kcal_of(abv, vol, KIND[k][1]), k, "est" if est or vest else "off", code, note)
+        if len(items) > before:
+            seen_bc.add(code)
+            if est or vest: n_kr_est += 1
+            else: n_kr_off += 1
+
+# ③ 오픈푸드DB 전체 덤프에서 뽑은 술(tools/data/off_alcohol_all.jsonl.gz): 도수가 적힌 것은 기본 목록, 없는 것은 종류별 평균 도수로 '추정' 목록(따로 받는 파일)
+OFF_ALL = ROOT / "tools" / "data" / "off_alcohol_all.jsonl.gz"
+recs = [json.loads(l) for l in gzip.open(OFF_ALL, "rt", encoding="utf-8")] if OFF_ALL.exists() else []
 good = []
 for r in recs:
-    name = (r.get("ko") or r.get("n") or "").strip()
-    name = re.sub(r"\s+", " ", name)
+    name = re.sub(r"\s+", " ", (r.get("ko") or r.get("n") or "").strip())
     if len(name) < 2 or len(name) > 70: continue
-    try: abv = float(r.get("abv"))
-    except (TypeError, ValueError):
-        # 도수 칸이 비면 제품명의 '40%'·'16도', 또는 다른 글의 '5% vol'·'alc. 4.5%'만 믿는다(원재료 '맥아 2%' 같은 숫자는 버린다)
-        m = re.search(r"(\d{1,2}(?:[.,]\d{1,2})?)\s*(?:%|도|度)", name) or \
-            re.search(r"(?i)(?:alc\.?|alcohol|alkohol|alcool|abv)[^\d]{0,8}(\d{1,2}(?:[.,]\d{1,2})?)\s*%|(\d{1,2}(?:[.,]\d{1,2})?)\s*%\s*(?:vol|alc|abv|v/v)", r.get("txt") or "")
-        if not m: continue
-        abv = float(next(g for g in m.groups() if g).replace(",", "."))
     vol = vol_of(r)
     if not vol or not (100 <= vol <= 3000): continue
     k = kind_of(r.get("cat") or [], name)
     if not k: continue
-    lo, hi = ABV_RANGE[k]
-    if not (lo <= abv <= hi): continue
+    try: abv = float(r.get("abv"))
+    except (TypeError, ValueError): abv = abv_from(name, r.get("txt"))
+    est = abv is None
+    if est: abv = EST_ABV[k]
+    elif not (ABV_RANGE[k][0] <= abv <= ABV_RANGE[k][1]): continue   # 적힌 도수가 종류에 맞지 않으면(오기) 버린다
     kc = r.get("kcal")
     try: kc = float(kc)
     except (TypeError, ValueError): kc = None
     lo2, hi2 = KCAL100[k]
-    kcal = round(kc * vol / 100) if kc is not None and lo2 <= kc <= hi2 else kcal_of(abv, vol, KIND[k][1])
+    kcal = round(kc * vol / 100) if kc is not None and lo2 <= kc <= hi2 and not est else kcal_of(abv, vol, KIND[k][1])
     co = r.get("co") or []
     korea = "en:south-korea" in co or bool(re.search(r"[가-힣]", name)) or str(r.get("c", "")).startswith("880")
     origin = next((COUNTRY[c] for c in (r.get("or") or []) if c in COUNTRY), None)
     country = "한국" if korea and not origin else origin or next((COUNTRY[c] for c in co if c in COUNTRY), None)
     if not country: continue
-    code = re.sub(r"\D", "", str(r.get("c") or ""))
-    if code.startswith(("2", "02", "04")) or len(code) not in (8, 12, 13): code = ""
     brand = (r.get("b") or "").split(",")[0].strip()[:40]
-    # 표시 이름: 이름에 섞인 도수·용량 글자는 지운다(용량은 뒤에 '(330ml)'로 붙는다)
-    disp = re.sub(r"(?i)\(?\s*\d+(?:[.,]\d+)?\s*%\s*(?:vol\.?|alc\.?|abv)?\s*\)?|\b\d+(?:[.,]\d+)?\s*(?:ml|cl|l|litres?|liters?)\b\.?|\(\s*\)", " ", name)
-    name = re.sub(r"\s+", " ", disp).strip(" -·,/") or name
-    b0 = (r.get("b") or "").split(",")[0].strip()
-    if b0 and len(b0) <= 25 and b0.lower() not in name.lower(): name = f"{b0} {name}"   # 'Super Dry' → 'Asahi Super Dry'
-    if len(name) > 60: name = name[:60].rsplit(" ", 1)[0]
+    name = clean_name(name, (r.get("b") or "").split(",")[0].strip())
+    if len(re.sub(r"(?i)beer|bi[eè]re|bier|wine|vin|wein|cidre|cider|[^a-z가-힣]", "", name)) < 3: continue   # 'Bière'·'Vin rouge' 같은 이름만 있는 것
     low = re.sub(r"[^a-z0-9 ]", "", name.lower())
     if any(c in low for c in CURATED_EN): continue
-    good.append((korea, r.get("sc") or 0, name, brand, country, round(abv, 1), vol, kcal, k, code))
-good.sort(key=lambda x: (not x[0], -x[1]))
-seen_bc = set(); n_off_kr = n_world = 0
-for korea, sc, name, brand, country, abv, vol, kcal, k, code in good:
+    good.append((not est, korea, r.get("sc") or 0, name, brand, country, round(abv, 1), vol, kcal, k, barcode_of(r.get("c")), est))
+good.sort(key=lambda x: (not x[0], not x[1], -x[2]))
+more = []
+n_off = n_est = 0
+for real, korea, sc, name, brand, country, abv, vol, kcal, k, code, est in good:
     if code and code in seen_bc: continue
-    if not korea and n_world >= WORLD: continue
+    if not real and not korea:   # 추정 도수 해외 술은 따로 받는 파일로
+        nm = f"{name} ({int(round(vol))}ml)"
+        if nm in names: continue
+        names.add(nm)
+        more.append([nm, brand, country, abv, int(round(vol)), kcal, KIND[k][0], "est", code, ""])
+        if code: seen_bc.add(code)
+        n_est += 1
+        continue
     before = len(items)
-    add(name, brand, country, abv, vol, kcal, k, "off", code, "")
+    add(name, brand, country, abv, vol, kcal, k, "off" if real else "est", code, "" if real else "추정: 도수")
     if len(items) > before:
         if code: seen_bc.add(code)
-        if korea: n_off_kr += 1
-        else: n_world += 1
+        n_off += 1
 
-OUT.write_text(json.dumps({"v": 1, "fields": ["name", "brand", "country", "abv", "vol", "kcal", "kind", "src", "barcode", "note"], "items": items}, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
-print(f"국내 주요 {n_kr} · 오픈푸드DB 한국 {n_off_kr} · 세계 {n_world} · 합계 {len(items)} · {OUT.stat().st_size // 1024}KB")
+FIELDS = ["name", "brand", "country", "abv", "vol", "kcal", "kind", "src", "barcode", "note"]
+OUT.write_text(json.dumps({"v": 2, "fields": FIELDS, "items": items}, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+MORE.write_text(json.dumps({"v": 2, "fields": FIELDS, "items": more}, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+print(f"국내 주요 {n_kr} · 한국 바코드 술 {n_kr_off}(+추정 {n_kr_est}) · 오픈푸드DB 도수 있음 {n_off} · 기본 합계 {len(items)} ({OUT.stat().st_size // 1024}KB)"
+      f" · 추정 목록 {n_est} ({MORE.stat().st_size // 1024}KB)")

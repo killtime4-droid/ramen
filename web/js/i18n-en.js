@@ -748,7 +748,7 @@ Object.assign(window.RAMEN_EN, { "QR 코드": "QR code", "제품 홈페이지 �
   "빛 반사가 있습니다. 비스듬히 기울여 반사를 피하면 더 정확합니다.": "There is glare. Tilting the package to avoid it improves accuracy.",
   "사진이 흐리거나 흔들렸습니다. 잠깐 멈추고 초점이 맞은 뒤 찍으면 더 정확합니다.": "The photo is blurry. Hold still until it focuses for better accuracy.",
   "성공 (QR)": "Success (QR)" });
-Object.assign(window.RAMEN_EN, { "오픈푸드DB 주류": "Open Food Facts (alcohol)", "주류 라벨 기준": "Alcohol label values",
+Object.assign(window.RAMEN_EN, { "오픈푸드DB 주류": "Open Food Facts (alcohol)", "주류 라벨 기준": "Alcohol label values", "주류 도수 추정": "Alcohol ABV estimated", "도수는 종류별 평균값(추정)입니다. 라벨의 도수·용량으로 고쳐 주세요.": "ABV is a typical value for this type (estimate). Correct ABV and volume from the label.", "용량은 흔한 크기(추정)입니다. 라벨과 다르면 용량을 고쳐 주세요.": "Volume is a common size (estimate). If it differs from the label, correct the volume.",
   "도수는 최근 기사·판매 표기 기준입니다. 라벨과 다르면 위 도수·용량을 고쳐 주세요.": "ABV is from recent news or store listings. If it differs from the label, edit ABV and volume above.",
   "도수는 라벨 대표값입니다. 라벨과 다르면 위 도수·용량을 고쳐 주세요.": "ABV is a typical label value. If it differs from the label, edit ABV and volume above.",
   "오픈푸드DB에 등록된 도수·용량입니다.": "ABV and volume as listed on Open Food Facts.",

@@ -18,9 +18,9 @@ const STORE = {
   aiUse: "ramen-ai-use",       // { day, count } 이 휴대폰의 하루 AI 호출 수
 };
 // 앱 버전: version.json 과 다르면 묵은 캐시를 버리고 새로 받는다. 배포할 때 version.json·sw.js 와 같이 올린다.
-const APP_VERSION = "2027.02.22-gen64";
+const APP_VERSION = "2027.02.23-gen65";
 // sw.js 의 CACHE 번호와 같게 올린다. 드로어 하단에 v4.0 처럼 보인다.
-const CACHE_NO = 92;
+const CACHE_NO = 93;
 const CFG = window.RAMEN_CONFIG || {};
 // 기기 지역: 첫 실행에서만 감지해 저장하고, 국가별 1일 나트륨 기준을 엔진에 연결한다(사용자가 바꾼 값이 항상 우선).
 const Region = window.RamenRegion || null;
@@ -272,14 +272,16 @@ function waterItems() {
 }
 // 주류(data/alcohol.json): 술은 영양표시 의무가 없어 식약처 영양 DB에 거의 없다. 국내 주요 술(라벨 대표값)과 오픈푸드DB의 술을 도수·용량으로 넣는다.
 const ALC_NA = { beer: 4, makgeolli: 5, cheongju: 2, liqueur: 2, wine: 1, sake: 2, other: 3 };   // 100ml당 나트륨(대략, 소주·증류주는 0)
-let alcRaw = null, alcMemo = null;
+let alcRaw = null, alcMemo = null, alcMore = null, alcMoreP = null;
+const ALC_EST = "도수는 종류별 평균값(추정)입니다. 라벨의 도수·용량으로 고쳐 주세요.";
+const ALC_EST_VOL = "용량은 흔한 크기(추정)입니다. 라벨과 다르면 용량을 고쳐 주세요.";
 function alcoholItems() {
   if (alcMemo) return alcMemo;
   if (!alcRaw || !Array.isArray(alcRaw.items)) return [];
-  return (alcMemo = alcRaw.items.map(([name, brand, country, abv, vol, kcal, kind, src, barcode, note]) => ({
+  return (alcMemo = alcRaw.items.concat(alcMore || []).map(([name, brand, country, abv, vol, kcal, kind, src, barcode, note]) => ({
     name, brand, country, cat: "alcohol", alc: true, alcSrc: src, abv, vol, weight: vol, unit: "ml", pack_g: vol, serving_g: vol, barcode: barcode || "",
     kcal, na: Math.round(((ALC_NA[kind] || 0) * vol) / 100), sugar: null, carbo: null, fat: null, sat_fat: null, pro: null, vsrc: "alcohol",
-    alcNote: src === "kr" ? (note && /기사|표기/.test(note) ? "도수는 최근 기사·판매 표기 기준입니다. 라벨과 다르면 위 도수·용량을 고쳐 주세요." : "도수는 라벨 대표값입니다. 라벨과 다르면 위 도수·용량을 고쳐 주세요.") : "오픈푸드DB에 등록된 도수·용량입니다.",
+    alcNote: src === "est" ? (!note || /추정: 도수/.test(note) ? ALC_EST : ALC_EST_VOL) : src === "kr" ? (note && /기사|표기/.test(note) ? "도수는 최근 기사·판매 표기 기준입니다. 라벨과 다르면 위 도수·용량을 고쳐 주세요." : "도수는 라벨 대표값입니다. 라벨과 다르면 위 도수·용량을 고쳐 주세요.") : "오픈푸드DB에 등록된 도수·용량입니다.",
     alcKcalNote: src === "kr" ? "총 열량은 알코올 열량에 탄수화물 열량(종류별 대략값)을 더한 추정값입니다." : "",
   })));
 }
@@ -291,6 +293,16 @@ async function loadAlcohol() {
     rebuildItems();
     if (state.view === "list" && $("results")) renderList();
   } catch (_) { /* 주류 목록이 없어도 앱은 그대로 */ }
+}
+// 도수가 적혀 있지 않은 해외 술(data/alcohol_more.json, 약 1.6MB)은 처음 검색하거나 바코드를 찍을 때 한 번만 받는다
+function loadAlcoholMore() {
+  if (alcMoreP) return alcMoreP;
+  return (alcMoreP = fetch("data/alcohol_more.json").then((res) => (res.ok ? res.json() : null)).then((data) => {
+    if (!data || !Array.isArray(data.items)) return;
+    alcMore = data.items; alcMemo = null;
+    rebuildItems();
+    if (state.view === "list" && $("results")) renderList();
+  }).catch(() => { alcMoreP = null; }));
 }
 function rebuildItems() {
   const custom = loadJSON(STORE.custom, []);
@@ -824,7 +836,7 @@ function srcBadge0(item) {
   if (item.source === "mfds") return `<span class="src mfds">${t("식약처 공식 DB")}</span>`;
   if (item.custom) return `<span class="src mine">${t("내 DB")}</span>`;
   if (item.water) return `<span class="src manual">${t("먹는샘물 표시 기준")}</span>`;
-  if (item.alc) return `<span class="src ${item.alcSrc === "off" ? "off" : "manual"}">${t(item.alcSrc === "off" ? "오픈푸드DB 주류" : "주류 라벨 기준")}</span>`;   // 생수는 실측이 아니라 표시 기준(열량·당·지방 0)으로 넣은 값
+  if (item.alc) return `<span class="src ${item.alcSrc === "off" ? "off" : "manual"}">${t(item.alcSrc === "off" ? "오픈푸드DB 주류" : item.alcSrc === "est" ? "주류 도수 추정" : "주류 라벨 기준")}</span>`;   // 생수는 실측이 아니라 표시 기준(열량·당·지방 0)으로 넣은 값
   return `<span class="src manual">${t("수동검증")}</span>`;
 }
 
@@ -884,7 +896,7 @@ function renderList() {
   // 검색창은 다시 만들지 않는다. 다시 만들면 한글 조합이 끊긴다.
   bindQuick();
   const onChip = document.querySelector("#catchips button.on"); if (onChip && state.cat !== "all") onChip.scrollIntoView({ inline: "center", block: "nearest" });   // 선택한 칩이 오른쪽에서 잘려 있으면 가운데로
-  $("q").addEventListener("input", (event) => { state.query = event.target.value; if ($("qf")) $("qf").hidden = !!state.query; clearTimeout(window.__qDebounce); window.__qDebounce = setTimeout(() => renderResults(), 180); clearTimeout(searchTimer); searchTimer = setTimeout(() => { const save = navigator.connection && navigator.connection.saveData; (save ? Promise.resolve() : searchMfdsFull()).then(maybeSearchOFF); }, 700); });
+  $("q").addEventListener("input", (event) => { state.query = event.target.value; if (state.query.trim().length >= 2) loadAlcoholMore(); if ($("qf")) $("qf").hidden = !!state.query; clearTimeout(window.__qDebounce); window.__qDebounce = setTimeout(() => renderResults(), 180); clearTimeout(searchTimer); searchTimer = setTimeout(() => { const save = navigator.connection && navigator.connection.saveData; (save ? Promise.resolve() : searchMfdsFull()).then(maybeSearchOFF); }, 700); });
   $("catchips").onclick = (event) => {
     const chip = event.target.closest("[data-cat]");
     if (!chip) return;
@@ -2360,7 +2372,7 @@ function offErrText(error) { return error && error.status ? `HTTP ${error.status
 
 /* 바코드 순서: 이 휴대폰 DB → Open Food Facts(무료) → 성분표 사진 OCR(무료, 기기 안) → AI 서버리스 보조(없는 것만) */
 async function handleBarcode(code, snap) {
-  await primeBarcode(code);
+  await Promise.all([primeBarcode(code), Promise.race([loadAlcoholMore(), new Promise((r) => setTimeout(r, 2500))])]);
   const local = resolveLocalBarcode(code);
   const name = local && local.item.name;
   setScan(code, local ? local.from : "조회 중");
