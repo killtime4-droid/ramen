@@ -1210,3 +1210,6 @@ button.src.cat.mcat { display: inline-block; width: auto; min-height: 0; margin:
 .qrbox span { color: var(--muted); }
 .qrbox .qr-open { flex: none; padding: 6px 12px; border-radius: 8px; text-decoration: none; font-size: 12.5px; }
 .crop-warn { margin: 0 0 8px; }
+
+/* 후보 카드의 제품 사진(오픈푸드DB 앞면) */
+.cand .cd-th { width: 44px; height: 44px; flex: 0 0 44px; object-fit: contain; border-radius: 8px; background: var(--card, #fff); border: 1px solid var(--line); }

@@ -22,14 +22,21 @@ BRANDS = {"nongshim": "농심", "ottogi": "오뚜기", "samyang": "삼양", "pal
           "ssamjang": "쌈장", "tteokbokki": "떡볶이", "topokki": "떡볶이", "bulgogi": "불고기", "japchae": "잡채", "mandu": "만두",
           "kimbap": "김밥", "gimbap": "김밥", "milkis": "밀키스", "bacchus": "박카스",
           "vitamin500": "비타500", "pocari": "포카리", "sikhye": "식혜", "sujeonggwa": "수정과", "yuja": "유자",
-          "makgeolli": "막걸리"}
+          "makgeolli": "막걸리", "hotchickenflavorramen": "불닭볶음면", "hotchickenramen": "불닭볶음면", "chajangnoodle": "짜장", "blackbeannoodle": "짜장",
+          "jjajangmyeon": "짜장면", "jjamppong": "짬뽕", "champong": "짬뽕", "spicyricecake": "떡볶이", "naengmyeon": "냉면", "naengmyun": "냉면",
+          "bibimmyeon": "비빔면", "bibimmyun": "비빔면", "kalguksu": "칼국수", "udon": "우동", "sundubu": "순두부", "samgyetang": "삼계탕", "galbi": "갈비",
+          "hotteok": "호떡", "bungeoppang": "붕어빵", "yakgwa": "약과", "injeolmi": "인절미", "misutgaru": "미숫가루", "banana milk": "바나나맛우유",
+          "bananamilk": "바나나맛우유", "melona": "메로나", "bbbig": "빵빠레", "jolly pong": "죠리퐁", "jollypong": "죠리퐁", "homerunball": "홈런볼",
+          "binggrae banana": "바나나맛우유", "margaret": "마가렛트", "custard": "카스타드", "osatsu": "오사쯔", "corncho": "콘초", "kokkalcorn": "꼬깔콘"}
 STOP = {"korea", "korean", "product", "food", "foods", "flavor", "flavour", "original", "premium", "spicy", "taste", "style", "brand", "fresh",
         "classic", "sauce", "snack", "drink", "water", "with", "and", "the", "for", "made", "from", "pack", "family", "mini", "super", "best"}
 
 pairs = collections.defaultdict(collections.Counter)
-def add(en, ko):
+def en_is_brand(en): return norm(en) in {norm(x) for x in BRANDS}
+def add(en, ko, strict=False):
     if len((en or "").split()) < 2: return   # 한 단어('Gourmet')는 여러 제품에 흔해 뜻이 흐리다(브랜드 표는 따로)
     k = norm(en); v = re.sub(r"\s+", " ", ko or "").strip()
+    if strict and " " not in v and len(v) <= 4 and not en_is_brand(en): return   # '매기'·'닛신'처럼 브랜드 한 단어만 남은 한글은 제품을 가리키지 못한다
     if len(k) < 5 or len(k) > 32 or k in STOP or not re.search(r"[a-z]{4}", k) or not re.search(r"[가-힣]{2}", v): return
     if re.fullmatch(r"[0-9a-z]*\d{4,}[0-9a-z]*", k): return
     pairs[k][v[:30]] += 1
@@ -74,12 +81,25 @@ def by_bc(code, en):
     global nb
     h = bc_ko.get(str(code or "").lstrip("0"))
     e = latin(en)
-    if h and e and len(e.split()) <= 6: add(e, h); nb += 1
+    if h and e and len(e.split()) <= 6: add(e, h, True); nb += 1
 for line in open(ROOT / "tools" / "data" / "off_kr_barcodes.jsonl", encoding="utf-8"):
     r = json.loads(line); by_bc(r.get("c"), r.get("n"))
 for it in json.load(open(ROOT / "web" / "data" / "foods_kr.json", encoding="utf-8")):
     by_bc(it.get("barcode"), re.sub(r"\(.*?\)", "", it.get("name") or ""))
-print(f"바코드로 이은 짝 {nb} (바코드→한글 {len(bc_ko)})")
+# 오픈푸드DB 원본의 언어별 이름(tools/data/off_kr_names.jsonl: 영문 product_name_en·한글 product_name_ko·기본 이름)
+NAMES = ROOT / "tools" / "data" / "off_kr_names.jsonl"
+if NAMES.exists():
+    for line in open(NAMES, encoding="utf-8"):
+        r = json.loads(line)
+        own = hangul(r.get("ko")) or hangul(r.get("n"))
+        ko = own or bc_ko.get(str(r.get("c") or "").lstrip("0"), "")
+        if not ko: continue
+        for en in (r.get("en"), r.get("n"), r.get("gen")):
+            e = latin(en)
+            if e and len(e.split()) <= 6 and not re.search(r"[가-힣]", en or "") or (e and r.get("n") == en and len(e.split()) <= 6):
+                add(e, ko, not own); nb += 1
+            # 브랜드를 앞에 붙인 형태(포장 영문은 'NONGSHIM Shin Ramyun'처럼 함께 쓰인다)는 이름만으로도 맞으니 따로 넣지 않는다
+print(f"바코드·언어별 이름으로 이은 짝 {nb} (바코드→한글 {len(bc_ko)})")
 for k, v in BRANDS.items(): pairs[norm(k)][v] += 100
 
 out = []

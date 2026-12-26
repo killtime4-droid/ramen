@@ -18,9 +18,9 @@ const STORE = {
   aiUse: "ramen-ai-use",       // { day, count } 이 휴대폰의 하루 AI 호출 수
 };
 // 앱 버전: version.json 과 다르면 묵은 캐시를 버리고 새로 받는다. 배포할 때 version.json·sw.js 와 같이 올린다.
-const APP_VERSION = "2027.02.26-gen68";
+const APP_VERSION = "2027.02.27-gen69";
 // sw.js 의 CACHE 번호와 같게 올린다. 드로어 하단에 v4.0 처럼 보인다.
-const CACHE_NO = 96;
+const CACHE_NO = 97;
 const CFG = window.RAMEN_CONFIG || {};
 // 기기 지역: 첫 실행에서만 감지해 저장하고, 국가별 1일 나트륨 기준을 엔진에 연결한다(사용자가 바꾼 값이 항상 우선).
 const Region = window.RamenRegion || null;
@@ -1143,9 +1143,32 @@ function productFigure(src, report) {
       <span class="pimg-mine">${esc(t("내 사진"))}</span>
     </figure>`;
 }
+// 제품 사진 표(data/images.json): 바코드 → 오픈푸드DB 앞면 사진. 사진이 없는 식약처·오픈푸드DB 제품도 바코드가 이어져 있으면 사진을 보여 준다.
+let imgMap = null, imgBcByName = null, imgBcFor = null;
+fetch("data/images.json").then((r) => (r.ok ? r.json() : null)).then((d) => { if (d && d.bc) imgMap = d; }).catch(() => {});
+function offImgPath(c) { const z = c.length <= 8 ? c : c.padStart(13, "0"); return z.length <= 8 ? z : `${z.slice(0, 3)}/${z.slice(3, 6)}/${z.slice(6, 9)}/${z.slice(9)}`; }
+function productImage(src) {
+  if (!src) return "";
+  if (typeof src.image === "string" && /^https:\/\//.test(src.image)) return src.image;
+  if (!imgMap) return "";
+  let code = src.barcode ? String(src.barcode).replace(/^0+/, "") : "";
+  if (!code || !imgMap.bc[code]) {
+    // 이름으로 이어진 바코드(내장 연결표·식약처 연결표)
+    if (imgBcFor !== state.items.length) {
+      imgBcFor = state.items.length; imgBcByName = new Map();
+      try { for (const [c, n] of Object.entries(barcodeLinks())) if (imgMap.bc[c.replace(/^0+/, "")]) imgBcByName.set(n, c.replace(/^0+/, "")); } catch (_) { /* 연결표 없음 */ }
+      try { for (const [c, n] of shopNames) if (imgMap.bc[String(c).replace(/^0+/, "")] && !imgBcByName.has(n)) imgBcByName.set(n, String(c).replace(/^0+/, "")); } catch (_) { /* 연결표 없음 */ }
+    }
+    code = imgBcByName.get(src.name) || "";
+  }
+  const v = code && imgMap.bc[code];
+  if (!v) return "";
+  const [key, rev] = v.split(".");
+  return `${imgMap.base}${offImgPath(code)}/front${key === "_" ? "" : `_${key}`}.${rev}.200.jpg`;
+}
 // OFF 이미지 주소 후보: 카드에 맞는 400px → 저장된 200px → 원본. 하나가 깨지면 다음 것을 쓴다.
 function imageCandidates(src) {
-  const url = src && typeof src.image === "string" && /^https:\/\//.test(src.image) ? src.image : "";
+  const url = productImage(src);
   if (!url) return [];
   const list = [];
   if (/\.(200|100)\.jpg$/.test(url)) list.push(url.replace(/\.(200|100)\.jpg$/, ".400.jpg"));
@@ -2659,6 +2682,7 @@ function photoFail(message, extra) {
 }
 async function analyzePhoto(file) {
   if (!file) return;
+  loadPhotoPrints();   // 포장 사진 지문은 글자를 읽는 동안 받아 둔다
   const pendingBarcode = state.photoFor;
   state.photoFor = null;
   state.linking = null;
@@ -3184,14 +3208,31 @@ function photoForget(img, names) {
   if (keep.length !== list.length) saveJSON(STORE.photoMem, keep);
   return list.length - keep.length;
 }
+// 포장 사진 지문(data/photo_prints.json): 오픈푸드DB 앞면 사진 약 2,400장의 지문. 사진을 찍을 때 한 번만 받아 기기 안에서 비교한다(API 아님).
+// 시험(같은 제품 다른 사진): 85% 이상이면 맞는 제품 72% · 다른 제품 4% → 후보로만 보여 주고 자동으로 열지 않는다.
+const PM_BUILTIN = 0.85;
+let pmBuiltin = null, pmBuiltinP = null;
+function loadPhotoPrints() {
+  if (pmBuiltinP) return pmBuiltinP;
+  return (pmBuiltinP = fetch("data/photo_prints.json").then((r) => (r.ok ? r.json() : null)).then((d) => {
+    if (!d || !Array.isArray(d.r)) return;
+    pmBuiltin = d.r.map(([c, b64]) => { const s = atob(b64), h = [], g = []; for (let i = 0; i < 28; i++) h.push(s.charCodeAt(i) * 4); for (let i = 28; i < 92; i++) g.push(s.charCodeAt(i)); return { c, f: { h, g } }; });
+  }).catch(() => { pmBuiltinP = null; }));
+}
 function photoRecall(img) {
   const list = loadJSON(STORE.photoMem, []);
-  if (!Array.isArray(list) || !list.length) return [];
   const fp = photoPrint(img);
   if (!fp) return [];
   const best = new Map();
-  for (const e of list) { const s = photoSim(e.f, fp); if (s >= PM_MIN && !(best.get(e.n) >= s)) best.set(e.n, s); }
-  return [...best].sort((a, b) => b[1] - a[1]).slice(0, 2).map(([n, s]) => ({ item: findItem(n), name: n, s })).filter((m) => m.item);
+  if (Array.isArray(list)) for (const e of list) { const s = photoSim(e.f, fp); if (s >= PM_MIN && !(best.get(e.n) >= s)) best.set(e.n, s); }
+  const out = [...best].sort((a, b) => b[1] - a[1]).slice(0, 2).map(([n, s]) => ({ item: findItem(n), name: n, s })).filter((m) => m.item);
+  if (pmBuiltin) {   // 내가 고른 사진 기억이 먼저, 포장 사진 지문은 가장 닮은 1개만(앱에 있는 제품일 때)
+    let top = null;
+    for (const e of pmBuiltin) { const s = photoSim(e.f, fp); if (s >= PM_BUILTIN && (!top || s > top.s)) top = { c: e.c, s }; }
+    const hit = top && resolveLocalBarcode(top.c);
+    if (hit && hit.item && !out.some((m) => m.name === hit.item.name)) out.push({ item: hit.item, name: hit.item.name, s: top.s, pack: true });
+  }
+  return out;
 }
 // 글자 후보에 사진 기억을 더한다: 기억과 같은 제품은 점수를 올리고, 없던 제품은 후보로 넣는다(최대 75% · 자동으로 열지 않음)
 function withPhotoMem(hits, img) {
@@ -3199,9 +3240,9 @@ function withPhotoMem(hits, img) {
   try { mem = photoRecall(img); } catch (_) { mem = []; }
   if (!mem.length) return hits || [];
   diagLog(`${t("사진 기억")}: ${mem.map((m) => `${dn(m.item)} ${Math.round(m.s * 100)}%`).join(", ")}`);
-  const sc = (m) => (m.s >= 0.95 ? 0.9 : Math.max(0.6, Math.min(0.75, m.s - 0.15)));   // 거의 같은 사진(95%+)은 90%로 맨 앞
-  const out = (hits || []).map((h) => { const m = mem.find((x) => x.name === h.name); return m ? Object.assign({}, h, { score: Math.max(h.score, sc(m)), photo: true }) : h; });
-  for (const m of mem) if (!out.some((h) => h.name === m.name)) out.push({ item: m.item, name: m.name, score: sc(m), hit: [], photo: true });
+  const sc = (m) => (m.pack ? Math.min(0.72, m.s - 0.15) : m.s >= 0.95 ? 0.9 : Math.max(0.6, Math.min(0.75, m.s - 0.15)));   // 포장 사진 지문은 후보로만(최대 72%)   // 거의 같은 사진(95%+)은 90%로 맨 앞
+  const out = (hits || []).map((h) => { const m = mem.find((x) => x.name === h.name); return m ? Object.assign({}, h, { score: Math.max(h.score, sc(m)), photo: true, pack: !!m.pack }) : h; });
+  for (const m of mem) if (!out.some((h) => h.name === m.name)) out.push({ item: m.item, name: m.name, score: sc(m), hit: [], photo: true, pack: !!m.pack });
   out.sort((a, b) => b.score - a.score);
   // 글자 후보가 앞 3칸을 다 채워도 사진 기억 후보 하나는 카드에 보이게(3번째 칸, 점수도 그 칸에 맞춘다)
   const pi = out.findIndex((h) => h.photo);
@@ -3232,9 +3273,11 @@ function pickCands(hits, min) {
 function candCards(list, vision) {
   return list.map((h, i) => {
     const it = h.item;
+    const im = productImage(it);
     return `<button type="button" class="cand" data-i="${i}">
+      ${im ? `<img class="cd-th" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" src="${esc(im)}" onerror="this.remove()">` : ""}
       <span class="cd-nm"><b>${esc(dn(it).replace(/\s*\((?:[\d.]+g|100g당)\)\s*$/, ""))}</b>
-        <small>${esc(dbrand(it))}${it.weight ? ` · ${Math.round(it.weight)}g` : ""} · ${esc(tv(it.country))}${it.form === "컵라면" ? ` · ${t("컵")}` : ""}${h.learned ? ` · ${t("학습한 글자")}` : ""}${h.photo ? ` · ${t("사진 기억")}` : ""}${vision ? `<br>${it.kcal == null ? "-" : Math.round(it.kcal)} kcal · Na ${it.na == null ? "-" : Math.round(it.na).toLocaleString("en-US")} mg` : ""}</small></span>
+        <small>${esc(dbrand(it))}${it.weight ? ` · ${Math.round(it.weight)}g` : ""} · ${esc(tv(it.country))}${it.form === "컵라면" ? ` · ${t("컵")}` : ""}${h.learned ? ` · ${t("학습한 글자")}` : ""}${h.photo ? ` · ${t(h.pack ? "포장 사진" : "사진 기억")}` : ""}${vision ? `<br>${it.kcal == null ? "-" : Math.round(it.kcal)} kcal · Na ${it.na == null ? "-" : Math.round(it.na).toLocaleString("en-US")} mg` : ""}</small></span>
       <span class="cd-pct">${t("일치 {n}%", { n: Math.round(h.score * 100) })}</span>
     </button>`;
   }).join("");
@@ -4627,7 +4670,7 @@ boot().catch((error) => {
 /* ---------- 배포 갱신 ----------
    1) 서비스 워커는 HTTP 캐시를 거치지 않고(updateViaCache: none) 확인하고, 새 워커가 자리 잡으면 한 번 새로고침.
    2) version.json 을 캐시 없이 받아 APP_VERSION 과 다르면 앱 파일을 강제로 다시 받고 새로고침. */
-const APP_FILES = ["./", "index.html", "app.css", "js/config.js", "js/i18n-en.js", "js/region.js", "js/i18n.js", "js/ko-data.js", "js/ko.js", "js/thumbs.js", "js/engine.js", "js/enhance.js", "js/barcode.js", "js/sources.js", "js/agent.js", "js/evolution.js", "js/genesis.js", "js/charts.js", "js/acc.js", "js/ui.js", "js/fuzzy.js", "js/autoupdate.js", "js/categories.js", "js/worldsync.js", "js/packs.js", "js/vision.js", "js/insight.js", "js/coach.js", "js/goals.js", "js/qr.js", "js/vault.js", "js/app.js", "data/ramen.json", "data/alcohol.json", "data/aliases_en.json", "data/db-version.json"];
+const APP_FILES = ["./", "index.html", "app.css", "js/config.js", "js/i18n-en.js", "js/region.js", "js/i18n.js", "js/ko-data.js", "js/ko.js", "js/thumbs.js", "js/engine.js", "js/enhance.js", "js/barcode.js", "js/sources.js", "js/agent.js", "js/evolution.js", "js/genesis.js", "js/charts.js", "js/acc.js", "js/ui.js", "js/fuzzy.js", "js/autoupdate.js", "js/categories.js", "js/worldsync.js", "js/packs.js", "js/vision.js", "js/insight.js", "js/coach.js", "js/goals.js", "js/qr.js", "js/vault.js", "js/app.js", "data/ramen.json", "data/alcohol.json", "data/aliases_en.json", "data/images.json", "data/db-version.json"];
 let waitingWorker = null;
 function registerWorker() {
   if (!("serviceWorker" in navigator)) return;
