@@ -18,9 +18,9 @@ const STORE = {
   aiUse: "ramen-ai-use",       // { day, count } 이 휴대폰의 하루 AI 호출 수
 };
 // 앱 버전: version.json 과 다르면 묵은 캐시를 버리고 새로 받는다. 배포할 때 version.json·sw.js 와 같이 올린다.
-const APP_VERSION = "2027.02.27-gen69";
+const APP_VERSION = "2027.02.28-gen70";
 // sw.js 의 CACHE 번호와 같게 올린다. 드로어 하단에 v4.0 처럼 보인다.
-const CACHE_NO = 97;
+const CACHE_NO = 98;
 const CFG = window.RAMEN_CONFIG || {};
 // 기기 지역: 첫 실행에서만 감지해 저장하고, 국가별 1일 나트륨 기준을 엔진에 연결한다(사용자가 바꾼 값이 항상 우선).
 const Region = window.RamenRegion || null;
@@ -3153,14 +3153,20 @@ function learnFrom(text, name) {
 // 다음에 비슷한 사진이 오면 후보로 먼저 보인다. 로고가 한자·붓글씨라 글자로는 못 찾는 포장용(서버·키 없음).
 STORE.photoMem = "ramen-photo-mem";
 const PM_MAX = 200, PM_MIN = 0.65;   // 같은 포장 다른 사진 76~91%, 다른 포장 38% 이하(시험)
-function photoPrint(img) {
+function photoPrint(img, crop) {
   try {
     const W = img && (img.naturalWidth || img.width), H = img && (img.naturalHeight || img.height);
     if (!W || !H) return null;
     const N = 24, cv = document.createElement("canvas");
     cv.width = N; cv.height = N;
     const x = cv.getContext("2d", { willReadFrequently: true });
-    x.drawImage(img, W * 0.12, H * 0.12, W * 0.76, H * 0.76, 0, 0, N, N);   // 가운데만 본다(바탕·손가락을 덜 보게)
+    const c = crop || 0.76, m = (1 - c) / 2;   // 기본은 가운데 76%만 본다(바탕·손가락을 덜 보게)
+    // 큰 사진을 한 번에 24칸으로 줄이면 일부 점만 뽑혀(계단 현상) 지문이 흔들린다: 96칸으로 먼저 줄인 뒤 24칸으로
+    const mid = document.createElement("canvas"); mid.width = 96; mid.height = 96;
+    const mx2 = mid.getContext("2d"); mx2.imageSmoothingQuality = "high";
+    mx2.drawImage(img, W * m, H * m, W * c, H * c, 0, 0, 96, 96);
+    x.imageSmoothingQuality = "high";
+    x.drawImage(mid, 0, 0, 96, 96, 0, 0, N, N);
     const p = x.getImageData(0, 0, N, N).data;
     const hist = new Array(28).fill(0), lum = new Array(64).fill(0), cnt = new Array(64).fill(0);
     for (let i = 0, k = 0; i < p.length; i += 4, k++) {
@@ -3209,8 +3215,9 @@ function photoForget(img, names) {
   return list.length - keep.length;
 }
 // 포장 사진 지문(data/photo_prints.json): 오픈푸드DB 앞면 사진 약 2,400장의 지문. 사진을 찍을 때 한 번만 받아 기기 안에서 비교한다(API 아님).
-// 시험(같은 제품 다른 사진): 85% 이상이면 맞는 제품 72% · 다른 제품 4% → 후보로만 보여 주고 자동으로 열지 않는다.
-const PM_BUILTIN = 0.85;
+// 촬영 흉내 시험(배경·기울기·밝기·색온도·흐림, 2,434개 중): 가운데 76%만 보면 1등 8% → 5가지 크기(90·76·60·50·40%)로 잘라 보면 1등 69%.
+// '70% 이상이면서 2등보다 6%p 이상 높을 때'만 후보: 지문 있는 제품 47%에서 후보, 그중 96% 맞음 · 지문 없는 제품에 엉뚱한 후보 1%.
+const PM_BUILTIN = 0.7, PM_MARGIN = 0.06, PM_CROPS = [0.9, 0.76, 0.6, 0.5, 0.4];
 let pmBuiltin = null, pmBuiltinP = null;
 function loadPhotoPrints() {
   if (pmBuiltinP) return pmBuiltinP;
@@ -3227,8 +3234,14 @@ function photoRecall(img) {
   if (Array.isArray(list)) for (const e of list) { const s = photoSim(e.f, fp); if (s >= PM_MIN && !(best.get(e.n) >= s)) best.set(e.n, s); }
   const out = [...best].sort((a, b) => b[1] - a[1]).slice(0, 2).map(([n, s]) => ({ item: findItem(n), name: n, s })).filter((m) => m.item);
   if (pmBuiltin) {   // 내가 고른 사진 기억이 먼저, 포장 사진 지문은 가장 닮은 1개만(앱에 있는 제품일 때)
-    let top = null;
-    for (const e of pmBuiltin) { const s = photoSim(e.f, fp); if (s >= PM_BUILTIN && (!top || s > top.s)) top = { c: e.c, s }; }
+    const fps = PM_CROPS.map((c) => (c === 0.76 ? fp : photoPrint(img, c))).filter(Boolean);
+    let top = null, second = 0;
+    for (const e of pmBuiltin) {
+      let s = 0;
+      for (const q of fps) s = Math.max(s, photoSim(e.f, q));
+      if (!top || s > top.s) { if (top) second = Math.max(second, top.s); top = { c: e.c, s }; } else if (s > second) second = s;
+    }
+    if (top && !(top.s >= PM_BUILTIN && top.s - second >= PM_MARGIN)) top = null;
     const hit = top && resolveLocalBarcode(top.c);
     if (hit && hit.item && !out.some((m) => m.name === hit.item.name)) out.push({ item: hit.item, name: hit.item.name, s: top.s, pack: true });
   }
@@ -3240,7 +3253,7 @@ function withPhotoMem(hits, img) {
   try { mem = photoRecall(img); } catch (_) { mem = []; }
   if (!mem.length) return hits || [];
   diagLog(`${t("사진 기억")}: ${mem.map((m) => `${dn(m.item)} ${Math.round(m.s * 100)}%`).join(", ")}`);
-  const sc = (m) => (m.pack ? Math.min(0.72, m.s - 0.15) : m.s >= 0.95 ? 0.9 : Math.max(0.6, Math.min(0.75, m.s - 0.15)));   // 포장 사진 지문은 후보로만(최대 72%)   // 거의 같은 사진(95%+)은 90%로 맨 앞
+  const sc = (m) => (m.pack ? 0.72 : m.s >= 0.95 ? 0.9 : Math.max(0.6, Math.min(0.75, m.s - 0.15)));   // 포장 사진 지문은 후보로만(최대 72%)   // 거의 같은 사진(95%+)은 90%로 맨 앞
   const out = (hits || []).map((h) => { const m = mem.find((x) => x.name === h.name); return m ? Object.assign({}, h, { score: Math.max(h.score, sc(m)), photo: true, pack: !!m.pack }) : h; });
   for (const m of mem) if (!out.some((h) => h.name === m.name)) out.push({ item: m.item, name: m.name, score: sc(m), hit: [], photo: true, pack: !!m.pack });
   out.sort((a, b) => b.score - a.score);
