@@ -1213,3 +1213,12 @@ button.src.cat.mcat { display: inline-block; width: auto; min-height: 0; margin:
 
 /* 후보 카드의 제품 사진(오픈푸드DB 앞면) */
 .cand .cd-th { width: 44px; height: 44px; flex: 0 0 44px; object-fit: contain; border-radius: 8px; background: var(--card, #fff); border: 1px solid var(--line); }
+/* 포장 없는 음식 고르기 (사진 인식 실패 화면) */
+.dish-pick { margin: 10px 0 4px; text-align: left; }
+.dish-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 6px; }
+.dish-grid button { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-height: 48px; margin: 0; padding: 7px 9px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--ink); text-align: left; }
+.dish-grid button b { font-size: 13.5px; font-weight: 600; line-height: 1.25; overflow-wrap: anywhere; }
+.dish-grid button small { font-size: 11px; color: var(--muted); }
+.dish-grid button:active { border-color: var(--accent); }
+.dish-pick p.sub { margin: 6px 0 0; font-size: 11.5px; }
+

@@ -18,9 +18,9 @@ const STORE = {
   aiUse: "ramen-ai-use",       // { day, count } 이 휴대폰의 하루 AI 호출 수
 };
 // 앱 버전: version.json 과 다르면 묵은 캐시를 버리고 새로 받는다. 배포할 때 version.json·sw.js 와 같이 올린다.
-const APP_VERSION = "2027.03.06-gen76";
+const APP_VERSION = "2027.03.07-gen77";
 // sw.js 의 CACHE 번호와 같게 올린다. 드로어 하단에 v4.0 처럼 보인다.
-const CACHE_NO = 104;
+const CACHE_NO = 105;
 const CFG = window.RAMEN_CONFIG || {};
 // 기기 지역: 첫 실행에서만 감지해 저장하고, 국가별 1일 나트륨 기준을 엔진에 연결한다(사용자가 바꾼 값이 항상 우선).
 const Region = window.RamenRegion || null;
@@ -270,6 +270,29 @@ function waterItems() {
   const z = { kcal: 0, na: 0, carbo: 0, sugar: 0, fat: 0, sat_fat: 0, trans: 0, chol: 0, pro: 0 };
   return (waterMemo = WATER.flatMap(([n, brand, sizes]) => sizes.map((ml) => Object.assign({ name: `${n} (${ml}ml)`, brand, country: "한국", cat: "drink", water: true, weight: ml, unit: "ml", pack_g: ml, serving_g: ml, note: WATER_NOTE, vsrc: "water-rule" }, z))));
 }
+// 흔한 음식(data/dishes_kr.json, tools/build_dishes.py): 포장 없는 요리 사진은 글자·바코드가 없어 기기 안에서 알아볼 수 없다.
+// 사진에서 못 찾으면 '음식 고르기'에서 한 번에 고르고, 고른 사진은 학습 사진으로 기억한다(다음엔 후보로). 값은 식약처 음식 자료 중간값(1인분 무게는 흔한 양).
+const DISH_GROUPS = [["soup", "국·찌개"], ["rice", "밥·김밥"], ["main", "고기·반찬"], ["noodle", "면 요리"], ["snack", "분식·간식"]];
+const DISH_NOTE = "식약처 음식 자료 중간값 · 1인분 무게는 흔한 양(추정)";
+let dishRaw = null, dishMemo = null;
+function dishItems() {
+  if (dishMemo) return dishMemo;
+  if (!dishRaw || !Array.isArray(dishRaw.items)) return [];
+  return (dishMemo = dishRaw.items.map(([n, en, g, group, cnt, kcal, na, carbo, sugar, fat, sat, pro]) => {
+    const x = (v) => (v == null ? null : Math.round((v * g) / 10) / 10);
+    return { name: `${n} (1인분)`, name_en: `${en} (1 serving)`, dishName: n, brand: "", country: "한국", cat: "porridge", dish: true, dishGroup: group, dishN: cnt,
+      weight: g, unit: "g", pack_g: g, serving_g: g, kcal: Math.round((kcal * g) / 100), na: Math.round((na * g) / 100), carbo: x(carbo), sugar: x(sugar), fat: x(fat), sat_fat: x(sat), pro: x(pro),
+      note: DISH_NOTE, vsrc: "dish" };
+  }));
+}
+async function loadDishes() {
+  try {
+    const res = await fetch("data/dishes_kr.json");
+    if (!res.ok) return;
+    dishRaw = await res.json(); dishMemo = null;
+    rebuildItems();
+  } catch (_) { /* 음식 목록이 없어도 앱은 그대로 */ }
+}
 // 주류(data/alcohol.json): 술은 영양표시 의무가 없어 식약처 영양 DB에 거의 없다. 국내 주요 술(라벨 대표값)과 오픈푸드DB의 술을 도수·용량으로 넣는다.
 const ALC_NA = { beer: 4, makgeolli: 5, cheongju: 2, liqueur: 2, wine: 1, sake: 2, other: 3 };   // 100ml당 나트륨(대략, 소주·증류주는 0)
 let alcRaw = null, alcMemo = null, alcMore = null, alcMoreP = null;
@@ -356,11 +379,13 @@ function rebuildItems() {
   }
   const water = waterItems().filter((i) => !names.has(i.name) && !baseNames.has(i.name) && !usedNames.has(i.name));   // 생수(식약처 DB에 없음)
   for (const i of water) usedNames.add(i.name);
+  const dishes = dishItems().filter((i) => !names.has(i.name) && !usedNames.has(i.name));   // 흔한 음식(포장 없는 요리)
+  for (const i of dishes) usedNames.add(i.name);
   const alc = alcoholItems().filter((i) => !names.has(i.name) && !baseNames.has(i.name) && !usedNames.has(i.name) && !(i.barcode && ownCodes.has(bcKey(i.barcode))));   // 주류(식약처 DB에 거의 없음)
   const alcBc = new Set();   // 같은 바코드의 오픈푸드DB 항목보다 도수·용량이 있는 주류 항목을 쓴다
   for (const i of alc) { usedNames.add(i.name); if (i.barcode) alcBc.add(bcKey(i.barcode)); }
   const fetched = [...best.values(), ...noCode].filter((i) => (usedNames.has(i.name) ? false : (usedNames.add(i.name), true)));   // 같은 이름은 하나만(식사 기록이 이름으로 찾으므로)
-  state.items = [...state.base.items.filter((item) => !names.has(item.name)), ...custom, ...water, ...alc, ...(alcBc.size ? fetched.filter((i) => !(i.barcode && alcBc.has(bcKey(i.barcode)))) : fetched)].map(auditItem);
+  state.items = [...state.base.items.filter((item) => !names.has(item.name)), ...custom, ...water, ...dishes, ...alc, ...(alcBc.size ? fetched.filter((i) => !(i.barcode && alcBc.has(bcKey(i.barcode)))) : fetched)].map(auditItem);
   const order = state.base.countries;
   const byCountryName = (a, b) => {
     const ca = order.indexOf(a.country) < 0 ? 99 : order.indexOf(a.country);
@@ -808,6 +833,7 @@ function filteredItems() {
 function dn(nameOrItem) {
   const item = typeof nameOrItem === "string" ? (findItem(nameOrItem) || { name: nameOrItem }) : (nameOrItem || {});
   if (I.lang === "ko") return item.name_ko || (/[A-Za-z]{2,}/.test(item.name || "") && window.RamenKo && !(item.cat && item.cat !== "ramen") ? window.RamenKo.name(item) : "")   /* 한글 변환은 라면 이름 전용 */ || item.name || "";
+  if (item.dish && item.name_en) return item.name_en;
   return I.pname(item.name || "", item.brand);
 }
 window.RamenDisplayName = dn;
@@ -842,6 +868,7 @@ function srcBadge0(item) {
   if (item.source === "mfds") return `<span class="src mfds">${t("식약처 공식 DB")}</span>`;
   if (item.custom) return `<span class="src mine">${t("내 DB")}</span>`;
   if (item.water) return `<span class="src manual">${t("먹는샘물 표시 기준")}</span>`;
+  if (item.dish) return `<span class="src manual">${t("식약처 음식 자료(추정)")}</span>`;
   if (item.alc) return `<span class="src ${item.alcSrc === "off" ? "off" : "manual"}">${t(item.alcSrc === "off" ? "오픈푸드DB 주류" : item.alcSrc === "est" ? "주류 도수 추정" : "주류 라벨 기준")}</span>`;   // 생수는 실측이 아니라 표시 기준(열량·당·지방 0)으로 넣은 값
   return `<span class="src manual">${t("수동검증")}</span>`;
 }
@@ -3333,6 +3360,35 @@ function candCards(list, vision) {
     </button>`;
   }).join("");
 }
+// 포장 없는 음식 고르기(사진에서 글자·바코드를 못 찾았을 때). 최근 먹은 음식이 있으면 그 칸을 먼저 연다.
+function dishPickHtml() {
+  const list = dishItems();
+  if (!list.length) return "";
+  const recent = [...new Set(meals().slice().reverse().map((m) => A.itemNameOf(m)))].map((n) => findItem(n)).filter((i) => i && i.dish).slice(0, 8);
+  const groups = (recent.length ? [["recent", "최근 먹은 음식"]] : []).concat(DISH_GROUPS);
+  const g = groups.some(([k]) => k === state.dishGroup) ? state.dishGroup : groups[0][0];
+  const shown = g === "recent" ? recent : list.filter((i) => i.dishGroup === g);
+  return `<div class="dish-pick" id="dish-pick">
+    <div class="sub" style="margin:0">${t("포장 없는 음식이면 메뉴에서 고르기")}</div>
+    <div class="qchips" id="dish-grp">${groups.map(([k, l]) => `<button type="button" data-g="${k}" class="${k === g ? "on" : ""}">${t(l)}</button>`).join("")}</div>
+    <div class="dish-grid">${shown.map((i) => `<button type="button" data-dish="${esc(i.name)}"><b>${esc(dn(i).replace(/\s*\((?:1인분|1 serving)\)$/, ""))}</b><small>${i.kcal}kcal · ${t("나트륨")} ${i.na}mg</small></button>`).join("")}</div>
+    <p class="sub">${t("식약처 음식 자료 중간값")} · ${t("1인분 무게는 흔한 양(추정)")} · ${t("고른 사진은 기억해 두었다가 다음에 비슷한 사진이면 후보로 보여 줍니다.")}</p>
+  </div>`;
+}
+function bindDishPick() {
+  const box = $("dish-pick");
+  if (!box) return;
+  box.querySelectorAll("#dish-grp button").forEach((b) => { b.onclick = () => { state.dishGroup = b.dataset.g; box.outerHTML = dishPickHtml(); bindDishPick(); }; });
+  box.querySelectorAll("[data-dish]").forEach((b) => {
+    b.onclick = () => {
+      const name = b.dataset.dish, img = (state.fail && state.fail.img) || (state.cands && state.cands.ctx && state.cands.ctx.img) || (state.review && state.review.img);
+      if (!findItem(name)) return;
+      state.fail = null; state.cands = null; state.review = null;
+      if (img) photoLearn(img, name);   // 글자 학습(learnFrom)은 하지 않는다: 요리 사진의 잡글자가 이 음식으로 잘못 이어지지 않게
+      openKnownProduct(name, { source: "photo" }, img);
+    };
+  });
+}
 function ocrTextBox(text, code) {
   const shown = String(text || "").replace(/\s+/g, " ").trim().slice(0, 500);
   const line = `<p class="ocr-line">${t("읽힌 텍스트")}: ${esc(shown.slice(0, 60) || t("없음"))}${shown.length > 60 ? "…" : ""} · ${code ? `${t("바코드 번호")} ${esc(code)}` : t("바코드 미감지")}</p>`;
@@ -3766,7 +3822,9 @@ function reviewBody() {
   const matches = reviewMatches(d.name, d.form);
   const val = (v) => (v == null ? "" : esc(v));
   const countries = [...new Set([...state.base.countries, ...(state.countries || []), ...(d.country ? [d.country] : [])])];
-  return `
+  // 사진에서 숫자를 하나도 못 읽었고 바코드도 없으면(요리 사진일 수 있음) 빈 폼 위에 음식 고르기를 먼저 보여 준다
+  const dishFirst = r.source === "ocr" && !r.barcode && r.img && !present(d.kcal) && !present(d.na);
+  return `${dishFirst ? `<div class="card">${dishPickHtml()}</div>` : ""}
     <div class="card">
       <div class="brand"><b>${t("확인 후 저장")}</b><span class="badge ok">${esc(t(SOURCE_LABEL[r.source] || ""))}</span></div>
       <div class="meta">
@@ -3918,6 +3976,7 @@ function renderCamera() {
         <div class="cand-list">${candCards(c.list, !!(c.ctx && c.ctx.vision))}</div>
         <button class="ghost block" id="cd-none">${t("이 중에 없어요")}</button>
         <button class="ghost block" id="cd-find">${A.icon("list")}${t("직접 검색하기")}</button>
+        ${c.low && !(c.ctx && (c.ctx.code || c.ctx.vision)) ? dishPickHtml() : ""}
         ${c.ctx && c.ctx.vision ? "" : ocrTextBox(c.text, c.ctx && c.ctx.code)}
       </div>`;
   } else if (state.fail) {
@@ -3931,6 +3990,7 @@ function renderCamera() {
         <input class="search" id="pf-q" type="search" autocomplete="off" placeholder="${esc(t("제품명 · 제조사 검색"))}" aria-label="${esc(t("제품명 · 제조사 검색"))}">
         <div id="pf-list" class="cand-list"></div>
         ${near.length ? `<div class="sub" style="margin:0">${t("비슷한 후보")}</div><div class="cand-list" id="fail-cands">${candCards(near)}</div>` : ""}
+        ${f.barcode ? "" : dishPickHtml()}
         <div class="actions">
           <button class="primary" id="pf-scan" ${cameraSupported() ? "" : "disabled"}>${A.icon("scan")}${t("실시간 바코드 스캔")}</button>
           <button class="ghost" id="pf-retake">${A.icon("camera")}${t("영양표만 가까이 찍기")}</button>
@@ -4022,6 +4082,7 @@ function renderCamera() {
   if ($("pf-retake")) $("pf-retake").onclick = () => { const f = state.fail; state.photoFor = f && f.barcode ? { barcode: f.barcode, draft: f.draft } : null; $("file-cam").click(); };
   if ($("pf-manual")) $("pf-manual").onclick = () => { const f = state.fail; state.fail = null; openReview((f && f.draft) || {}, { source: "manual", barcode: (f && f.barcode) || "", basis: t("포장 1개 전체 기준으로 입력") }); };
   if ($("pf-scan")) $("pf-scan").onclick = startCamera;
+  bindDishPick();
   if ($("pf-q")) {
     const f = state.fail;
     const paint = () => {
@@ -4648,6 +4709,7 @@ async function boot() {
   if (window.RamenEvolution) window.RamenEvolution.bind({ meals: () => meals(), lookup: (name) => findItem(name) });
   if (window.RamenGoals) window.RamenGoals.bind({ toast: (m) => toast(m) });
   loadAlcohol();   // 주류 목록(기다리지 않는다)
+  loadDishes();    // 흔한 음식 목록(포장 없는 요리 고르기용, 기다리지 않는다)
   if (window.RamenGenesis) {
     window.RamenGenesis.bind({
       meals: () => meals(), saveMeals, lookup: (name) => findItem(name), items: () => state.items, baseItems: () => state.base.items,
@@ -4724,7 +4786,7 @@ boot().catch((error) => {
 /* ---------- 배포 갱신 ----------
    1) 서비스 워커는 HTTP 캐시를 거치지 않고(updateViaCache: none) 확인하고, 새 워커가 자리 잡으면 한 번 새로고침.
    2) version.json 을 캐시 없이 받아 APP_VERSION 과 다르면 앱 파일을 강제로 다시 받고 새로고침. */
-const APP_FILES = ["./", "index.html", "app.css", "js/config.js", "js/i18n-en.js", "js/region.js", "js/i18n.js", "js/ko-data.js", "js/ko.js", "js/thumbs.js", "js/engine.js", "js/enhance.js", "js/barcode.js", "js/sources.js", "js/agent.js", "js/evolution.js", "js/genesis.js", "js/charts.js", "js/acc.js", "js/ui.js", "js/fuzzy.js", "js/autoupdate.js", "js/categories.js", "js/worldsync.js", "js/packs.js", "js/vision.js", "js/insight.js", "js/coach.js", "js/goals.js", "js/qr.js", "js/vault.js", "js/app.js", "data/ramen.json", "data/alcohol.json", "data/aliases_en.json", "data/images.json", "data/db-version.json"];
+const APP_FILES = ["./", "index.html", "app.css", "js/config.js", "js/i18n-en.js", "js/region.js", "js/i18n.js", "js/ko-data.js", "js/ko.js", "js/thumbs.js", "js/engine.js", "js/enhance.js", "js/barcode.js", "js/sources.js", "js/agent.js", "js/evolution.js", "js/genesis.js", "js/charts.js", "js/acc.js", "js/ui.js", "js/fuzzy.js", "js/autoupdate.js", "js/categories.js", "js/worldsync.js", "js/packs.js", "js/vision.js", "js/insight.js", "js/coach.js", "js/goals.js", "js/qr.js", "js/vault.js", "js/app.js", "data/ramen.json", "data/alcohol.json", "data/dishes_kr.json", "data/aliases_en.json", "data/images.json", "data/db-version.json"];
 let waitingWorker = null;
 function registerWorker() {
   if (!("serviceWorker" in navigator)) return;
