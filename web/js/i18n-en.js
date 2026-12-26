@@ -761,7 +761,7 @@ Object.assign(window.RAMEN_EN, { "오픈푸드DB 주류": "Open Food Facts (alco
 Object.assign(window.RAMEN_EN, { "순수 알코올 {g}g · 하루 기준 20g의 {pct}%.": "Pure alcohol {g}g · {pct}% of the 20g daily guide.", "나눠 마시거나 물을 함께 드세요.": "Split it up or drink water alongside." });
 Object.assign(window.RAMEN_EN, { "알코올 열량": "Calories from alcohol", "총 열량은 알코올 열량에 탄수화물 열량(종류별 대략값)을 더한 추정값입니다.": "Total calories are an estimate: alcohol calories plus typical carbohydrate calories for this type." });
 Object.assign(window.RAMEN_EN, { "국·찌개": "Soups & stews", "밥·김밥": "Rice & gimbap", "고기·반찬": "Mains & sides", "면 요리": "Noodles", "분식·간식": "Snacks",
-  "최근 먹은 음식": "Recently eaten", "포장 없는 음식이면 메뉴에서 고르기": "No package? Pick the dish from the menu", "식약처 음식 자료(추정)": "MFDS dish data (estimate)", "흔한 조리법 대략값(추정)": "Typical recipe (estimate)", "흔한 조리법 기준 대략값": "Typical-recipe estimate",
+  "최근 먹은 음식": "Recently eaten", "포장 없는 요리(음식)예요 · 메뉴에서 고르기": "Not packaged — a cooked dish? Pick from the menu", "포장 없는 요리(음식) 고르기": "Pick a cooked dish", "포장 푸드가 아니라 직접 만든·식당 요리일 때": "for home-made or restaurant food, not packaged products", "이 사진과 비슷한 요리": "Like this photo", "포장 없는 음식이면 메뉴에서 고르기": "No package? Pick the dish from the menu", "식약처 음식 자료(추정)": "MFDS dish data (estimate)", "흔한 조리법 대략값(추정)": "Typical recipe (estimate)", "흔한 조리법 기준 대략값": "Typical-recipe estimate",
   "식약처 음식 자료 중간값": "Median of MFDS dish data", "1인분 무게는 흔한 양(추정)": "serving size is a typical portion (estimate)",
   "고른 사진은 기억해 두었다가 다음에 비슷한 사진이면 후보로 보여 줍니다.": "The photo you pick is remembered and shown as a candidate for similar photos next time." });
 Object.assign(window.RAMEN_EN, { "이 음식까지 먹으면 오늘 나트륨 {pct}% ({total}/{limit}mg).": "With this dish, today's sodium is {pct}% ({total}/{limit}mg).",

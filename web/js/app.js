@@ -18,9 +18,9 @@ const STORE = {
   aiUse: "ramen-ai-use",       // { day, count } 이 휴대폰의 하루 AI 호출 수
 };
 // 앱 버전: version.json 과 다르면 묵은 캐시를 버리고 새로 받는다. 배포할 때 version.json·sw.js 와 같이 올린다.
-const APP_VERSION = "2027.03.11-gen81";
+const APP_VERSION = "2027.03.12-gen82";
 // sw.js 의 CACHE 번호와 같게 올린다. 드로어 하단에 v4.0 처럼 보인다.
-const CACHE_NO = 109;
+const CACHE_NO = 110;
 const CFG = window.RAMEN_CONFIG || {};
 // 기기 지역: 첫 실행에서만 감지해 저장하고, 국가별 1일 나트륨 기준을 엔진에 연결한다(사용자가 바꾼 값이 항상 우선).
 const Region = window.RamenRegion || null;
@@ -2524,7 +2524,7 @@ async function handleBarcode(code, snap) {
   if (offName && /[가-힣]{2}/.test(offName) && window.RamenFuzzy) {
     setPipe({ local: "run", note: "제품/영양성분 매칭 중" });
     let hits = [];
-    try { hits = await withFullMfds(window.RamenFuzzy.search(state.items, offName, { aliases: aliasList(), limit: 6, kr: regionIsKr(), country: originCountry(offName, code, true) }), offName, code); } catch (_) { hits = []; }
+    try { hits = await withFullMfds(window.RamenFuzzy.search(packItems(), offName, { aliases: aliasList(), limit: 6, kr: regionIsKr(), country: originCountry(offName, code, true) }), offName, code); } catch (_) { hits = []; }
     if (state.view !== "camera") return;
     if (hits.length && hits[0].score >= FUZZY_OK) {
       setPipe({ local: "ok", note: "후보 찾음" });
@@ -2759,7 +2759,7 @@ async function analyzePhoto(file) {
   state.cands = null;
   state.crop = null;
   state.qr = null;
-  state.dishGroup = null;   // 새 사진은 '사진과 비슷한 색' 칸부터
+  state.dishGroup = null; state.dishOpen = false;   // 새 사진은 '사진과 비슷한 색' 칸부터
   state.view = "camera";
   state.cameraMsg = "";
   try { localStorage.setItem(SHOT_N, String((Number(localStorage.getItem(SHOT_N)) || 0) + 1)); } catch (_) { /* 무시 */ }
@@ -2859,7 +2859,7 @@ async function visionMatch(ctx) {
     // 요리는 이름이 똑같을 때만(‘김치찌개’ 사진을 ‘김치찌개라면’ 으로 보지 않게), 시판 제품 DB 는 보지 않는다
     const min = ai.kind === "dish" ? 0.99 : 0.66;
     const TIERS = [
-      ["내장 DB", async () => state.items.filter((i) => !i.pack && (!i.fetched || i.custom) && (ai.kind === "dish" || !isAiEst(i)))],
+      ["내장 DB", async () => state.items.filter((i) => !i.pack && (!i.fetched || i.custom) && (ai.kind === "dish" || (!isAiEst(i) && !i.dish)))],
       ["식약처 공식 DB", async () => state.items.filter((i) => i.mfds && !i.custom)],
       ["나라별 데이터", async () => {
         const c = Vis.country(ai.code);
@@ -3082,7 +3082,7 @@ async function analyzeTable(c) {
         new Promise((_, no) => setTimeout(() => no(new Error("timeout")), 20000)),
       ]);
       ocrText = enName([front.fuzzyText || front.text, ocrText].join("\n"));
-      hits = keepEvidence(withFamily(withPhotoMem(await withFullMfds(window.RamenFuzzy.search(state.items, ocrText, { aliases: aliasList(), limit: 6, kr: regionIsKr(), country: originCountry(ocrText, code, true) }), ocrText, code), c.img)), ocrText);
+      hits = keepEvidence(withFamily(withPhotoMem(await withFullMfds(window.RamenFuzzy.search(packItems(), ocrText, { aliases: aliasList(), limit: 6, kr: regionIsKr(), country: originCountry(ocrText, code, true) }), ocrText, code), c.img)), ocrText);
       diagLog(`${t("2순위 로컬 DB 이름 검색")}: ${hits.length ? hits.slice(0, 3).map((h) => `${dn(h.item)} ${Math.round(h.score * 100)}%`).join(", ") : t("없음")}`);
     } catch (_) { hits = []; }
     if (state.view !== "camera") return;
@@ -3199,17 +3199,20 @@ async function withFullMfds(hits, ocrText, code) {
     return merged;
   } catch (_) { return hits; }
 }
+// 촬영·바코드로 찾는 것은 포장 푸드(상품)뿐: 요리(음식 1인분)는 사용자가 '포장 없는 요리'를 눌러 직접 고를 때만
+let packMemo = null, packFor = null;
+function packItems() { if (packFor !== state.items) { packFor = state.items; packMemo = state.items.filter((i) => !i.dish); } return packMemo; }
 function fuzzySure(text) {
   text = enName(text);
   try {
-    const top = window.RamenFuzzy && window.RamenFuzzy.search(state.items, text, { aliases: aliasList(), limit: 1, kr: regionIsKr(), country: originCountry(text, "", true) })[0];
+    const top = window.RamenFuzzy && window.RamenFuzzy.search(packItems(), text, { aliases: aliasList(), limit: 1, kr: regionIsKr(), country: originCountry(text, "", true) })[0];
     return !!top && top.score >= 0.75;
   } catch (_) { return false; }
 }
 function fuzzyConfident(text) {
   text = enName(text);
   try {
-    const top = window.RamenFuzzy && window.RamenFuzzy.search(state.items, text, { aliases: aliasList(), limit: 1, kr: regionIsKr(), country: originCountry(text, "", true) })[0];
+    const top = window.RamenFuzzy && window.RamenFuzzy.search(packItems(), text, { aliases: aliasList(), limit: 1, kr: regionIsKr(), country: originCountry(text, "", true) })[0];
     return !!top && top.score >= FUZZY_OK;
   } catch (_) { return false; }
 }
@@ -3305,7 +3308,7 @@ function photoRecall(img) {
   if (!fp) return [];
   const best = new Map();
   if (Array.isArray(list)) for (const e of list) { const s = photoSim(e.f, fp); if (s >= PM_MIN && !(best.get(e.n) >= s)) best.set(e.n, s); }
-  const out = [...best].sort((a, b) => b[1] - a[1]).slice(0, 2).map(([n, s]) => ({ item: findItem(n), name: n, s })).filter((m) => m.item);
+  const out = [...best].sort((a, b) => b[1] - a[1]).map(([n, s]) => ({ item: findItem(n), name: n, s })).filter((m) => m.item && !m.item.dish).slice(0, 2);   // 요리 기억은 요리 메뉴에서만(dishRecall)
   if (pmBuiltin) {   // 내가 고른 사진 기억이 먼저, 포장 사진 지문은 가장 닮은 1개만(앱에 있는 제품일 때)
     const fps = PM_CROPS.map((c) => (c === 0.76 ? fp : photoPrint(img, c))).filter(Boolean);
     let top = null, second = 0;
@@ -3321,6 +3324,14 @@ function photoRecall(img) {
   return out;
 }
 // 글자 후보에 사진 기억을 더한다: 기억과 같은 제품은 점수를 올리고, 없던 제품은 후보로 넣는다(최대 75% · 자동으로 열지 않음)
+// 요리 메뉴용: 이 사진과 비슷한 사진으로 예전에 고른 요리(가장 닮은 순)
+function dishRecall(img) {
+  const fp = img && photoPrint(img);
+  if (!fp) return [];
+  const best = new Map();
+  for (const e of loadJSON(STORE.photoMem, [])) { const it = findItem(e.n); if (!it || !it.dish) continue; const s = photoSim(e.f, fp); if (s >= PM_MIN && !(best.get(e.n) >= s)) best.set(e.n, s); }
+  return [...best].sort((a, b) => b[1] - a[1]).slice(0, 4).map(([n]) => findItem(n));
+}
 function withPhotoMem(hits, img) {
   let mem = [];
   try { mem = photoRecall(img); } catch (_) { mem = []; }
@@ -3446,13 +3457,17 @@ function dishPickHtml() {
   const list = dishItems();
   if (!list.length) return "";
   const recent = [...new Set(meals().slice().reverse().map((m) => A.itemNameOf(m)))].map((n) => findItem(n)).filter((i) => i && i.dish).slice(0, 8);
-  const pc = plateColors(dishPickImg());
-  const looks = pc ? list.map((i) => ({ i, s: dishColorSim(i.dishName, pc) })).filter((x) => x.s >= 0.5).sort((a, b) => b.s - a.s).slice(0, 12).map((x) => x.i) : [];
-  const groups = (looks.length >= 3 ? [["looks", "사진과 비슷한 색"]] : []).concat(recent.length ? [["recent", "최근 먹은 음식"]] : [], DISH_GROUPS);
+  if (!state.dishOpen) return `<div class="dish-pick" id="dish-pick"><button type="button" class="ghost" id="dish-open">${t("포장 없는 요리(음식)예요 · 메뉴에서 고르기")}</button></div>`;
+  const pimg = dishPickImg(), pc = plateColors(pimg);
+  let mem = [];
+  try { mem = dishRecall(pimg); } catch (_) { mem = []; }
+  const byColor = pc ? list.map((i) => ({ i, s: dishColorSim(i.dishName, pc) })).filter((x) => x.s >= 0.5).sort((a, b) => b.s - a.s).map((x) => x.i) : [];
+  const looks = [...new Set([...mem, ...(byColor.length >= 3 ? byColor : [])])].slice(0, 12);
+  const groups = (looks.length >= 3 || mem.length ? [["looks", mem.length ? "이 사진과 비슷한 요리" : "사진과 비슷한 색"]] : []).concat(recent.length ? [["recent", "최근 먹은 음식"]] : [], DISH_GROUPS);
   const g = groups.some(([k]) => k === state.dishGroup) ? state.dishGroup : groups[0][0];
   const shown = g === "looks" ? looks : g === "recent" ? recent : list.filter((i) => i.dishGroup === g);
   return `<div class="dish-pick" id="dish-pick">
-    <div class="sub" style="margin:0">${t("포장 없는 음식이면 메뉴에서 고르기")}</div>
+    <div class="sub" style="margin:0">${t("포장 없는 요리(음식) 고르기")} · ${t("포장 푸드가 아니라 직접 만든·식당 요리일 때")}</div>
     <div class="qchips" id="dish-grp">${groups.map(([k, l]) => `<button type="button" data-g="${k}" class="${k === g ? "on" : ""}">${t(l)}</button>`).join("")}</div>
     <div class="dish-grid">${shown.map((i) => `<button type="button" data-dish="${esc(i.name)}"><b>${esc(dn(i).replace(/\s*\((?:1인분|1 serving)\)$/, ""))}</b><small>${i.kcal}kcal · ${t("나트륨")} ${i.na}mg</small></button>`).join("")}</div>
     ${g === "looks" ? `<p class="sub">${t("사진 색으로 추린 후보입니다. 맞는 음식이 없으면 아래 칸에서 고르세요.")}</p>` : ""}
@@ -3462,6 +3477,8 @@ function dishPickHtml() {
 function bindDishPick() {
   const box = $("dish-pick");
   if (!box) return;
+  const op = $("dish-open");
+  if (op) { op.onclick = () => { state.dishOpen = true; box.outerHTML = dishPickHtml(); bindDishPick(); }; return; }
   box.querySelectorAll("#dish-grp button").forEach((b) => { b.onclick = () => { state.dishGroup = b.dataset.g; box.outerHTML = dishPickHtml(); bindDishPick(); }; });
   box.querySelectorAll("[data-dish]").forEach((b) => {
     b.onclick = () => {
@@ -3599,7 +3616,7 @@ async function analyzeImage(img, pendingBarcode) {
   let hits = [];
   if (window.RamenFuzzy && ocrText) {
     setPipe({ local: "run", note: "제품/영양성분 매칭 중" });
-    try { hits = window.RamenFuzzy.search(state.items, ocrText, { aliases: aliasList(), limit: 6, kr: regionIsKr(), country: originCountry(ocrText, code, true) }); } catch (_) { hits = []; }
+    try { hits = window.RamenFuzzy.search(packItems(), ocrText, { aliases: aliasList(), limit: 6, kr: regionIsKr(), country: originCountry(ocrText, code, true) }); } catch (_) { hits = []; }
     // 바코드가 없거나, 읽힌 바코드가 어디에도 없는 제품이면 식약처 전체 자료에서도 찾는다(고르면 그 바코드를 이 제품에 잇는다)
     if (!tiedPhoto(pendingBarcode) && (!code || !localHit)) hits = await withFullMfds(hits, ocrText, code);
     diagLog(`${t("2순위 로컬 DB 이름 검색")}: ${hits.length ? hits.slice(0, 3).map((h) => `${dn(h.item)} ${Math.round(h.score * 100)}%`).join(", ") : t("없음")}`);
