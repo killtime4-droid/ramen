@@ -767,4 +767,5 @@ Object.assign(window.RAMEN_EN, { "국·찌개": "Soups & stews", "밥·김밥": 
 Object.assign(window.RAMEN_EN, { "이 음식까지 먹으면 오늘 나트륨 {pct}% ({total}/{limit}mg).": "With this dish, today's sodium is {pct}% ({total}/{limit}mg).",
   "국·찌개는 나트륨이 국물에 많이 있습니다. 건더기 위주로 먹고 국물을 남기면 줄어듭니다.": "In soups and stews most of the sodium is in the broth. Eat the solids and leave some broth.",
   "반만 먹으면 오늘 {pct}% ({total}/{limit}mg).": "Eating half brings today to {pct}% ({total}/{limit}mg).", "이미 DB에 있는 식품입니다.": "This food is already in the database." });
+Object.assign(window.RAMEN_EN, { "사진과 비슷한 색": "Similar colors", "사진 색으로 추린 후보입니다. 맞는 음식이 없으면 아래 칸에서 고르세요.": "Picked by the photo's colors. If it isn't here, choose from the tabs." });
 

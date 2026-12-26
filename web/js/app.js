@@ -18,9 +18,9 @@ const STORE = {
   aiUse: "ramen-ai-use",       // { day, count } 이 휴대폰의 하루 AI 호출 수
 };
 // 앱 버전: version.json 과 다르면 묵은 캐시를 버리고 새로 받는다. 배포할 때 version.json·sw.js 와 같이 올린다.
-const APP_VERSION = "2027.03.08-gen78";
+const APP_VERSION = "2027.03.09-gen79";
 // sw.js 의 CACHE 번호와 같게 올린다. 드로어 하단에 v4.0 처럼 보인다.
-const CACHE_NO = 106;
+const CACHE_NO = 107;
 const CFG = window.RAMEN_CONFIG || {};
 // 기기 지역: 첫 실행에서만 감지해 저장하고, 국가별 1일 나트륨 기준을 엔진에 연결한다(사용자가 바꾼 값이 항상 우선).
 const Region = window.RamenRegion || null;
@@ -2755,6 +2755,7 @@ async function analyzePhoto(file) {
   state.cands = null;
   state.crop = null;
   state.qr = null;
+  state.dishGroup = null;   // 새 사진은 '사진과 비슷한 색' 칸부터
   state.view = "camera";
   state.cameraMsg = "";
   try { localStorage.setItem(SHOT_N, String((Number(localStorage.getItem(SHOT_N)) || 0) + 1)); } catch (_) { /* 무시 */ }
@@ -3375,18 +3376,80 @@ function candCards(list, vision) {
     </button>`;
   }).join("");
 }
-// 포장 없는 음식 고르기(사진에서 글자·바코드를 못 찾았을 때). 최근 먹은 음식이 있으면 그 칸을 먼저 연다.
+// 음식별 대표 색(앞쪽일수록 많이 보이는 색): 사진 가운데의 색 분포와 견주어 '사진과 비슷한 음식'을 먼저 추린다(자동 확정 아님, 고를 후보만)
+// 색 6가지: r 빨강·주황 국물/양념 · y 노랑(계란·카레·튀김옷) · b 갈색(구이·간장·된장) · d 검정·아주 어두움(짜장·김·족발) · w 흰색·뽀얀 국물·밥 · g 초록(나물·채소)
+const DISH_COLOR = {
+  김치찌개: "r", 된장찌개: "bg", 순두부찌개: "rw", 부대찌개: "rb", 미역국: "db", 육개장: "r", 갈비탕: "wb", 설렁탕: "w", 삼계탕: "wy", 감자탕: "rb",
+  콩나물국밥: "wy", 순대국: "wb", 곰탕: "w", 북엇국: "wy",
+  비빔밥: "wgry", 김치볶음밥: "ry", 볶음밥: "yb", 제육덮밥: "rw", 카레라이스: "yb", 오므라이스: "yr", 김밥: "dgw", 참치김밥: "dwg", 유부초밥: "by", 주먹밥: "wd",
+  불고기덮밥: "bw", 쌀밥: "w",
+  제육볶음: "r", 불고기: "bd", 닭갈비: "r", 삼겹살: "bw", 갈비찜: "bd", 닭볶음탕: "rb", 오징어볶음: "r", 잡채: "bdg", 계란말이: "y", 계란찜: "y",
+  고등어구이: "bd", 떡갈비: "bd", 족발: "db", 보쌈: "wb",
+  짜장면: "d", 짬뽕: "r", 물냉면: "bw", 비빔냉면: "rb", 잔치국수: "wy", 비빔국수: "r", 우동: "wb", 라볶이: "r", 콩국수: "w",
+  떡볶이: "r", 순대: "d", 만두: "w", 군만두: "by", 어묵: "by", 후라이드치킨: "by", 양념치킨: "rb", 피자: "yr", 햄버거: "bg", 토스트: "yb",
+  샌드위치: "wgy", 핫도그: "by", 호떡: "b", 김치전: "ry", 파전: "yg", 튀김: "yb", 닭강정: "rb", 탕수육: "by",
+};
+const DISH_FAM = "rybdwg";
+// 사진 가운데 60%를 32칸으로 줄여 각 점을 6가지 색으로 나눈다(채도 낮은 회색·그릇 테두리는 빼고). 한 사진에 한 번만 센다.
+function plateColors(img) {
+  if (!img) return null;
+  if (img.__plate) return img.__plate;
+  try {
+    const W = img.naturalWidth || img.width, H = img.naturalHeight || img.height;
+    if (!W || !H) return null;
+    const N = 32, cv = document.createElement("canvas"); cv.width = N; cv.height = N;
+    const x = cv.getContext("2d", { willReadFrequently: true });
+    x.drawImage(img, W * 0.2, H * 0.2, W * 0.6, H * 0.6, 0, 0, N, N);
+    const px = x.getImageData(0, 0, N, N).data, cnt = { r: 0, y: 0, b: 0, d: 0, w: 0, g: 0 };
+    let total = 0;
+    for (let i = 0; i < px.length; i += 4) {
+      const R = px[i] / 255, G = px[i + 1] / 255, B = px[i + 2] / 255, mx = Math.max(R, G, B), mn = Math.min(R, G, B), v = mx, sat = mx ? (mx - mn) / mx : 0;
+      let h = 0;
+      if (mx !== mn) h = mx === R ? (60 * ((G - B) / (mx - mn)) + 360) % 360 : mx === G ? 60 * ((B - R) / (mx - mn)) + 120 : 60 * ((R - G) / (mx - mn)) + 240;
+      let f = "";
+      if (v < 0.2) f = "d";
+      else if (sat < 0.14 && v > 0.72) f = "w";
+      else if (sat < 0.18) f = v < 0.35 ? "d" : "";              // 회색(그릇·식탁)은 세지 않는다
+      else if (h < 18 || h >= 335) f = v < 0.32 ? "d" : sat > 0.5 ? "r" : "b";
+      else if (h < 40) f = v < 0.32 ? "d" : h < 26 && sat > 0.7 && v > 0.7 ? "r" : "b";   // 주황빛 양념은 빨강, 황갈색 튀김·구이는 갈색
+      else if (h < 68) f = v > 0.55 && sat > 0.35 ? "y" : "b";
+      else if (h < 170) f = "g";
+      if (f) { cnt[f] += 1; total += 1; }
+    }
+    if (total < N * N * 0.15) return (img.__plate = null);
+    for (const k of DISH_FAM) cnt[k] /= total;
+    return (img.__plate = cnt);
+  } catch (_) { return null; }
+}
+// 0~1: 음식 대표 색(앞쪽 1 · 0.6 · 0.35)과 사진 색 분포의 코사인 유사도
+function dishColorSim(name, pc) {
+  const code = DISH_COLOR[name];
+  if (!code || !pc) return 0;
+  const w = { r: 0, y: 0, b: 0, d: 0, w: 0, g: 0 };
+  [...code].forEach((c, i) => { w[c] = [1, 0.6, 0.35][i] || 0.2; });
+  let ab = 0, aa = 0, bb = 0;
+  for (const k of DISH_FAM) { ab += w[k] * pc[k]; aa += w[k] * w[k]; bb += pc[k] * pc[k]; }
+  const cos = aa && bb ? ab / Math.sqrt(aa * bb) : 0;
+  // 여러 색이 고루 섞인 사진(비빔밥·김밥·샌드위치)은 대표 색이 셋인 음식에, 한 색뿐인 사진은 한 색 음식에 조금 더
+  const many = [...DISH_FAM].filter((k) => pc[k] >= 0.07).length;
+  return Math.min(1, cos + (code.length >= 3 && many >= 4 ? 0.12 : code.length >= 3 && many >= 3 ? 0.06 : 0));
+}
+function dishPickImg() { return (state.fail && state.fail.img) || (state.cands && state.cands.ctx && state.cands.ctx.img) || (state.review && state.review.img) || null; }
+// 포장 없는 음식 고르기(사진에서 글자·바코드를 못 찾았을 때). 사진 색과 비슷한 음식 → 최근 먹은 음식 → 종류별 칸 순서로 연다.
 function dishPickHtml() {
   const list = dishItems();
   if (!list.length) return "";
   const recent = [...new Set(meals().slice().reverse().map((m) => A.itemNameOf(m)))].map((n) => findItem(n)).filter((i) => i && i.dish).slice(0, 8);
-  const groups = (recent.length ? [["recent", "최근 먹은 음식"]] : []).concat(DISH_GROUPS);
+  const pc = plateColors(dishPickImg());
+  const looks = pc ? list.map((i) => ({ i, s: dishColorSim(i.dishName, pc) })).filter((x) => x.s >= 0.5).sort((a, b) => b.s - a.s).slice(0, 12).map((x) => x.i) : [];
+  const groups = (looks.length >= 3 ? [["looks", "사진과 비슷한 색"]] : []).concat(recent.length ? [["recent", "최근 먹은 음식"]] : [], DISH_GROUPS);
   const g = groups.some(([k]) => k === state.dishGroup) ? state.dishGroup : groups[0][0];
-  const shown = g === "recent" ? recent : list.filter((i) => i.dishGroup === g);
+  const shown = g === "looks" ? looks : g === "recent" ? recent : list.filter((i) => i.dishGroup === g);
   return `<div class="dish-pick" id="dish-pick">
     <div class="sub" style="margin:0">${t("포장 없는 음식이면 메뉴에서 고르기")}</div>
     <div class="qchips" id="dish-grp">${groups.map(([k, l]) => `<button type="button" data-g="${k}" class="${k === g ? "on" : ""}">${t(l)}</button>`).join("")}</div>
     <div class="dish-grid">${shown.map((i) => `<button type="button" data-dish="${esc(i.name)}"><b>${esc(dn(i).replace(/\s*\((?:1인분|1 serving)\)$/, ""))}</b><small>${i.kcal}kcal · ${t("나트륨")} ${i.na}mg</small></button>`).join("")}</div>
+    ${g === "looks" ? `<p class="sub">${t("사진 색으로 추린 후보입니다. 맞는 음식이 없으면 아래 칸에서 고르세요.")}</p>` : ""}
     <p class="sub">${t("식약처 음식 자료 중간값")} · ${t("1인분 무게는 흔한 양(추정)")} · ${t("고른 사진은 기억해 두었다가 다음에 비슷한 사진이면 후보로 보여 줍니다.")}</p>
   </div>`;
 }
@@ -3396,7 +3459,7 @@ function bindDishPick() {
   box.querySelectorAll("#dish-grp button").forEach((b) => { b.onclick = () => { state.dishGroup = b.dataset.g; box.outerHTML = dishPickHtml(); bindDishPick(); }; });
   box.querySelectorAll("[data-dish]").forEach((b) => {
     b.onclick = () => {
-      const name = b.dataset.dish, img = (state.fail && state.fail.img) || (state.cands && state.cands.ctx && state.cands.ctx.img) || (state.review && state.review.img);
+      const name = b.dataset.dish, img = dishPickImg();
       if (!findItem(name)) return;
       state.fail = null; state.cands = null; state.review = null;
       if (img) photoLearn(img, name);   // 글자 학습(learnFrom)은 하지 않는다: 요리 사진의 잡글자가 이 음식으로 잘못 이어지지 않게
