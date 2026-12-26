@@ -73,6 +73,7 @@
     if (item.broth !== false && !/볶음|비빔|짜장|짜파|yakisoba|goreng|焼そば|炒/i.test(item.name)) return "국물";
     return /볶|짜장|짜파|yakisoba|goreng|fried|焼そば|炒/i.test(item.name) ? "볶음" : "비빔";
   }
+  const hasBrand = (it) => { const b = String(it.brand || "").trim(); return !!b && b !== "-" && b !== "외식"; };
   const baseName = (n) => String(n || "").replace(/\s*\([^)]*\)\s*$/, "").replace(/\s+/g, "").toLowerCase();
   // 같은 봉지/컵 + 같은 국물/비빔/볶음. 같은 국가에 2개 이상 있으면 그 안에서 고른다.
   function alternatives(items, cur, mine, limit) {
@@ -80,10 +81,14 @@
     if (!cur || !me) return [];
     const seen = new Set([baseName(cur.name)]);
     const k = kind(cur);
+    const Cat = window.RamenCategories, curCat = Cat ? Cat.of(cur) : null;
     let pool = [];
     for (const it of items) {
       if (it.form !== cur.form || it.na == null || it.na <= 0 || (it._audit && it._audit.check) || (it.weight && it.weight < 60) || kind(it) !== k) continue;
       if (mine && tags(it).some((t) => mine.has(t))) continue;   // 내 기피 성분이 든 제품은 권하지 않는다
+      if (Cat && Cat.of(it) !== curCat) continue;
+      if (hasBrand(cur) && !hasBrand(it)) continue;
+      if ((cur.kcal > 0 && !(it.kcal >= cur.kcal * 0.5)) || it.na < cur.na * 0.25 || (cur.weight > 0 && it.weight > 0 && it.na / it.weight < (cur.na / cur.weight) * 0.25)) continue;   // 한 끼로 바꿀 만한 양·간(면 사리·재료만 든 것 빼기)   // 회사 제품에는 회사 제품만(브랜드 없는 식약처 원재료 '국수 삶은것' 등은 빼기)   // 생식품 등 다른 분류가 '봉지라면' 형태로 들어와도 권하지 않는다
       const s = itemScore(it);
       if (!s || s.missing > 1 || !(it.na < cur.na || s.score > me.score) || s.score < me.score) continue;
       pool.push({ item: it, s, dNa: Math.round(it.na - cur.na), dScore: s.score - me.score });

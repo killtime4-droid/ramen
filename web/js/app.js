@@ -18,9 +18,9 @@ const STORE = {
   aiUse: "ramen-ai-use",       // { day, count } 이 휴대폰의 하루 AI 호출 수
 };
 // 앱 버전: version.json 과 다르면 묵은 캐시를 버리고 새로 받는다. 배포할 때 version.json·sw.js 와 같이 올린다.
-const APP_VERSION = "2027.03.15-gen85";
+const APP_VERSION = "2027.03.16-gen86";
 // sw.js 의 CACHE 번호와 같게 올린다. 드로어 하단에 v4.0 처럼 보인다.
-const CACHE_NO = 113;
+const CACHE_NO = 114;
 const CFG = window.RAMEN_CONFIG || {};
 // 기기 지역: 첫 실행에서만 감지해 저장하고, 국가별 1일 나트륨 기준을 엔진에 연결한다(사용자가 바꾼 값이 항상 우선).
 const Region = window.RamenRegion || null;
@@ -1609,6 +1609,11 @@ function bindReview2(name) {
   };
 }
 
+// 대체 추천 후보: 라면은 정리된 라면 DB(1,224개)에서만 고른다(식약처 원재료 '면 사리'·생면 등을 라면 대신 권하지 않게)
+function altPool(item) {
+  const C = window.RamenCategories;
+  return C && C.of(item) === "ramen" && state.base && state.base.items && state.base.items.length ? state.base.items : state.items;
+}
 function renderDetail() {
   const report = state.report;
   const p = state.profile;
@@ -1688,7 +1693,7 @@ function renderDetail() {
     </div>`;
   const tipsBody = report.tips.map((tip) => `<div class="tip ${tip.level === "warn" ? "warn" : ""}">${esc(tip.text)}</div>`).join("");
   const W = (id, title, body, sum, def) => (window.RamenAcc ? window.RamenAcc.wrap(id, title, body, sum, def) : `<h3>${esc(title)}</h3>${body}`);
-  const alts = src.name ? N.alternatives(state.items, src, ctx.mine, 3) : [];
+  const alts = src.name ? N.alternatives(altPool(src), src, ctx.mine, 3) : [];
   const review = N.reviews.get(report.name);
   const accAlt = src.name && !noNa ? W("x-alt", t("같은 계열 대체 라면"), altBody(alts), alts.length ? t("{n}건", { n: alts.length }) : t("없음"), true) : "";
   const accReview = W("x-review", t("내 평가"), myReviewBody(review), review ? `★${review.stars || "-"}${review.again ? ` · ${t("재구매")}` : ""}` : t("기록 없음"), true);
@@ -1949,6 +1954,7 @@ function renderDiary() {
     body = `
       ${recentChips()}
       ${C.report()}
+      ${C.weekly ? C.weekly() : ""}
       <div class="stat-row">
         <div><div class="k">NA mg</div><div class="v ${cls(naPct)}">${Math.round(na).toLocaleString((window.RamenRegion ? window.RamenRegion.numLocale() : "en-US"))}</div></div>
         <div><div class="k">NA %</div><div class="v ${cls(naPct)}">${naPct}</div></div>
@@ -2007,6 +2013,7 @@ function renderDiary() {
     </div>
     ${body}`;
   C.bindReport();
+  if (C.bindWeekly) C.bindWeekly();
   bindQuick();
   if (window.RamenGoals) window.RamenGoals.bindCards(renderDiary, ref);   // 목표·체중 카드
   if ($("recent")) $("recent").onclick = (event) => { const chip = event.target.closest("[data-recent]"); if (chip) addRecent(Number(chip.dataset.recent)); };
@@ -4842,7 +4849,7 @@ async function boot() {
   try { state.packs = window.RamenPacks ? await C.within(window.RamenPacks.cached(), 3000, {}) : {}; } catch (_) { state.packs = {}; }   // 지난번에 고른 나라의 저장본(내려받기 없음)
   try { const rec = window.RamenPacks && window.RamenPacks.mfdsCached ? await C.within(window.RamenPacks.mfdsCached(), 3000, null) : null; state.mfds = rec ? rec.items : []; state.mfdsFound = window.RamenPacks && window.RamenPacks.foundCached ? await C.within(window.RamenPacks.foundCached(), 2000, []) : []; } catch (_) { state.mfds = state.mfds || []; }   // 식약처 공식 DB 저장본
   rebuildItems();
-  C.bind({ meals: () => meals(), mealName: (m) => A.itemNameOf(m), findItem: (name) => findItem(name), items: () => state.items, ref: () => E.adjustedRef(state.profile.sex, state.profile.age, state.profile.condition), mine: () => new Set(state.profile.allergies || []), dn: (item) => dn(item), brand: (item) => dbrand(item), open: (name) => openProduct(name), today: () => todayStr(), reviewCount: () => N.reviews.list().length });
+  C.bind({ meals: () => meals(), mealName: (m) => A.itemNameOf(m), findItem: (name) => findItem(name), items: () => state.items, altPool: (item) => altPool(item), ref: () => E.adjustedRef(state.profile.sex, state.profile.age, state.profile.condition), mine: () => new Set(state.profile.allergies || []), dn: (item) => dn(item), brand: (item) => dbrand(item), open: (name) => openProduct(name), today: () => todayStr(), reviewCount: () => N.reviews.list().length });
   V.bind({ base: () => state.base, cacheNo: CACHE_NO, version: APP_VERSION, files: [...APP_FILES, "manifest.webmanifest", "icons/icon-192.png", "icons/icon-512.png", "icons/icon-192-maskable.png", "icons/icon-512-maskable.png"], toast: (m) => toast(m), reload: () => autoReload() });
   let restored = null;
   try { await C.within(N.reviews.load(), 4000); } catch (_) { /* 평가 없이 계속 */ }

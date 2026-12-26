@@ -155,7 +155,7 @@
     const tips = [];
     if (a.saved >= 50) tips.push({ text: T("국물을 50% 남기면 이 기간 나트륨 약 {n}mg을 줄일 수 있어요.", { n: num(a.saved) }) });
     const first = a.top[0] && a.top[0].item;
-    const alt = first && (!Cat() || Cat().of(first) === "ramen") ? N().alternatives(H.items(), first, H.mine(), 1)[0] : null;
+    const alt = first && (!Cat() || Cat().of(first) === "ramen") ? N().alternatives(H.altPool ? H.altPool(first) : H.items(), first, H.mine(), 1)[0] : null;
     if (alt) tips.push({ name: alt.item.name, text: T("{a} 대신 {b} 어때요? (종합 점수 +{n})", { a: H.dn(first), b: H.dn(alt.item), n: alt.dScore }) });
     if (naPct > 60) tips.push({ text: T("라면 먹는 날은 다른 끼니를 싱겁게 맞춰 보세요.") });
     if (!tips.length) tips.push({ text: T("지금 패턴은 안정적이에요. 계속 기록해 보세요.") });
@@ -187,6 +187,113 @@
       const open = e.target.closest("[data-open]");
       if (open) H.open(open.dataset.open);
     });
+  }
+
+  /* ---------- 주간 나트륨 코칭 (최근 7일) ----------
+     날별 나트륨 막대 · 지난주 대비 · 나트륨을 많이 준 것(합계 순) · 끼니별 · 바꿔 먹기 · 국물 · 다음 주 목표. 기기 안 기록만 쓴다. */
+  const WD = ["일", "월", "화", "수", "목", "금", "토"];
+  const mealsIn = (from, to) => range(from, to).filter((m) => catOf(m) !== "alcohol");
+  const firstWord = (it) => { const b = String(it.brand || "").replace(/\([^)]*\)/g, "").trim(); const w = String(it.dishName || it.name || "").replace(/\([^)]*\)/g, " ").split(/\s+/).filter((x) => x && x !== b && /[가-힣]{2,}/.test(x)); return w[0] || ""; };
+  // 같은 종류에서 나트륨이 25% 이상 적은 것(점수가 낮아지지 않는 것). 라면은 기존 대체 추천(같은 봉지/컵·국물/비빔), 요리는 같은 묶음의 요리
+  function swapFor(cur) {
+    if (!cur || !(cur.na > 0)) return null;
+    const C = Cat(), cat = C ? C.of(cur) : "ramen";
+    if (cat === "ramen") { const r = N().alternatives(H.altPool ? H.altPool(cur) : H.items(), cur, H.mine(), 3).find((x) => x.item.na <= cur.na * 0.75); if (r) return r.item; }
+    const me = N().itemScore(cur), mine = H.mine(), w = firstWord(cur);
+    let best = null;
+    for (const it of H.items()) {
+      if (it === cur || !(it.na > 0) || it.na > cur.na * 0.75 || !!it.dish !== !!cur.dish || (it._audit && it._audit.check)) continue;
+      if (cur.dish ? it.dishGroup !== cur.dishGroup : (!C || C.of(it) !== cat || !w || !String(it.name).includes(w))) continue;
+      if (mine && N().tags(it).some((t) => mine.has(t))) continue;
+      if (!cur.dish && String(cur.brand || "").trim() && !String(it.brand || "").replace(/^-$|^외식$/, "").trim()) continue;
+      if ((cur.kcal > 0 && !(it.kcal >= cur.kcal * 0.5)) || it.na < cur.na * 0.25 || (cur.weight > 0 && it.weight > 0 && it.na / it.weight < (cur.na / cur.weight) * 0.25)) continue;
+      if (!cur.dish && cur.weight && it.weight && (it.weight < cur.weight * 0.6 || it.weight > cur.weight * 1.6)) continue;   // 양이 크게 다르면 '덜 먹은 것'일 뿐
+      const sc = N().itemScore(it);
+      if (me && sc && sc.score < me.score) continue;
+      const rank = (it.country === cur.country ? 0 : 1) * 1e6 + it.na;
+      if (!best || rank < best.rank) best = { it, rank };
+    }
+    return best ? best.it : null;
+  }
+  function weekData() {
+    const ref = H.ref(), list = mealsIn(6, 0);
+    const days = [];
+    for (let i = 6; i >= 0; i -= 1) {
+      const key = dayKey(i), ms = list.filter((m) => m.date === key);
+      days.push({ key, wd: WD[new Date(`${key}T00:00:00`).getDay()], na: ms.reduce((a, m) => a + (Number(m.na) || 0), 0), n: ms.length });
+    }
+    const logged = days.filter((d) => d.n);
+    if (logged.length < 2) return { few: true, logged: logged.length };
+    const avg = logged.reduce((a, d) => a + d.na, 0) / logged.length;
+    const prev = mealsIn(13, 7), prevDays = new Set(prev.map((m) => m.date)).size;
+    const prevAvg = prevDays ? prev.reduce((a, m) => a + (Number(m.na) || 0), 0) / prevDays : null;
+    const total = list.reduce((a, m) => a + (Number(m.na) || 0), 0) || 1;
+    const by = new Map(), byMeal = new Map();
+    let brothNa = 0, brothN = 0;
+    for (const m of list) {
+      const it = itemOf(m), na = Number(m.na) || 0;
+      byMeal.set(m.category || "", (byMeal.get(m.category || "") || 0) + na);
+      if (!it) continue;
+      const r = by.get(it.name) || { item: it, na: 0, n: 0 };
+      r.na += na; r.n += 1; by.set(it.name, r);
+      if (it.dish ? it.dishBroth : catOf(m) === "ramen" && N().kind(it) === "국물") { brothNa += na; brothN += 1; }
+    }
+    const top = [...by.values()].sort((a, b) => b.na - a.na).slice(0, 3).map((r) => Object.assign(r, { share: Math.round((r.na / total) * 100) }));
+    const swaps = [];
+    for (const r of top.slice(0, 2)) {
+      const alt = swapFor(r.item);
+      if (alt) swaps.push({ from: r.item, to: alt, save: Math.round(r.na * (1 - alt.na / r.item.na)), n: r.n });
+    }
+    const mealTop = [...byMeal.entries()].filter(([k]) => k).sort((a, b) => b[1] - a[1])[0];
+    const over = logged.filter((d) => d.na > ref.na).length;
+    const goal = avg > ref.na ? Math.max(ref.na, Math.round((avg * 0.9) / 50) * 50) : null;
+    return { ref, days, logged: logged.length, avg, prevAvg, over, top, swaps, broth: brothN ? { n: brothN, save: Math.round(brothNa * 0.2) } : null, mealTop: mealTop ? { k: mealTop[0], share: Math.round((mealTop[1] / total) * 100) } : null, goal };
+  }
+  function weekChart(w) {
+    const W = 320, Hh = 120, top = 14, bot = 22, max = Math.max(w.ref.na * 1.3, ...w.days.map((d) => d.na)), bw = 28, gap = (W - 7 * bw) / 8;
+    const y = (v) => top + (Hh - top - bot) * (1 - v / max);
+    const bars = w.days.map((d, i) => {
+      const x = gap + i * (bw + gap), h = Math.max(d.n ? 2 : 0, Hh - bot - y(d.na)), cls = !d.n ? "wk-none" : d.na > w.ref.na ? "wk-over" : d.na > w.ref.na * 0.8 ? "wk-warn" : "wk-ok";
+      return `<rect class="${cls}" x="${x.toFixed(1)}" y="${(Hh - bot - h).toFixed(1)}" width="${bw}" height="${h.toFixed(1)}" rx="3"><title>${esc(d.key)} · ${num(d.na)}mg</title></rect><text class="wk-lb" x="${(x + bw / 2).toFixed(1)}" y="${Hh - 6}" text-anchor="middle">${esc(T(d.wd))}</text>`;
+    }).join("");
+    const ly = y(w.ref.na).toFixed(1);
+    return `<svg class="wk-chart" viewBox="0 0 ${W} ${Hh}" role="img" aria-label="${esc(T("최근 7일 나트륨"))}">${bars}<line class="wk-ref" x1="4" x2="${W - 4}" y1="${ly}" y2="${ly}"/><text class="wk-reft" x="${W - 6}" y="${(Number(ly) - 4).toFixed(1)}" text-anchor="end">${esc(T("기준 {n}mg", { n: num(w.ref.na) }))}</text></svg>`;
+  }
+  function weeklyBody() {
+    const w = weekData();
+    if (w.few) return `<div class="empty">${esc(T("최근 7일 중 2일 이상 기록하면 주간 코칭을 보여 줍니다. (지금 {n}일)", { n: w.logged }))}</div>`;
+    const pct = Math.round((w.avg / w.ref.na) * 100);
+    const head = w.over === 0 ? T("이번 주는 매일 나트륨 기준 안이었어요. 잘하고 있어요!") : T("최근 7일 중 {n}일이 나트륨 기준을 넘었어요.", { n: w.over });
+    const diff = w.prevAvg ? Math.round(((w.avg - w.prevAvg) / w.prevAvg) * 100) : null;
+    const line = (k, v, cls) => `<div class="kv"><span>${esc(k)}</span><b class="${cls || ""}">${esc(v)}</b></div>`;
+    const tips = [];
+    for (const s of w.swaps) tips.push(`<button type="button" class="tip coach-tip wk-swap" data-open="${esc(s.to.name)}"><b>${esc(T("바꿔 먹기"))}</b> ${esc(H.dn(s.from))} → ${esc(H.dn(s.to))}<br><small>${esc(T("1회 나트륨 {a} → {b}mg · 이번 주처럼 {n}번이면 약 {s}mg 줄어요", { a: num(s.from.na), b: num(s.to.na), n: s.n, s: num(s.save) }))}</small></button>`);
+    if (w.broth && w.broth.save >= 100) tips.push(`<div class="tip">${esc(T("국물 있는 음식을 {n}번 먹었어요. 국물을 반만 남기면 약 {s}mg 줄어요.", { n: w.broth.n, s: num(w.broth.save) }))}</div>`);
+    if (w.mealTop && w.mealTop.share >= 40) tips.push(`<div class="tip">${esc(T("나트륨의 {p}%가 {m}에 몰려 있어요. {m}을 싱겁게 하면 효과가 커요.", { p: w.mealTop.share, m: TV(w.mealTop.k) }))}</div>`);
+    const goal = w.goal ? T("다음 주 목표: 하루 평균 {g}mg 이하 (지금 {a}mg에서 10% 줄이기)", { g: num(w.goal), a: num(w.avg) }) : T("다음 주 목표: 지금처럼 하루 {g}mg 기준 안 지키기", { g: num(w.ref.na) });
+    return `<p class="coach-head">${esc(head)}</p>
+      ${weekChart(w)}
+      <div class="card">
+        ${line(T("하루 평균 나트륨"), `${num(w.avg)}mg · ${pct}%`, pct > 100 ? "lv-위험" : "")}
+        ${diff == null ? "" : line(T("지난주 대비"), `${diff > 0 ? "+" : ""}${diff}%`, diff > 0 ? "lv-위험" : "lv-양호")}
+        ${line(T("기준 넘은 날"), T("{o}일 / 기록 {d}일", { o: w.over, d: w.logged }), w.over ? "lv-주의" : "")}
+      </div>
+      <p class="sub" style="margin:8px 0 4px">${esc(T("나트륨을 많이 준 것 (이번 주 합계)"))}</p>
+      <div class="card">${w.top.map((r, i) => `<button type="button" class="coach-top" data-open="${esc(r.item.name)}"><i>${i + 1}</i><span>${esc(H.dn(r.item))}</span><b>${num(r.na)}mg · ${r.share}%</b></button>`).join("")}</div>
+      ${tips.join("")}
+      <div class="tip wk-goal">${esc(goal)}</div>
+      <p class="sub">${esc(T("기록한 '먹음' 끼니만 계산합니다. 주류는 빼고 계산합니다."))}</p>`;
+  }
+  function weeklySummary() {
+    const w = weekData();
+    return w.few ? T("기록 {n}일", { n: w.logged }) : T("평균 {a}mg · 기준 넘은 날 {o}일", { a: num(w.avg), o: w.over });
+  }
+  const weekly = () => `<div id="weekly">${window.RamenAcc ? window.RamenAcc.wrap("d-weekly", T("주간 나트륨 코칭"), `<div id="weekly-body">${weeklyBody()}</div>`, weeklySummary(), true) : weeklyBody()}</div>`;
+  function bindWeekly() {
+    const root = document.getElementById("weekly");
+    if (!root || root.dataset.bound) return;
+    root.dataset.bound = "1";
+    root.addEventListener("click", (e) => { const open = e.target.closest("[data-open]"); if (open) H.open(open.dataset.open); });
   }
 
   /* ---------- 2개 나란히 비교 ---------- */
@@ -293,5 +400,5 @@
     if (later) later.onclick = () => { save(Object.assign(load(), { snooze: Date.now() + 7 * DAY })); document.getElementById("backup-note").remove(); };
   }
 
-  window.RamenCoach = { bind, sanitize, cleanBackup, within, analyze, report, bindReport, has, toggle, clear, showBar, closeSheet, markBackup, backupDue, backupNote, bindBackupNote };
+  window.RamenCoach = { bind, sanitize, cleanBackup, within, analyze, report, bindReport, weekly, bindWeekly, weekData, has, toggle, clear, showBar, closeSheet, markBackup, backupDue, backupNote, bindBackupNote };
 })();
