@@ -18,9 +18,9 @@ const STORE = {
   aiUse: "ramen-ai-use",       // { day, count } 이 휴대폰의 하루 AI 호출 수
 };
 // 앱 버전: version.json 과 다르면 묵은 캐시를 버리고 새로 받는다. 배포할 때 version.json·sw.js 와 같이 올린다.
-const APP_VERSION = "2027.02.28-gen70";
+const APP_VERSION = "2027.03.01-gen71";
 // sw.js 의 CACHE 번호와 같게 올린다. 드로어 하단에 v4.0 처럼 보인다.
-const CACHE_NO = 98;
+const CACHE_NO = 99;
 const CFG = window.RAMEN_CONFIG || {};
 // 기기 지역: 첫 실행에서만 감지해 저장하고, 국가별 1일 나트륨 기준을 엔진에 연결한다(사용자가 바꾼 값이 항상 우선).
 const Region = window.RamenRegion || null;
@@ -1145,9 +1145,10 @@ function productFigure(src, report) {
 }
 // 제품 사진 표(data/images.json): 바코드 → 오픈푸드DB 앞면 사진. 사진이 없는 식약처·오픈푸드DB 제품도 바코드가 이어져 있으면 사진을 보여 준다.
 let imgMap = null, imgBcByName = null, imgBcFor = null;
-fetch("data/images.json").then((r) => (r.ok ? r.json() : null)).then((d) => { if (d && d.bc) imgMap = d; }).catch(() => {});
+fetch("data/images.json").then((r) => (r.ok ? r.json() : null)).then((d) => { if (d && d.bc) { d.nlSet = new Set(d.nl || []); imgMap = d; } }).catch(() => {});
 function offImgPath(c) { const z = c.length <= 8 ? c : c.padStart(13, "0"); return z.length <= 8 ? z : `${z.slice(0, 3)}/${z.slice(3, 6)}/${z.slice(6, 9)}/${z.slice(9)}`; }
-function productImage(src) {
+// 앱에 함께 올린 사진(data/img/<바코드>.jpg, 200px)을 먼저 쓰고, 없는 것("nl")만 오픈푸드DB 주소. want="off" 면 오픈푸드DB 주소.
+function productImage(src, want) {
   if (!src) return "";
   if (typeof src.image === "string" && /^https:\/\//.test(src.image)) return src.image;
   if (!imgMap) return "";
@@ -1164,14 +1165,17 @@ function productImage(src) {
   const v = code && imgMap.bc[code];
   if (!v) return "";
   const [key, rev] = v.split(".");
-  return `${imgMap.base}${offImgPath(code)}/front${key === "_" ? "" : `_${key}`}.${rev}.200.jpg`;
+  const off = `${imgMap.base}${offImgPath(code)}/front${key === "_" ? "" : `_${key}`}.${rev}.200.jpg`;
+  return want === "off" || !imgMap.loc || imgMap.nlSet.has(code) ? off : `${imgMap.loc}${code}.jpg`;
 }
-// OFF 이미지 주소 후보: 카드에 맞는 400px → 저장된 200px → 원본. 하나가 깨지면 다음 것을 쓴다.
+// 이미지 주소 후보: 카드에 맞는 OFF 400px → 앱에 올린 200px(오픈푸드DB가 안 될 때) → OFF 200px → 원본. 하나가 깨지면 다음 것을 쓴다.
 function imageCandidates(src) {
-  const url = productImage(src);
+  const url = productImage(src, "off");
   if (!url) return [];
   const list = [];
   if (/\.(200|100)\.jpg$/.test(url)) list.push(url.replace(/\.(200|100)\.jpg$/, ".400.jpg"));
+  const local = productImage(src);
+  if (local && local !== url) list.push(local);
   list.push(url);
   if (/\.(200|100|400)\.jpg$/.test(url)) list.push(url.replace(/\.(200|100|400)\.jpg$/, ".full.jpg"));
   return [...new Set(list)];
