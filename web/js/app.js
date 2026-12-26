@@ -18,9 +18,9 @@ const STORE = {
   aiUse: "ramen-ai-use",       // { day, count } 이 휴대폰의 하루 AI 호출 수
 };
 // 앱 버전: version.json 과 다르면 묵은 캐시를 버리고 새로 받는다. 배포할 때 version.json·sw.js 와 같이 올린다.
-const APP_VERSION = "2027.02.23-gen65";
+const APP_VERSION = "2027.02.24-gen66";
 // sw.js 의 CACHE 번호와 같게 올린다. 드로어 하단에 v4.0 처럼 보인다.
-const CACHE_NO = 93;
+const CACHE_NO = 94;
 const CFG = window.RAMEN_CONFIG || {};
 // 기기 지역: 첫 실행에서만 감지해 저장하고, 국가별 1일 나트륨 기준을 엔진에 연결한다(사용자가 바꾼 값이 항상 우선).
 const Region = window.RamenRegion || null;
@@ -292,9 +292,11 @@ async function loadAlcohol() {
     alcRaw = await res.json(); alcMemo = null;
     rebuildItems();
     if (state.view === "list" && $("results")) renderList();
+    // 주류 칩을 눌러 둘러볼 때도 해외 술이 다 보이게, 데이터 절약 모드가 아니면 잠시 뒤 나머지 목록도 받아 둔다(한 번 받으면 휴대폰에 보관)
+    if (!(navigator.connection && navigator.connection.saveData)) setTimeout(loadAlcoholMore, 5000);
   } catch (_) { /* 주류 목록이 없어도 앱은 그대로 */ }
 }
-// 도수가 적혀 있지 않은 해외 술(data/alcohol_more.json, 약 1.6MB)은 처음 검색하거나 바코드를 찍을 때 한 번만 받는다
+// 도수나 용량이 적혀 있지 않은 해외 술(data/alcohol_more.json, 약 3.7MB·전송은 압축되어 더 작음)은 앱을 켜고 잠시 뒤, 또는 처음 검색·바코드 때 한 번만 받는다
 function loadAlcoholMore() {
   if (alcMoreP) return alcMoreP;
   return (alcMoreP = fetch("data/alcohol_more.json").then((res) => (res.ok ? res.json() : null)).then((data) => {

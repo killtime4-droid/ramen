@@ -16,7 +16,11 @@ KIND = {"소주": ("soju", 2), "맥주": ("beer", 13), "막걸리": ("makgeolli"
 COUNTRY = {"en:south-korea": "한국", "en:japan": "일본", "en:united-states": "미국", "en:france": "프랑스", "en:germany": "독일", "en:united-kingdom": "영국",
            "en:china": "중국", "en:vietnam": "베트남", "en:thailand": "태국", "en:taiwan": "대만", "en:belgium": "벨기에", "en:netherlands": "네덜란드",
            "en:italy": "이탈리아", "en:spain": "스페인", "en:mexico": "멕시코", "en:ireland": "아일랜드", "en:chile": "칠레", "en:australia": "호주",
-           "en:czech-republic": "체코", "en:new-zealand": "뉴질랜드", "en:canada": "캐나다", "en:argentina": "아르헨티나", "en:portugal": "포르투갈"}
+           "en:czech-republic": "체코", "en:new-zealand": "뉴질랜드", "en:canada": "캐나다", "en:argentina": "아르헨티나", "en:portugal": "포르투갈",
+           "en:switzerland": "스위스", "en:lithuania": "리투아니아", "en:poland": "폴란드", "en:norway": "노르웨이", "en:croatia": "크로아티아", "en:romania": "루마니아",
+           "en:russia": "러시아", "en:austria": "오스트리아", "en:brazil": "브라질", "en:bulgaria": "불가리아", "en:finland": "핀란드", "en:sweden": "스웨덴",
+           "en:denmark": "덴마크", "en:hungary": "헝가리", "en:greece": "그리스", "en:luxembourg": "룩셈부르크", "en:slovakia": "슬로바키아", "en:slovenia": "슬로베니아",
+           "en:serbia": "세르비아", "en:south-africa": "남아프리카공화국", "en:ukraine": "우크라이나", "en:latvia": "라트비아", "en:estonia": "에스토니아", "en:philippines": "필리핀", "en:india": "인도"}
 
 def kcal_of(abv, vol, extra):
     return round(vol * abv / 100 * 0.789 * 7 + vol / 100 * extra)
@@ -73,6 +77,7 @@ CURATED_EN = {re.sub(r"[^a-z0-9 ]", "", m.group(0).lower()).strip() for it in it
 CURATED_EN = {c for c in CURATED_EN if len(c) >= 5}
 
 # 도수가 적혀 있지 않을 때 쓰는 종류별 평균 도수(추정 표시)
+EST_VOL = {"맥주": 330, "와인": 750, "사케": 720, "소주": 360, "막걸리": 750, "위스키·증류주": 700, "과실주·리큐르": 700, "사이다·기타": 750, "청주·약주": 375}
 EST_ABV = {"맥주": 5.0, "와인": 12.5, "사케": 15.0, "소주": 15.7, "막걸리": 6.0, "위스키·증류주": 40.0, "과실주·리큐르": 20.0, "사이다·기타": 5.0, "청주·약주": 13.0}
 FRUIT = re.compile(r"(?i)strawberr|peach|p[eê]che|grape|plum|prune|apple|mango|mangue|lychee|watermelon|pineapple|pomegranate|melon|citron|yogh?urt|raspberr|framboise|blueberr|raisin|fraise|muscat|kiwi|apricot|자몽|청포도|복숭아|딸기|자두|사과|망고|리치|수박|파인애플|석류|메론|유자|요구르트|블루베리|머스캣|키위|살구")
 
@@ -139,10 +144,12 @@ good = []
 for r in recs:
     name = re.sub(r"\s+", " ", (r.get("ko") or r.get("n") or "").strip())
     if len(name) < 2 or len(name) > 70: continue
-    vol = vol_of(r)
-    if not vol or not (100 <= vol <= 3000): continue
     k = kind_of(r.get("cat") or [], name)
     if not k: continue
+    vol = vol_of(r)
+    vest = not vol
+    if vest: vol = EST_VOL[k]   # 용량이 안 적힌 술은 종류별 흔한 병·캔 크기(추정)
+    if not (100 <= vol <= 3000): continue
     try: abv = float(r.get("abv"))
     except (TypeError, ValueError): abv = abv_from(name, r.get("txt"))
     est = abv is None
@@ -163,22 +170,23 @@ for r in recs:
     if len(re.sub(r"(?i)beer|bi[eè]re|bier|wine|vin|wein|cidre|cider|[^a-z가-힣]", "", name)) < 3: continue   # 'Bière'·'Vin rouge' 같은 이름만 있는 것
     low = re.sub(r"[^a-z0-9 ]", "", name.lower())
     if any(c in low for c in CURATED_EN): continue
-    good.append((not est, korea, r.get("sc") or 0, name, brand, country, round(abv, 1), vol, kcal, k, barcode_of(r.get("c")), est))
+    good.append((not est and not vest, korea, r.get("sc") or 0, name, brand, country, round(abv, 1), vol, kcal, k, barcode_of(r.get("c")), est, vest))
 good.sort(key=lambda x: (not x[0], not x[1], -x[2]))
 more = []
 n_off = n_est = 0
-for real, korea, sc, name, brand, country, abv, vol, kcal, k, code, est in good:
+for real, korea, sc, name, brand, country, abv, vol, kcal, k, code, est, vest in good:
+    note = " · ".join(x for x, on in (("추정: 도수", est), ("추정: 용량" if not est else "용량", vest)) if on)
     if code and code in seen_bc: continue
     if not real and not korea:   # 추정 도수 해외 술은 따로 받는 파일로
         nm = f"{name} ({int(round(vol))}ml)"
         if nm in names: continue
         names.add(nm)
-        more.append([nm, brand, country, abv, int(round(vol)), kcal, KIND[k][0], "est", code, ""])
+        more.append([nm, brand, country, abv, int(round(vol)), kcal, KIND[k][0], "est", code, note])
         if code: seen_bc.add(code)
         n_est += 1
         continue
     before = len(items)
-    add(name, brand, country, abv, vol, kcal, k, "off" if real else "est", code, "" if real else "추정: 도수")
+    add(name, brand, country, abv, vol, kcal, k, "off" if real else "est", code, note)
     if len(items) > before:
         if code: seen_bc.add(code)
         n_off += 1
