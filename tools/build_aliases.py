@@ -34,7 +34,18 @@ BRANDS = {"nongshim": "농심", "ottogi": "오뚜기", "samyang": "삼양", "pal
           "vegetableporridge": "야채죽", "porridgewithvegetable": "야채죽", "beefporridge": "쇠고기죽", "porridgewithbeef": "쇠고기죽",
           "mushroomporridge": "버섯죽", "pinenutporridge": "잣죽", "blacksesameporridge": "흑임자죽", "tunaporridge": "참치죽", "porridgewithtuna": "참치죽",
           "seaweedporridge": "미역죽", "octopusporridge": "낙지죽", "shrimpporridge": "새우죽", "ginsengchickenporridge": "삼계죽",
-          "cooked rice": "햇반", "dongwonyangban": "동원 양반"}
+          "cooked rice": "햇반", "dongwonyangban": "동원 양반",
+          # 인기 라면의 맛 이름(영문 포장: 'Jin Ramen Hot' = 진라면 매운맛)
+          "jinramenhot": "진라면 매운맛", "jinramenspicy": "진라면 매운맛", "jinramyunhot": "진라면 매운맛", "jinramyunspicy": "진라면 매운맛",
+          "jinramenmild": "진라면 순한맛", "jinramyunmild": "진라면 순한맛", "neogurimild": "순한너구리", "mildneoguri": "순한너구리", "neogurispicyseafood": "너구리 얼큰한맛",
+          "buldakcarbonara": "까르보불닭볶음면", "carbonarabuldak": "까르보불닭볶음면", "carbobuldak": "까르보불닭볶음면",
+          "2xspicybuldak": "핵불닭볶음면", "2xspicy": "핵불닭", "buldakcheese": "치즈불닭볶음면", "cheesebuldak": "치즈불닭볶음면",
+          "buldakjjajang": "짜장불닭볶음면", "buldakquattrocheese": "쿼트로치즈불닭볶음면", "buldakrose": "로제불닭볶음면", "rosebuldak": "로제불닭볶음면",
+          "shinramyuntoomba": "신라면 툼바", "shinramyunred": "신라면 더레드", "shinramyunlight": "신라면 라이트", "shinramyungold": "신라면 골드",
+          "sesameramen": "참깨라면", "chamggaeramen": "참깨라면", "jinjjamppong": "진짬뽕", "jinjjambbong": "진짬뽕", "snackmyun": "스낵면",
+          "paldobibimmyun": "팔도 비빔면", "paldobibimmen": "팔도 비빔면", "kokomyun": "꼬꼬면", "teumsaeramyun": "틈새라면", "wangttukkeong": "왕뚜껑",
+          "doshirak": "도시락", "dosirak": "도시락", "nagasakijjamppong": "나가사끼 짬뽕", "saeutang": "새우탕", "shrimpbowlnoodle": "새우탕",
+          "ojingeojjamppong": "오징어짬뽕", "squidjjamppong": "오징어짬뽕", "squidchampong": "오징어짬뽕", "chapaguri": "짜파구리", "jjapaghetti": "짜파게티"}
 STOP = {"korea", "korean", "product", "food", "foods", "flavor", "flavour", "original", "premium", "spicy", "taste", "style", "brand", "fresh",
         "classic", "sauce", "snack", "drink", "water", "with", "and", "the", "for", "made", "from", "pack", "family", "mini", "super", "best"}
 
