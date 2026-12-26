@@ -18,9 +18,9 @@ const STORE = {
   aiUse: "ramen-ai-use",       // { day, count } 이 휴대폰의 하루 AI 호출 수
 };
 // 앱 버전: version.json 과 다르면 묵은 캐시를 버리고 새로 받는다. 배포할 때 version.json·sw.js 와 같이 올린다.
-const APP_VERSION = "2027.02.25-gen67";
+const APP_VERSION = "2027.02.26-gen68";
 // sw.js 의 CACHE 번호와 같게 올린다. 드로어 하단에 v4.0 처럼 보인다.
-const CACHE_NO = 95;
+const CACHE_NO = 96;
 const CFG = window.RAMEN_CONFIG || {};
 // 기기 지역: 첫 실행에서만 감지해 저장하고, 국가별 1일 나트륨 기준을 엔진에 연결한다(사용자가 바꾼 값이 항상 우선).
 const Region = window.RamenRegion || null;
@@ -2988,7 +2988,7 @@ async function analyzeTable(c) {
         S.recognize(c.raw || c.img, (msg) => setPipe({ note: msg }), { score: (tx) => (fuzzySure(tx) ? 5 : 0), enough: 5, maxPasses: 1, deadline: 9000, title: true }),   // 누운 사진은 90° 판독까지 가야 해서 9초
         new Promise((_, no) => setTimeout(() => no(new Error("timeout")), 20000)),
       ]);
-      ocrText = [front.fuzzyText || front.text, ocrText].join("\n");
+      ocrText = enName([front.fuzzyText || front.text, ocrText].join("\n"));
       hits = withFamily(withPhotoMem(await withFullMfds(window.RamenFuzzy.search(state.items, ocrText, { aliases: aliasList(), limit: 6, kr: regionIsKr(), country: originCountry(ocrText, code, true) }), ocrText, code), c.img));
       diagLog(`${t("2순위 로컬 DB 이름 검색")}: ${hits.length ? hits.slice(0, 3).map((h) => `${dn(h.item)} ${Math.round(h.score * 100)}%`).join(", ") : t("없음")}`);
     } catch (_) { hits = []; }
@@ -3053,6 +3053,19 @@ function alcoholAliases() {
   alcAliasFor = list; alcAliasMemo = out;
   return out;
 }
+// 영문 포장 이름표(data/aliases_en.json): 사진 글자에 'Shin Ramyun'·'NongShim'이 있으면 '신라면'·'농심'을 덧붙여 기기 안 목록에서 찾는다(API 아님)
+let enPairs = null;
+fetch("data/aliases_en.json").then((r) => (r.ok ? r.json() : null)).then((d) => { if (d && Array.isArray(d.pairs)) enPairs = d.pairs; }).catch(() => {});
+function enName(text) {
+  if (!enPairs || !text || !/[A-Za-z]{4}/.test(text)) return text;
+  const n = String(text).normalize("NFKC").toLowerCase().replace(/[^0-9a-z가-힣]/g, "");
+  const add = [];
+  for (const [k, ko] of enPairs) {   // 긴 영문부터: 'shinramyunblack'을 맞추면 그 안의 'shinramyun'은 다시 붙이지 않는다
+    if (n.includes(k) && !add.some((a) => a.k.includes(k))) add.push({ k, ko });
+    if (add.length >= 6) break;
+  }
+  return add.length ? `${text}\n${add.map((a) => a.ko).join(" ")}` : text;
+}
 function aliasList() { let own = []; try { own = window.RamenEvolution ? window.RamenEvolution.aliases() : []; } catch (_) { own = []; } return own.concat(alcoholAliases()); }
 // 앞면 판독을 일찍 멈춰도 될 만큼 확실한가(75%+). 55%짜리 일치에서 멈추면 '새우탕'만 읽고 '큰사발면'을 못 읽은 채 끝난다.
 /* 사진 글자 → 식약처 전체 자료(약 30만)에서도 후보 찾기: 기본 5만 건에서 또렷한 일치(85%+)가 없을 때만.
@@ -3090,12 +3103,14 @@ async function withFullMfds(hits, ocrText, code) {
   } catch (_) { return hits; }
 }
 function fuzzySure(text) {
+  text = enName(text);
   try {
     const top = window.RamenFuzzy && window.RamenFuzzy.search(state.items, text, { aliases: aliasList(), limit: 1, kr: regionIsKr(), country: originCountry(text, "", true) })[0];
     return !!top && top.score >= 0.75;
   } catch (_) { return false; }
 }
 function fuzzyConfident(text) {
+  text = enName(text);
   try {
     const top = window.RamenFuzzy && window.RamenFuzzy.search(state.items, text, { aliases: aliasList(), limit: 1, kr: regionIsKr(), country: originCountry(text, "", true) })[0];
     return !!top && top.score >= FUZZY_OK;
@@ -3331,7 +3346,7 @@ async function analyzeImage(img, pendingBarcode) {
       }),
       new Promise((_, reject) => setTimeout(() => reject(new Error(t("글자 인식이 너무 오래 걸립니다. 네트워크를 확인하거나 직접 입력해 주세요."))), window.RamenSources.ocrReady(ocrExtraLang(code)) ? OCR_LIMIT_MS : OCR_FIRST_MS)),
     ]);
-    ocrText = ocr.fuzzyText || ocr.text;   // 제품 찾기에는 큰 글씨 판독까지 합친 글자를 쓴다
+    ocrText = enName(ocr.fuzzyText || ocr.text);   // 제품 찾기에는 큰 글씨 판독까지 합친 글자를 쓴다
     ocrPasses = ocr.passes;
     diagLog(`${t("OCR 전처리")}: ${ocr.passes.map((x) => `${t(x.label)} ${x.score}`).join(" → ")} · ${Math.round(ocr.passes.reduce((s, x) => s + x.ms, 0))}ms · ${t("{v} 채택", { v: t(ocr.used) })}`);
     parsed = window.RamenSources.parseNutrition(ocr.text, learned);   // 숫자는 원래 크기로 읽은 글자에서만
@@ -4612,7 +4627,7 @@ boot().catch((error) => {
 /* ---------- 배포 갱신 ----------
    1) 서비스 워커는 HTTP 캐시를 거치지 않고(updateViaCache: none) 확인하고, 새 워커가 자리 잡으면 한 번 새로고침.
    2) version.json 을 캐시 없이 받아 APP_VERSION 과 다르면 앱 파일을 강제로 다시 받고 새로고침. */
-const APP_FILES = ["./", "index.html", "app.css", "js/config.js", "js/i18n-en.js", "js/region.js", "js/i18n.js", "js/ko-data.js", "js/ko.js", "js/thumbs.js", "js/engine.js", "js/enhance.js", "js/barcode.js", "js/sources.js", "js/agent.js", "js/evolution.js", "js/genesis.js", "js/charts.js", "js/acc.js", "js/ui.js", "js/fuzzy.js", "js/autoupdate.js", "js/categories.js", "js/worldsync.js", "js/packs.js", "js/vision.js", "js/insight.js", "js/coach.js", "js/goals.js", "js/qr.js", "js/vault.js", "js/app.js", "data/ramen.json", "data/alcohol.json", "data/db-version.json"];
+const APP_FILES = ["./", "index.html", "app.css", "js/config.js", "js/i18n-en.js", "js/region.js", "js/i18n.js", "js/ko-data.js", "js/ko.js", "js/thumbs.js", "js/engine.js", "js/enhance.js", "js/barcode.js", "js/sources.js", "js/agent.js", "js/evolution.js", "js/genesis.js", "js/charts.js", "js/acc.js", "js/ui.js", "js/fuzzy.js", "js/autoupdate.js", "js/categories.js", "js/worldsync.js", "js/packs.js", "js/vision.js", "js/insight.js", "js/coach.js", "js/goals.js", "js/qr.js", "js/vault.js", "js/app.js", "data/ramen.json", "data/alcohol.json", "data/aliases_en.json", "data/db-version.json"];
 let waitingWorker = null;
 function registerWorker() {
   if (!("serviceWorker" in navigator)) return;

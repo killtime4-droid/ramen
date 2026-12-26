@@ -1,0 +1,92 @@
+# 사진 글자 영문→한글 이름표 만들기: 해외 판매·수출용 포장은 영문이 많다(Shin Ramyun → 신라면).
+# 앱은 사진에서 읽은 글자에 이 표의 영문이 있으면 한글 이름을 덧붙여, 기기 안 제품 목록(식약처 전체 포함)에서 찾는다(API 아님).
+# 재료: tools/data/off_kr_barcodes.jsonl(오픈푸드DB 한국 제품의 한글·영문 이름 짝) + web/data/foods_kr.json('Shin Ramyun (신라면)') + 아래 제조사 표
+# 사용: python tools/build_aliases.py  → web/data/aliases_en.json  {"v":1,"pairs":[[영문(정규화), 한글], ...]}
+import json, re, collections
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+OUT = ROOT / "web" / "data" / "aliases_en.json"
+norm = lambda s: re.sub(r"[^0-9a-z가-힣]", "", (s or "").lower())
+
+# 주요 제조사·브랜드 영문 이름(포장 영문 표기)
+BRANDS = {"nongshim": "농심", "ottogi": "오뚜기", "samyang": "삼양", "paldo": "팔도", "lotte": "롯데", "orion": "오리온", "haitai": "해태",
+          "crown": "크라운", "bibigo": "비비고", "cjcheiljedang": "CJ제일제당", "pulmuone": "풀무원", "binggrae": "빙그레", "maeil": "매일",
+          "namyang": "남양", "dongwon": "동원", "sempio": "샘표", "chungjungone": "청정원", "daesang": "대상", "ourhome": "아워홈",
+          "seoulmilk": "서울우유", "hetbahn": "햇반", "beksul": "백설", "jongga": "종가", "woongjin": "웅진", "yakult": "야쿠르트",
+          "kwangdong": "광동", "dongasuntory": "동아", "binggraebanana": "바나나맛우유", "chilsung": "칠성", "pepero": "빼빼로",
+          "choco pie": "초코파이", "chocopie": "초코파이", "honeybutter": "허니버터", "turtlechips": "꼬북칩", "kkobukchip": "꼬북칩",
+          "shrimpcracker": "새우깡", "saewookkang": "새우깡", "shinramyun": "신라면", "shinramen": "신라면", "jinramen": "진라면", "jinramyun": "진라면",
+          "buldak": "불닭", "chapagetti": "짜파게티", "neoguri": "너구리", "ansungtangmyun": "안성탕면", "samyangramen": "삼양라면",
+          "jjajangmen": "짜장면", "jjapaguri": "짜파구리", "yukgaejang": "육개장", "kimchi": "김치", "gochujang": "고추장", "doenjang": "된장",
+          "ssamjang": "쌈장", "tteokbokki": "떡볶이", "topokki": "떡볶이", "bulgogi": "불고기", "japchae": "잡채", "mandu": "만두",
+          "kimbap": "김밥", "gimbap": "김밥", "milkis": "밀키스", "bacchus": "박카스",
+          "vitamin500": "비타500", "pocari": "포카리", "sikhye": "식혜", "sujeonggwa": "수정과", "yuja": "유자",
+          "makgeolli": "막걸리"}
+STOP = {"korea", "korean", "product", "food", "foods", "flavor", "flavour", "original", "premium", "spicy", "taste", "style", "brand", "fresh",
+        "classic", "sauce", "snack", "drink", "water", "with", "and", "the", "for", "made", "from", "pack", "family", "mini", "super", "best"}
+
+pairs = collections.defaultdict(collections.Counter)
+def add(en, ko):
+    if len((en or "").split()) < 2: return   # 한 단어('Gourmet')는 여러 제품에 흔해 뜻이 흐리다(브랜드 표는 따로)
+    k = norm(en); v = re.sub(r"\s+", " ", ko or "").strip()
+    if len(k) < 5 or len(k) > 32 or k in STOP or not re.search(r"[a-z]{4}", k) or not re.search(r"[가-힣]{2}", v): return
+    if re.fullmatch(r"[0-9a-z]*\d{4,}[0-9a-z]*", k): return
+    pairs[k][v[:30]] += 1
+
+def latin(s):   # 영문 부분만(무게·용량·괄호 속 한글 등은 뺀다)
+    s = re.sub(r"\d+(?:[.,]\d+)?\s*(?:g|kg|ml|l|oz|pcs?|ea|개|입)\b", " ", s or "", flags=re.I)
+    s = re.sub(r"[가-힣ㄱ-ㅎ]+", " ", s)
+    return re.sub(r"\s+", " ", re.sub(r"[^A-Za-z0-9 '&-]", " ", s)).strip()
+def hangul(s):
+    s = re.sub(r"\d+(?:[.,]\d+)?\s*(?:g|kg|ml|l|개|입)\b", " ", s or "", flags=re.I)
+    return " ".join(re.findall(r"[가-힣]+(?:\s+[가-힣]+)*", s)).strip()
+
+n = 0
+for line in open(ROOT / "tools" / "data" / "off_kr_barcodes.jsonl", encoding="utf-8"):
+    r = json.loads(line); ko, en = r.get("ko") or "", r.get("n") or ""
+    k_ko = hangul(ko) or hangul(en)
+    k_en = latin(en) if latin(en) else latin(ko)
+    if k_ko and k_en and len(k_en.split()) <= 8:
+        add(k_en, k_ko); n += 1
+for it in json.load(open(ROOT / "web" / "data" / "foods_kr.json", encoding="utf-8")):
+    for f in ("name", "brand"):
+        m = re.match(r"^\s*([A-Za-z][^()가-힣]{3,60}?)\s*\(([^)]*[가-힣][^)]*)\)\s*$", it.get(f) or "")
+        if m: add(latin(m.group(1)), hangul(m.group(2)))
+# 영문 이름만 있는 오픈푸드DB 제품은 바코드로 앱의 한글 제품(내장 DB·식약처 연결표)과 이어 짝을 만든다
+bc_ko = {}
+for code, name in json.load(open(ROOT / "web" / "data" / "ramen.json", encoding="utf-8"))["barcodes"].items():
+    h = hangul(re.sub(r"\s*\(.*?\)\s*$", "", name))
+    if h: bc_ko[code.lstrip("0")] = h
+code_bc = {}
+for line in open(ROOT / "web" / "data" / "mfds" / "barcodes.txt", encoding="utf-8").read().splitlines()[1:]:
+    f = line.split(",")
+    if len(f) >= 2 and f[1]: code_bc.setdefault(f[1], []).append(f[0].lstrip("0"))
+for ch in sorted((ROOT / "web" / "data" / "mfds" / "c").glob("*.json")):
+    for row in json.load(open(ch, encoding="utf-8"))["r"]:
+        if row[0] in code_bc:
+            nm = row[1].split("_", 1)[-1]   # '과ㆍ채주스_골드키위주스' → '골드키위주스'
+            h = hangul(nm)
+            if h:
+                for b in code_bc[row[0]]: bc_ko.setdefault(b, h)
+nb = 0
+def by_bc(code, en):
+    global nb
+    h = bc_ko.get(str(code or "").lstrip("0"))
+    e = latin(en)
+    if h and e and len(e.split()) <= 6: add(e, h); nb += 1
+for line in open(ROOT / "tools" / "data" / "off_kr_barcodes.jsonl", encoding="utf-8"):
+    r = json.loads(line); by_bc(r.get("c"), r.get("n"))
+for it in json.load(open(ROOT / "web" / "data" / "foods_kr.json", encoding="utf-8")):
+    by_bc(it.get("barcode"), re.sub(r"\(.*?\)", "", it.get("name") or ""))
+print(f"바코드로 이은 짝 {nb} (바코드→한글 {len(bc_ko)})")
+for k, v in BRANDS.items(): pairs[norm(k)][v] += 100
+
+out = []
+for k, c in pairs.items():
+    best = [v for v, _ in c.most_common(2)]
+    if len(c) > 4 and c.most_common(1)[0][1] < 3 and k not in {norm(x) for x in BRANDS}: continue   # 같은 영문이 여러 제품에 흩어져 있으면 뜻이 흐리다
+    out.append([k, " ".join(dict.fromkeys(best))])
+out.sort(key=lambda x: (-len(x[0]), x[0]))   # 긴 영문부터(앱에서 먼저 맞춘다)
+OUT.write_text(json.dumps({"v": 1, "pairs": out}, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+print(f"짝 읽음 {n} · 영문 이름표 {len(out)} · {OUT.stat().st_size // 1024}KB")
