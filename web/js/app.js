@@ -18,9 +18,9 @@ const STORE = {
   aiUse: "ramen-ai-use",       // { day, count } 이 휴대폰의 하루 AI 호출 수
 };
 // 앱 버전: version.json 과 다르면 묵은 캐시를 버리고 새로 받는다. 배포할 때 version.json·sw.js 와 같이 올린다.
-const APP_VERSION = "2027.03.01-gen71";
+const APP_VERSION = "2027.03.02-gen72";
 // sw.js 의 CACHE 번호와 같게 올린다. 드로어 하단에 v4.0 처럼 보인다.
-const CACHE_NO = 99;
+const CACHE_NO = 100;
 const CFG = window.RAMEN_CONFIG || {};
 // 기기 지역: 첫 실행에서만 감지해 저장하고, 국가별 1일 나트륨 기준을 엔진에 연결한다(사용자가 바꾼 값이 항상 우선).
 const Region = window.RamenRegion || null;
@@ -3017,7 +3017,7 @@ async function analyzeTable(c) {
         new Promise((_, no) => setTimeout(() => no(new Error("timeout")), 20000)),
       ]);
       ocrText = enName([front.fuzzyText || front.text, ocrText].join("\n"));
-      hits = withFamily(withPhotoMem(await withFullMfds(window.RamenFuzzy.search(state.items, ocrText, { aliases: aliasList(), limit: 6, kr: regionIsKr(), country: originCountry(ocrText, code, true) }), ocrText, code), c.img));
+      hits = keepEvidence(withFamily(withPhotoMem(await withFullMfds(window.RamenFuzzy.search(state.items, ocrText, { aliases: aliasList(), limit: 6, kr: regionIsKr(), country: originCountry(ocrText, code, true) }), ocrText, code), c.img)), ocrText);
       diagLog(`${t("2순위 로컬 DB 이름 검색")}: ${hits.length ? hits.slice(0, 3).map((h) => `${dn(h.item)} ${Math.round(h.score * 100)}%`).join(", ") : t("없음")}`);
     } catch (_) { hits = []; }
     if (state.view !== "camera") return;
@@ -3283,6 +3283,18 @@ function withFamily(hits) {
   out.splice(1, 0, ...add.slice(0, 2).map((x, i) => ({ item: x, name: x.name, score: Math.max(FUZZY_LOW, top.score - 0.04 - i * 0.02), hit: [], family: true })));
   return out.slice(0, 6);
 }
+// 확신 낮은(55% 미만) 글자 후보는 사진 글자에 근거가 있을 때만 남긴다: 이름의 한글 두 글자가 이어서 읽혔거나 5글자 이상 영문 단어가 그대로 읽혔을 때
+// (사진 기억·포장 사진·별칭·RAMYUN 단서는 그대로). 흐린 사진의 잡글자('Ts'·'개 는')로 엉뚱한 제품이 50%로 뜨지 않게 한다.
+function candEvidence(h, text) {
+  if (!h || !h.item || h.score >= FUZZY_OK || h.photo || h.pack || h.learned || h.hint) return true;
+  const raw = String(text || "").normalize("NFKC").toLowerCase();
+  const name = `${h.item.name} ${h.item.name_ko || ""} ${dn(h.item)}`.normalize("NFKC").toLowerCase().replace(/\([^)]*\)/g, " ");
+  for (const run of raw.match(/[가-힣]{2,}/g) || []) for (let i = 0; i + 2 <= run.length; i += 1) if (name.includes(run.slice(i, i + 2))) return true;
+  const words = new Set(name.match(/[a-z]{5,}/g) || []);
+  for (const w of raw.match(/[a-z]{5,}/g) || []) if (words.has(w)) return true;
+  return false;
+}
+function keepEvidence(hits, text) { return (hits || []).filter((h) => candEvidence(h, text)); }
 function pickCands(hits, min) {
   const top = hits && hits[0] ? hits[0].score : 0;
   return (hits || []).filter((h) => h.score >= (min || 0.5) && h.score >= top - 0.25).slice(0, 3);
@@ -3431,6 +3443,7 @@ async function analyzeImage(img, pendingBarcode) {
     diagLog(`${t("2순위 로컬 DB 이름 검색")}: ${hits.length ? hits.slice(0, 3).map((h) => `${dn(h.item)} ${Math.round(h.score * 100)}%`).join(", ") : t("없음")}`);
   }
   if (!tiedPhoto(pendingBarcode) && !code) hits = withFamily(withPhotoMem(hits, img));   // 글자로 못 찾아도 예전에 고른 사진과 비슷하면 후보로
+  hits = keepEvidence(hits, ocrText);
   // 영양표만 찍어 숫자가 3개 이상 읽혔는데 이름 일치가 약하면(제품명이 안 찍힌 사진), 엉뚱한 후보 카드 대신 읽은 숫자가 채워진 입력 폼으로 바로 간다.
   const tableOnly = parsed && parsed.found >= 4 && (!hits.length || hits[0].score < 0.75);   // 영양표 숫자(예: 250kcal)가 이름과 우연히 겹친 약한 일치는 무시
   if (!tiedPhoto(pendingBarcode) && !tableOnly && hits.length && hits[0].score >= FUZZY_LOW && pickCands(hits, hits[0].score >= FUZZY_OK ? 0.5 : FUZZY_LOW).length) {

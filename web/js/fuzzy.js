@@ -359,11 +359,21 @@
       if (r && r.score >= (o.min == null ? 0.3 : o.min)) byName.set(item.name, { item, name: item.name, score: r.score, hit: r.hit, learned: false, bn: r.bn, wm: r.wm });
     }
     // 학습된 별칭: 예전에 사용자가 "이 글자 = 이 제품"이라고 알려 준 것 + 기본 포장 문구(로고가 한자·붓글씨라 이름이 안 읽히는 제품)
+    // 영문 별칭(Saero·Kloud)은 단어 단위로만: 잡글자를 붙인 'tsareroasty' 안에서 우연히 맞지 않게, 읽힌 단어 1~3개를 이은 것과 비교한다
+    let latinJoins = null;
+    const joins = () => {
+      if (latinJoins) return latinJoins;
+      const w = String(curRaw || "").normalize("NFKC").toLowerCase().split(/[^0-9a-z가-힣]+/).filter(Boolean);
+      latinJoins = new Set();
+      for (let i = 0; i < w.length; i += 1) for (let n = 1; n <= 3 && i + n <= w.length; n += 1) latinJoins.add(w.slice(i, i + n).join(""));
+      return latinJoins;
+    };
     for (const al of o.aliases || []) {
       const key = norm(al.k);
       if (key.length < 3) continue;
-      const exact = text.includes(key);
-      if (!exact && !(key.length >= 5 && near(text, key, 1))) continue;
+      const latin = /^[0-9a-z]+$/.test(key);
+      const exact = latin ? joins().has(key) : text.includes(key);
+      if (!exact && !(key.length >= (latin ? 7 : 5) && (latin ? [...joins()].some((j) => Math.abs(j.length - key.length) <= 1 && near(j, key, 1)) : near(text, key, 1)))) continue;
       const item = items.find((it) => it.name === al.to);
       if (!item) continue;
       const cur = byName.get(item.name);
