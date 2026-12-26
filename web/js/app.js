@@ -18,9 +18,9 @@ const STORE = {
   aiUse: "ramen-ai-use",       // { day, count } 이 휴대폰의 하루 AI 호출 수
 };
 // 앱 버전: version.json 과 다르면 묵은 캐시를 버리고 새로 받는다. 배포할 때 version.json·sw.js 와 같이 올린다.
-const APP_VERSION = "2027.03.12-gen82";
+const APP_VERSION = "2027.03.13-gen83";
 // sw.js 의 CACHE 번호와 같게 올린다. 드로어 하단에 v4.0 처럼 보인다.
-const CACHE_NO = 110;
+const CACHE_NO = 111;
 const CFG = window.RAMEN_CONFIG || {};
 // 기기 지역: 첫 실행에서만 감지해 저장하고, 국가별 1일 나트륨 기준을 엔진에 연결한다(사용자가 바꾼 값이 항상 우선).
 const Region = window.RamenRegion || null;
@@ -3369,7 +3369,16 @@ function candEvidence(h, text) {
   if (!h || !h.item || h.score >= FUZZY_OK || h.photo || h.pack || h.learned || h.hint) return true;
   const raw = String(text || "").normalize("NFKC").toLowerCase();
   const name = `${h.item.name} ${h.item.name_ko || ""} ${dn(h.item)}`.normalize("NFKC").toLowerCase().replace(/\([^)]*\)/g, " ");
-  for (const run of raw.match(/[가-힣]{2,}/g) || []) for (let i = 0; i + 2 <= run.length; i += 1) if (name.includes(run.slice(i, i + 2))) return true;
+  // 약한 후보(일치 낮음)의 근거: 글자의 한글 3자 이상이 이름에 그대로 있거나, 두 글자가 이름 낱말의 '앞부분'(육개 → 육개장)일 때만.
+  // 잡글자 두 글자가 이름 가운데와 우연히 겹친 것('트로' → 듀트로·시트로, '아비' → 끙아비)은 근거로 치지 않는다. 두 글자 낱말은 브랜드도 읽혀야 한다.
+  const words2 = name.match(/[가-힣]{2,}/g) || [], brandK = String(h.item.brand || "").normalize("NFKC").toLowerCase().replace(/[^가-힣a-z0-9]/g, "");
+  for (const run of raw.match(/[가-힣]{2,}/g) || []) {
+    for (let i = 0; i + 3 <= run.length; i += 1) if (name.includes(run.slice(i, i + 3))) return true;
+    for (let i = 0; i + 2 <= run.length; i += 1) {
+      const bg = run.slice(i, i + 2);
+      if (words2.some((w) => w.startsWith(bg) && (w.length >= 3 || run === w || (brandK.length >= 2 && raw.replace(/[^가-힣a-z0-9]/g, "").includes(brandK))))) return true;   // 두 글자 이름('카스'·'햇반')은 그 낱말이 따로 읽혔을 때
+    }
+  }
   const words = new Set(name.match(/[a-z]{5,}/g) || []);
   for (const w of raw.match(/[a-z]{5,}/g) || []) if (words.has(w)) return true;
   return false;

@@ -127,6 +127,12 @@
       // (받침·모음을 느슨하게 맞춘 경우는 나머지도 느슨한 꼴로 찾는다: '참께라먼'의 '참께' ↔ '참깨')
       if (rest !== tok && rest.length >= 1 && !text.includes(rest) && !(fl && nfText(text).includes(noFinal(rest))) && !(hangulCount(rest) >= 2 && oneSlip(text, rest)) && !(hangulCount(tok) >= 4 && oneSlip(text, tok)) && !(r.d === 1 && hangulCount(tok) >= 6)) r = { q: 0, d: 9 };   // 6자+ 이름이 딱 한 글자만 빠지거나 다르면 인정('사르르미니본파이')
     }
+    // 네 글자 이름이 한 글자만 '전혀 다른 글자'(첫소리도 다름)로 바뀐 경우는 다른 제품일 때가 많다('초코송이' ↔ '초코파이'): 덜 믿는다
+    if (r.q === 0.75 && r.d === 1 && tok.length === 4 && hangulCount(tok) === 4 && !oneSlip(text, tok)) {
+      let sub = false;
+      for (let i = 0; i + 4 <= text.length && !sub; i += 1) { let n = 0; for (let k = 0; k < 4; k += 1) if (text[i + k] !== tok[k]) n += 1; if (n === 1) sub = true; }
+      if (sub) r = { q: 0.6, d: 1 };
+    }
     // 긴 이름의 앞부분만 읽힌 경우('까르보불닭' ← '까르보불닭볶음면'): 앞 60% 이상(4자 이상)이 그대로 있으면 인정
     if (r.q < 0.7 && tok.length >= 6 && hangulCount(tok) >= 6) {
       const n = Math.max(4, Math.ceil(tok.length * 0.6));
@@ -252,6 +258,8 @@
         let { q, d } = quality(text, t.tok);
         // 브랜드가 든 이름 조각('오뚜기밥')이 브랜드만 읽혀서('오뚜기') 비슷하게 맞은 것은 인정하지 않는다: 나머지('밥')도 글자에 있어야 한다
         if (q > 0 && d > 0 && brandN.length >= 2 && t.tok !== brandN && t.tok.includes(brandN) && !text.includes(t.tok.split(brandN).join("")) && !oneSlip(text, t.tok.split(brandN).join(""))) q = 0;
+        // 글자에 읽힌 다른 브랜드로 시작하는 이름 조각('양반김'·'오뚜기진짜장')도 같다: 브랜드 뒤 글자('김'·'진짜장')가 글자에 없으면 비슷하게 맞은 것으로 치지 않는다('양반 전복' ≠ 양반김)
+        if (q > 0 && d > 0) for (const k of brandsInText) if (k.length >= 2 && t.tok !== k && t.tok.startsWith(k)) { const rest = t.tok.slice(k.length); if (!text.includes(rest) && !oneSlip(text, rest)) q = 0; break; }
         // 정확히 맞았어도 더 긴 낱말의 일부일 뿐이고, 남는 글자(2자+)를 이 제품의 다른 단어·브랜드로 설명할 수 없으면 덜 믿는다
         const emb = q === 1 && t.tok.length <= 5 && /^[가-힣]+$/.test(t.tok) ? embedIn(t.tok) : null;
         if (emb) {
@@ -280,6 +288,8 @@
       let score = 0.62 * (M / W) + 0.2 * ex + 0.12 * bh;
       // 글자가 짧고 깨끗한데 전부 설명되면(예: "너구리") 제품명에 맛 같은 단어가 더 있어도 후보로 올린다.
       if (ex >= 0.95 && coreHit && coreOnly(hit, item) && M / W >= 0.7) score = Math.max(score, 0.6 + 0.2 * (M / W));
+      // 제품 이름의 앞 낱말(시리즈 이름, 한글 3자+)이 그대로 읽히고 글자가 그것으로 다 설명되면, 맛 이름이 더 붙은 제품('꼬깔콘 스트로베리')도 후보로 올린다(어느 맛인지 고르게)
+      else if (ex >= 0.95 && coreHit && coreOnly(hit, item) && ts[0] && !ts[0].generic && hangulCount(ts[0].tok) >= 3 && text.includes(ts[0].tok)) score = Math.max(score, 0.56 + 0.1 * (M / W));
       // 짧은 제목 글자에서는 그 글자를 제품 이름이 얼마나 설명하나도 본다: '치즈블라썸 스테이크 피자 크림치즈'를 '스테이크 피자'보다 앞세운다
       if (text.length <= 48) {
         const fullIn = ts.full && ts.full.length >= 3 && text.includes(ts.full);

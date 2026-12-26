@@ -41,6 +41,7 @@ BRANDS = {"nongshim": "농심", "ottogi": "오뚜기", "samyang": "삼양", "pal
           "buldakcarbonara": "까르보불닭볶음면", "carbonarabuldak": "까르보불닭볶음면", "carbobuldak": "까르보불닭볶음면",
           "2xspicybuldak": "핵불닭볶음면", "2xspicy": "핵불닭", "buldakcheese": "치즈불닭볶음면", "cheesebuldak": "치즈불닭볶음면",
           "buldakjjajang": "짜장불닭볶음면", "buldakquattrocheese": "쿼트로치즈불닭볶음면", "buldakrose": "로제불닭볶음면", "rosebuldak": "로제불닭볶음면",
+          "buldakhotchicken": "불닭볶음면", "hotchickenflavorramen": "불닭볶음면", "hotchickenramen": "불닭볶음면", "buldakbokkeummyun": "불닭볶음면",
           "shinramyuntoomba": "신라면 툼바", "shinramyunred": "신라면 더레드", "shinramyunlight": "신라면 라이트", "shinramyungold": "신라면 골드",
           "sesameramen": "참깨라면", "chamggaeramen": "참깨라면", "jinjjamppong": "진짬뽕", "jinjjambbong": "진짬뽕", "snackmyun": "스낵면",
           "paldobibimmyun": "팔도 비빔면", "paldobibimmen": "팔도 비빔면", "kokomyun": "꼬꼬면", "teumsaeramyun": "틈새라면", "wangttukkeong": "왕뚜껑",
