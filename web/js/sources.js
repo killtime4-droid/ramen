@@ -539,7 +539,12 @@
           // 똑바른 '큰 글씨' → 색 덩어리(테두리 굵은 제목) → 90°·270° → 나머지
           const cm5 = up.filter((v) => v.cm === 5), cm7 = up.filter((v) => v.cm === 7);
           const skew = Math.abs(angle) >= 3 ? [Object.assign(titleVariants(img, angle)[0], { label: "큰 글씨 기울기 보정" })] : [];
-          const tvs = [up[0], ...cm5, s90[0], s270[0], ...cm7, up[1], up[2], up[3], ...s90.slice(1), ...s270.slice(1), ...skew];
+          // 누운 사진: 90°·270° 중 글자가 더 읽힌 쪽만 '반전'판(빨강 바탕 흰 글씨 → 검은 글씨)으로 한 번 더 읽는다('YANGBAN'·'양반' 같은 작은 로고)
+          const rotTxt = {};
+          s90[0].rot = "90"; s270[0].rot = "270";
+          const q = (t) => (String(t || "").match(/[가-힣]|[A-Za-z]{3,}/g) || []).length;
+          const sideInv = { label: "큰 글씨 반전 누운 쪽", make: () => titleVariants(img, q(rotTxt["90"]) >= q(rotTxt["270"]) ? 90 : -90)[2].make() };
+          const tvs = [up[0], ...cm5, s90[0], s270[0], sideInv, ...cm7, up[1], up[2], up[3], ...s90.slice(1), ...s270.slice(1), ...skew];
           const minIdx = 1 + cm5.length;   // 색 덩어리 첫 묶음까지는 읽고 멈춘다('새우탕'만 보고 '큰사발면'을 놓치지 않게)
           for (const [ti, tv] of tvs.entries()) {
             if (performance.now() > deadline) break;   // 시간 상한을 넘기면 더 읽지 않는다
@@ -548,6 +553,7 @@
             const t1 = performance.now(), r = await w.recognize(im);
             const tx = (r && r.data && r.data.text) || "";
             if (tx.trim()) extra.push(tx);
+            if (tv.rot) rotTxt[tv.rot] = tx;
             // 색 덩어리 첫 묶음 전에는 어차피 멈추지 않으므로 채점을 미룬다(글자가 안 늘었으면 앞 점수 그대로)
             const s2 = ti >= minIdx - 1 ? scoreOf(joined()) : lastS;
             passes.push({ label: tv.label, ok: s2 >= enough, ms: performance.now() - t1, score: s2 });

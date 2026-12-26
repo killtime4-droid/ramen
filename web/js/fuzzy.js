@@ -384,7 +384,9 @@
     }
     // ' · 공장명' 꼬리만 다른 같은 제품은 하나만 남긴다(후보 칸이 같은 제품으로 차지 않게)
     const seen = new Set();
-    const arr = [...byName.values()].sort((a, b) => b.score - a.score || (b.wm || 0) - (a.wm || 0) || (b.bn || 0) - (a.bn || 0) || a.name.length - b.name.length);
+    // 점수가 같으면: 용량 일치 → 브랜드가 이름에 → 업소용 큰 포장(1.5kg 초과)은 뒤로 → 브랜드가 적힌 제품 → 짧은 이름
+    const bulk = (h) => (h.item && h.item.weight > 1500 ? 1 : 0), noBrand = (h) => (h.item && h.item.brand && h.item.brand !== "-" ? 0 : 1);
+    const arr = [...byName.values()].sort((a, b) => b.score - a.score || (b.wm || 0) - (a.wm || 0) || (b.bn || 0) - (a.bn || 0) || bulk(a) - bulk(b) || noBrand(a) - noBrand(b) || a.name.length - b.name.length);
     coverFirst(arr, text);
     return arr
       .filter((h) => { const k = h.name.replace(/\s+·\s+.*$/, ""); if (seen.has(k)) return false; seen.add(k); return true; })

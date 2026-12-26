@@ -18,9 +18,9 @@ const STORE = {
   aiUse: "ramen-ai-use",       // { day, count } 이 휴대폰의 하루 AI 호출 수
 };
 // 앱 버전: version.json 과 다르면 묵은 캐시를 버리고 새로 받는다. 배포할 때 version.json·sw.js 와 같이 올린다.
-const APP_VERSION = "2027.03.03-gen73";
+const APP_VERSION = "2027.03.04-gen74";
 // sw.js 의 CACHE 번호와 같게 올린다. 드로어 하단에 v4.0 처럼 보인다.
-const CACHE_NO = 101;
+const CACHE_NO = 102;
 const CFG = window.RAMEN_CONFIG || {};
 // 기기 지역: 첫 실행에서만 감지해 저장하고, 국가별 1일 나트륨 기준을 엔진에 연결한다(사용자가 바꾼 값이 항상 우선).
 const Region = window.RamenRegion || null;
@@ -1222,6 +1222,7 @@ async function makeThumb(name, img, form) {
   const r = await window.RamenThumbs.make(img, { endpoint: thumbEndpoint(), name: name.replace(/\s*\([\d.]+g\)\s*$/, ""), form });
   await window.RamenThumbs.put(name, r.dataUrl);
   userThumbs.set(name, r.dataUrl);
+  try { photoLearn(img, name); } catch (_) { /* 학습 실패는 무시 */ }   // 새로 등록한 제품의 사진도 학습 사진으로
   diagLog(r.via === "ai" ? t("썸네일: AI 스튜디오 이미지 저장") : t("썸네일: 기기에서 크롭·보정 저장{e}", { e: r.error ? ` (${r.error})` : "" }));
   toast(r.via === "ai" ? t("제품 썸네일 저장 · AI") : t("제품 썸네일 저장 · 기기 보정"));
   if (state.view === "detail" && state.report && state.report.name === name) {
@@ -1246,6 +1247,27 @@ async function hasUserPhoto(name) {
 async function savePhotoFor(name, dataUrl) {
   await window.RamenThumbs.put(name, dataUrl);
   userThumbs.set(name, dataUrl);
+  learnPhotoUrl(dataUrl, name);   // 내가 등록한 대표 사진도 학습 사진으로(다음에 같은 포장을 찍으면 후보로)
+}
+function learnPhotoUrl(url, name) {
+  if (!url || !name) return;
+  const im = new Image();
+  im.onload = () => { try { photoLearn(im, name); } catch (_) { /* 학습 실패는 무시 */ } };
+  im.src = url;
+}
+// 백업·동기화 파일의 학습 사진 합치기: 모양이 맞는 것만, 같은 제품의 거의 같은 사진은 하나만, 최신 PM_MAX 개
+function mergePhotoMem(list) {
+  if (!Array.isArray(list)) return 0;
+  const ok = (e) => e && typeof e.n === "string" && e.f && Array.isArray(e.f.h) && e.f.h.length === 28 && Array.isArray(e.f.g) && e.f.g.length === 64 && e.f.h.concat(e.f.g).every((v) => Number.isFinite(v));
+  const cur = loadJSON(STORE.photoMem, []);
+  let add = 0;
+  for (const e of list) {
+    if (!ok(e) || !findItem(e.n) || cur.some((c) => c.n === e.n && photoSim(c.f, e.f) > 0.97)) continue;
+    cur.push({ n: e.n, f: { h: e.f.h, g: e.f.g }, t: Number(e.t) || 0 }); add += 1;
+  }
+  cur.sort((a, b) => (b.t || 0) - (a.t || 0));
+  saveJSON(STORE.photoMem, cur.slice(0, PM_MAX));
+  return add;
 }
 async function removePhotoFor(name) {
   await window.RamenThumbs.remove(name);
@@ -3013,7 +3035,7 @@ async function analyzeTable(c) {
     let hits = [], ocrText = (got && got.text) || "";
     try {
       const front = await Promise.race([
-        S.recognize(c.raw || c.img, (msg) => setPipe({ note: msg }), { score: (tx) => (fuzzySure(tx) ? 5 : 0), enough: 5, maxPasses: 1, deadline: 9000, title: true }),   // 누운 사진은 90° 판독까지 가야 해서 9초
+        S.recognize(c.raw || c.img, (msg) => setPipe({ note: msg }), { score: (tx) => (fuzzySure(tx) ? 5 : 0), enough: 5, maxPasses: 1, deadline: 11000, title: true }),   // 누운 사진은 90°·270°와 누운 쪽 반전판까지 가야 해서 11초
         new Promise((_, no) => setTimeout(() => no(new Error("timeout")), 20000)),
       ]);
       ocrText = enName([front.fuzzyText || front.text, ocrText].join("\n"));
@@ -3156,7 +3178,7 @@ function learnFrom(text, name) {
 // 사진 기억: 사진으로 찾아 고른 제품의 작은 색·모양 지문(약 100개 숫자)을 이 기기에만 남겨,
 // 다음에 비슷한 사진이 오면 후보로 먼저 보인다. 로고가 한자·붓글씨라 글자로는 못 찾는 포장용(서버·키 없음).
 STORE.photoMem = "ramen-photo-mem";
-const PM_MAX = 200, PM_MIN = 0.65;   // 같은 포장 다른 사진 76~91%, 다른 포장 38% 이하(시험)
+const PM_MAX = 500, PM_MIN = 0.65;   // 같은 포장 다른 사진 76~91%, 다른 포장 38% 이하(시험)
 function photoPrint(img, crop) {
   try {
     const W = img && (img.naturalWidth || img.width), H = img && (img.naturalHeight || img.height);
@@ -3414,7 +3436,7 @@ async function analyzeImage(img, pendingBarcode) {
         lang: ocrExtraLang(code),   // 바코드로 일본·태국·중국·대만·베트남이 확인될 때만 해당 언어 추가(최초 1회 내려받기)
         maxPasses: 2,        // 처음 1회 + 재시도 최대 1회
         title: true,         // 앞면의 큰 제품명을 작게 줄여 따로 몇 번 더 읽는다(빠름)
-        deadline: 8000,      // 8초가 넘으면 재시도를 건너뛴다
+        deadline: 10000,     // 10초가 넘으면 재시도를 건너뛴다(누운 쪽 반전판까지)
       }),
       new Promise((_, reject) => setTimeout(() => reject(new Error(t("글자 인식이 너무 오래 걸립니다. 네트워크를 확인하거나 직접 입력해 주세요."))), window.RamenSources.ocrReady(ocrExtraLang(code)) ? OCR_LIMIT_MS : OCR_FIRST_MS)),
     ]);
@@ -4492,6 +4514,7 @@ async function backupMine() {
     app: "ramen-sync", v: 2, kind: "mine", saved: new Date().toISOString(),
     profile: state.profile, custom: loadJSON(STORE.custom, []), barcodes: loadJSON(STORE.barcodes, {}), ocrLearn: loadJSON(STORE.learn, null),
     meals: x.meals, tombs: x.tombs, reviews: x.reviews || (N.reviews.exportData ? N.reviews.exportData() : []), evo: x.evo,
+    photoMem: loadJSON(STORE.photoMem, []),   // 학습 사진(색·밝기 지문만, 사진 자체는 아님)
   };
   const url = URL.createObjectURL(new Blob([JSON.stringify(data)], { type: "application/json" }));
   const a = document.createElement("a");
@@ -4523,6 +4546,7 @@ async function importSync(file, opts) {
     }
     const merged = Object.assign({}, data, { meals: safe.meals, custom: safe.custom, reviews: safe.reviews, barcodes: safe.barcodes, ocrLearn: safe.ocrLearn, evo: safe.evo });
     const r = mergeSync(merged);
+    try { mergePhotoMem(data.photoMem); } catch (_) { /* 학습 사진은 없어도 된다 */ }
     const g = window.RamenGenesis ? await window.RamenGenesis.mergeExtra(merged) : { meals: 0, photos: 0 };
     const conflicts = r.conflicts + (g.photoConflicts || 0);
     toast(`${t("식단")} +${g.meals}${g.mealsUpdated ? ` (${t("갱신")} ${g.mealsUpdated})` : ""} · ${t("내 DB")} +${r.items}${r.updated ? ` (${t("갱신")} ${r.updated})` : ""} · ${t("사진")} +${g.photos} · ${t("바코드")} +${r.barcodes} · ${t("학습")} +${r.rules}${conflicts ? ` · ${t("충돌")} ${conflicts}` : ""}${skipped ? ` · ${t("건너뜀")} ${skipped}` : ""}`);
