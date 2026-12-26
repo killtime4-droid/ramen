@@ -27,7 +27,14 @@ BRANDS = {"nongshim": "농심", "ottogi": "오뚜기", "samyang": "삼양", "pal
           "bibimmyeon": "비빔면", "bibimmyun": "비빔면", "kalguksu": "칼국수", "udon": "우동", "sundubu": "순두부", "samgyetang": "삼계탕", "galbi": "갈비",
           "hotteok": "호떡", "bungeoppang": "붕어빵", "yakgwa": "약과", "injeolmi": "인절미", "misutgaru": "미숫가루", "banana milk": "바나나맛우유",
           "bananamilk": "바나나맛우유", "melona": "메로나", "bbbig": "빵빠레", "jolly pong": "죠리퐁", "jollypong": "죠리퐁", "homerunball": "홈런볼",
-          "binggrae banana": "바나나맛우유", "margaret": "마가렛트", "custard": "카스타드", "osatsu": "오사쯔", "corncho": "콘초", "kokkalcorn": "꼬깔콘"}
+          "binggrae banana": "바나나맛우유", "margaret": "마가렛트", "custard": "카스타드", "osatsu": "오사쯔", "corncho": "콘초", "kokkalcorn": "꼬깔콘",
+          # 죽·즉석식(포장 영문 'Porridge with ABALONE' 등) · 브랜드
+          "yangban": "양반", "abalone": "전복", "abaloneporridge": "전복죽", "porridgewithabalone": "전복죽", "abalonericeporridge": "전복죽",
+          "pumpkinporridge": "호박죽", "sweetpumpkinporridge": "단호박죽", "redbeanporridge": "팥죽", "chickenporridge": "닭죽", "porridgewithchicken": "닭죽",
+          "vegetableporridge": "야채죽", "porridgewithvegetable": "야채죽", "beefporridge": "쇠고기죽", "porridgewithbeef": "쇠고기죽",
+          "mushroomporridge": "버섯죽", "pinenutporridge": "잣죽", "blacksesameporridge": "흑임자죽", "tunaporridge": "참치죽", "porridgewithtuna": "참치죽",
+          "seaweedporridge": "미역죽", "octopusporridge": "낙지죽", "shrimpporridge": "새우죽", "ginsengchickenporridge": "삼계죽",
+          "cooked rice": "햇반", "dongwonyangban": "동원 양반"}
 STOP = {"korea", "korean", "product", "food", "foods", "flavor", "flavour", "original", "premium", "spicy", "taste", "style", "brand", "fresh",
         "classic", "sauce", "snack", "drink", "water", "with", "and", "the", "for", "made", "from", "pack", "family", "mini", "super", "best"}
 

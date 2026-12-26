@@ -169,6 +169,7 @@
   const PLANT = /공장|협동조합|blossom|campus|진천/;
   const CORP = /(제일제당|유업|식품|제과|음료|웰푸드|푸드|에프앤비|fb|칠성|냉동|라면|에이치티비|htb|가루비|코리아|korea)$/;
   const BRAND_EN = [["씨제이", "cj"], ["롯데", "lotte"], ["오리온", "orion"], ["농심", "nongshim"], ["빙그레", "binggrae"], ["해태", "haitai"], ["크라운", "crown"], ["오뚜기", "ottogi"], ["동원", "dongwon"], ["매일", "maeil"], ["남양", "namyang"], ["삼양", "samyang"], ["팔도", "paldo"], ["동서", "dongsuh"], ["풀무원", "pulmuone"], ["대상", "daesang"], ["하림", "harim"], ["사조", "sajo"], ["광동", "kwangdong"], ["웅진", "woongjin"], ["에스피씨삼립", "삼립"], ["에스피씨삼립", "spc"], ["스팸", "spam"], ["프링글스", "pringles"], ["맥심", "maxim"], ["코카콜라", "cocacola"], ["펩시", "pepsi"], ["오레오", "oreo"], ["허쉬", "hershey"], ["네슬레", "nestle"], ["켈로그", "kellogg"], ["하인즈", "heinz"]];
+  BRAND_EN.push(["양반", "yangban"], ["동원", "yangban"], ["양반", "dongwon"], ["양반", "동원"]);   // 동원F&B 의 죽 브랜드 '양반'(포장 영문 YANGBAN)
   const BRAND_ALIAS = new Map();
   for (const [a, b] of BRAND_EN) { BRAND_ALIAS.set(a, (BRAND_ALIAS.get(a) || []).concat(b)); BRAND_ALIAS.set(b, (BRAND_ALIAS.get(b) || []).concat(a)); }
   let cleanBrands = null;   // 공장 이름이 없는 브랜드(꼬리를 어디까지 뗄지 판단할 때 쓴다)
@@ -196,6 +197,7 @@
     return ks;
   }
   const cache = new Map(), nameNorms = new Map();
+  const EN_FILLER = new Set(["with", "and", "the", "of", "in", "for", "from", "con", "avec", "mit", "und", "des", "del", "della", "aux"]);
   function parts(item, variant) {
     const key = `${item.name}|${variant}`;
     const hit0 = cache.get(key);
@@ -205,7 +207,7 @@
     const keys = brandKeys(item.brand);
     const toks0 = raw.split(/[\s·_\-/]+/).map(norm).filter(Boolean)
       .filter((tk, i) => !(i === 0 && keys.has(tk)));
-    const toks = toks0.filter((tk) => !/^\d+$/.test(tk));
+    const toks = toks0.filter((tk) => !/^\d+$/.test(tk) && !EN_FILLER.has(tk));   // 'with'·'and' 같은 이음말은 제품을 가리키지 않는다('Porridge with ABALONE' ≠ 'Rice Porridge with Chicken')
     const out = toks.filter((tok) => tok.length >= 2 && !(/^[a-z]+$/.test(tok) && tok.length < 3)).map((tok) => ({ tok, generic: GENERIC.has(tok), w: GENERIC.has(tok) ? 0.3 : Math.min(tok.length, 5) }));
     // 이름 전체(숫자·한 글자 단어 포함)를 이어 붙인 꼴: 글자에 그대로 순서대로 있으면 더 믿는다('74 봉어묵' ≠ '54 봉어묵', '스무디요거트' ≠ '요거트 스무디')
     out.full = toks0.join("");
