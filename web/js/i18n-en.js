@@ -434,7 +434,7 @@ Object.assign(window.RAMEN_EN = window.RAMEN_EN || {}, {
   "팜유": "Palm oil", "향미증진제": "Flavor enhancer", "산화방지제": "Antioxidant",
 });
 Object.assign(window.RAMEN_EN = window.RAMEN_EN || {}, {
-  "1개 총량 기준": "Per whole pack", "용량이 작은 제품일수록 점수가 높게 나올 수 있습니다.": "Smaller packs tend to score higher.",
+  "1개 총량 기준": "Per whole pack", "1인분 기준": "Per serving", "1인분 {g}": "1 serving {g}", "용량이 작은 제품일수록 점수가 높게 나올 수 있습니다.": "Smaller packs tend to score higher.",
   "원재료 정보 미등록 · 포장지 확인": "Ingredients not registered · check the package", "원재료 미등록": "ingredients not registered",
 });
 Object.assign(window.RAMEN_EN = window.RAMEN_EN || {}, {
@@ -561,7 +561,7 @@ Object.assign(window.RAMEN_EN = window.RAMEN_EN || {}, {
 Object.assign(window.RAMEN_EN = window.RAMEN_EN || {}, {
   "모든 푸드": "All foods", "면·라면류": "Noodles & ramen", "스낵·과자": "Snacks", "빵·베이커리": "Bread & bakery", "음료·커피": "Drinks & coffee",
   "유제품": "Dairy", "간편식·죽": "Ready meals & porridge", "통조림·가공육": "Canned & processed meat", "소스·양념": "Sauces & seasoning", "기타 식품": "Other foods",
-  "일반 식품": "General food", "간편식·도시락·죽": "Ready meals, lunch boxes & porridge", "1/2회": "½ serving",
+  "일반 식품": "General food", "간편식·도시락·죽": "Ready meals, lunch boxes & porridge", "1/2회": "½ serving", "음식(1인분)": "Dishes (1 serving)", "1/2인분": "½ serving", "1인분": "1 serving", "1.5인분": "1½ servings", "음식": "Dish", "포장 상품": "Packaged",
   "오픈푸드DB · {c} · {n}개 보관": "Open Food Facts · {c} · {n} saved", "‘{q}’ 더 찾기": "More for ‘{q}’", "‘{q}’ 오픈푸드DB에서 찾기": "Find ‘{q}’ on Open Food Facts",
   "오픈푸드DB에서도 찾지 못했습니다. 사진·바코드로 직접 등록해 보세요.": "Not on Open Food Facts either. Try registering it with a photo or barcode.",
 });

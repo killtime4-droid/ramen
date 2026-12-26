@@ -18,9 +18,9 @@ const STORE = {
   aiUse: "ramen-ai-use",       // { day, count } 이 휴대폰의 하루 AI 호출 수
 };
 // 앱 버전: version.json 과 다르면 묵은 캐시를 버리고 새로 받는다. 배포할 때 version.json·sw.js 와 같이 올린다.
-const APP_VERSION = "2027.03.10-gen80";
+const APP_VERSION = "2027.03.11-gen81";
 // sw.js 의 CACHE 번호와 같게 올린다. 드로어 하단에 v4.0 처럼 보인다.
-const CACHE_NO = 108;
+const CACHE_NO = 109;
 const CFG = window.RAMEN_CONFIG || {};
 // 기기 지역: 첫 실행에서만 감지해 저장하고, 국가별 1일 나트륨 기준을 엔진에 연결한다(사용자가 바꾼 값이 항상 우선).
 const Region = window.RamenRegion || null;
@@ -290,7 +290,7 @@ function dishItems() {
   if (!dishRaw || !Array.isArray(dishRaw.items)) return [];
   return (dishMemo = dishRaw.items.map(([n, en, g, group, cnt, kcal, na, carbo, sugar, fat, sat, pro]) => {
     const x = (v) => (v == null ? null : Math.round((v * g) / 10) / 10);
-    return { name: `${n} (1인분)`, name_en: `${en} (1 serving)`, dishName: n, brand: "", country: "한국", cat: "porridge", dish: true, dishGroup: group, dishBroth: group === "soup" || DISH_BROTH.has(n), dishN: cnt,
+    return { name: `${n} (1인분)`, name_en: `${en} (1 serving)`, dishName: n, brand: "", country: "한국", cat: "dish", dish: true, dishGroup: group, dishBroth: group === "soup" || DISH_BROTH.has(n), dishN: cnt,
       weight: g, unit: "g", pack_g: g, serving_g: g, kcal: Math.round((kcal * g) / 100), na: Math.round((na * g) / 100), carbo: x(carbo), sugar: x(sugar), fat: x(fat), sat_fat: x(sat), pro: x(pro),
       note: cnt ? DISH_NOTE : DISH_NOTE_RECIPE, vsrc: "dish" };
   }));
@@ -888,6 +888,8 @@ function auditBadges(item) {
   return `${a.converted ? `<span class="chk">${t("100g 환산")}</span>` : ""}${a.check ? `<span class="chk" title="${esc(a.reasons.join(" · "))}">${t((a.math || []).length ? "수치 오차 의심" : "확인 필요")}</span>` : ""}`;
 }
 
+// 포장 상품과 음식(요리 1인분)을 한눈에 가르는 꼬리표(음식에만 붙인다)
+const kindTag = (item) => (item && item.dish ? `<span class="kindtag">${t("음식")}</span>` : "");
 const sellerText = (item) => t("수입·판매 {b}", { b: tv(item.seller) });
 function productRow(item) {
   const limit = state.refNa || 2000;
@@ -901,7 +903,7 @@ function productRow(item) {
     <button class="rowi${userThumbs.has(item.name) ? " has-th" : ""}" data-name="${esc(item.name)}">
       <span class="nm">${userThumbs.has(item.name) ? `<i class="rthumb" style="background-image:url('${userThumbs.get(item.name)}')"></i>` : ""}
         <b>${esc(dn(item).replace(/\s*\((?:[\d.]+g|100g당)\)\s*$/, ""))}</b>
-        <span class="sub2">${N.badge(N.itemScore(item))}${myMark(item.name)}${srcBadge(item)}${auditBadges(item)}${state.view === "list" && item.seller && window.RamenPacks.sellerHit(item, state.query) ? `<span>${esc(sellerText(item))}</span>` : ""}<span>${esc(dbrand(item))}${weight ? ` · ${weight}` : ""} · <span class="ctry">${esc(tv(item.country))}</span>${item.form === "컵라면" ? ` · ${t("컵")}` : ""}</span>${allergy.length ? `<span class="flag">${esc(allergy.map(tv).join(","))}</span>` : ""}</span>
+        <span class="sub2">${kindTag(item)}${N.badge(N.itemScore(item))}${myMark(item.name)}${srcBadge(item)}${auditBadges(item)}${state.view === "list" && item.seller && window.RamenPacks.sellerHit(item, state.query) ? `<span>${esc(sellerText(item))}</span>` : ""}<span>${item.dish ? `${t("1인분")} ${weight}` : `${esc(dbrand(item))}${weight ? ` · ${weight}` : ""}`} · <span class="ctry">${esc(tv(item.country))}</span>${item.form === "컵라면" ? ` · ${t("컵")}` : ""}</span>${allergy.length ? `<span class="flag">${esc(allergy.map(tv).join(","))}</span>` : ""}</span>
       </span>
       ${alt && cols ? `<span class="num">${fmtMetric(item, cols.cols[0])}</span><span class="num">${fmtMetric(item, cols.cols[1])}</span>` : `<span class="num">${item.kcal == null ? "-" : Math.round(item.kcal)}<small>kcal</small></span>
       <span class="num">${item.na == null ? "-" : Math.round(item.na).toLocaleString((window.RamenRegion ? window.RamenRegion.numLocale() : "en-US"))}<small>mg</small></span>`}
@@ -1154,6 +1156,7 @@ const CAT_ICON = {
   canned: '<ellipse cx="32" cy="16" rx="18" ry="6"/><path d="M14 16v32c0 3 8 6 18 6s18-3 18-6V16"/><path d="M14 32c0 3 8 6 18 6s18-3 18-6"/>',
   sauce: '<path d="M27 8h10v10l7 9v27H20V27l7-9z"/><path d="M20 38h24"/>',
   alcohol: '<path d="M18 10h28l-2 20c-1 7-6 11-12 11s-11-4-12-11z"/><path d="M32 41v14M22 55h20"/>',
+  dish: '<path d="M6 36h52"/><path d="M10 36c0 10 10 16 22 16s22-6 22-16"/><path d="M22 28c2-6 18-6 20 0"/><path d="M44 10l-8 22M50 12l-10 20"/>',
   other: '<circle cx="32" cy="32" r="20"/><circle cx="32" cy="32" r="11"/><path d="M32 12v-4M32 56v-4"/>',
 };
 // 상세 '출처' 줄: 데이터 기준 국가 · 최종 수정일 · 정보 완성도 (360px 에서 줄바꿈으로 잘리지 않게)
@@ -1532,7 +1535,7 @@ function scoreInner(src, report, sim) {
     if (!r) return `<p class="sub">${t(C.of(src) === "alcohol" ? "종합 점수: 도수(%)와 용량(ml)을 입력하면 계산합니다." : "종합 점수: 영양 정보가 없어 계산할 수 없습니다.")}</p>`;
     return `
     <div class="sc-hd"><span class="sc-k">${t("종합 점수")}</span><b class="sc-v">${r.score}<small>/100</small></b><span class="sc ${r.cls}">${esc(N.gradeLabel(r.grade))}</span></div>
-    <p class="sc-basis">${t(C.LABEL[C.of(src)])} · ${t("1개 총량 기준")}</p>
+    <p class="sc-basis">${t(C.LABEL[C.of(src)])} · ${t(src.dish ? "1인분 기준" : "1개 총량 기준")}</p>
     <div class="sc-gauge"><i style="width:${r.score}%"></i></div>
     <p class="sub">x${report.portion.toFixed(1)}${r.missing ? ` · ${t("일부 값 없음")}` : ""}</p>`;
   }
@@ -2441,7 +2444,7 @@ function basisBlock(it) {
     if (ex) { if (app) ex.app = true; } else opts.push({ g, label, app: !!app });
   };
   const pack = it.pack_g || (it.n100 ? null : it.weight);
-  add(pack, t("총내용량(1봉·1캔) {g}", { g: `${Math.round(pack || 0)}${u}` }));
+  add(pack, it.dish ? t("1인분 {g}", { g: `${Math.round(pack || 0)}${u}` }) : t("총내용량(1봉·1캔) {g}", { g: `${Math.round(pack || 0)}${u}` }));
   add(it.serving_g, t("1회 {g}", { g: `${Math.round(it.serving_g || 0)}${u}` }));
   add(it.weight, t("앱 표시량 {g}", { g: `${Math.round(it.weight || 0)}${u}` }), true);
   if (!opts.length) opts.push({ g: 100, label: t("100{u} 기준", { u }), app: true });
@@ -3372,7 +3375,7 @@ function candCards(list, vision) {
     return `<button type="button" class="cand" data-i="${i}">
       ${im ? `<img class="cd-th" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" src="${esc(im)}" onerror="this.remove()">` : ""}
       <span class="cd-nm"><b>${esc(dn(it).replace(/\s*\((?:[\d.]+g|100g당)\)\s*$/, ""))}</b>
-        <small>${esc(dbrand(it))}${it.weight ? ` · ${Math.round(it.weight)}g` : ""} · ${esc(tv(it.country))}${it.form === "컵라면" ? ` · ${t("컵")}` : ""}${h.learned ? ` · ${t("학습한 글자")}` : ""}${h.photo ? ` · ${t(h.pack ? "포장 사진" : "사진 기억")}` : ""}${vision ? `<br>${it.kcal == null ? "-" : Math.round(it.kcal)} kcal · Na ${it.na == null ? "-" : Math.round(it.na).toLocaleString("en-US")} mg` : ""}</small></span>
+        <small>${kindTag(it)}${it.dish ? `${t("1인분")} ${Math.round(it.weight)}g` : `${esc(dbrand(it))}${it.weight ? ` · ${Math.round(it.weight)}g` : ""}`} · ${esc(tv(it.country))}${it.form === "컵라면" ? ` · ${t("컵")}` : ""}${h.learned ? ` · ${t("학습한 글자")}` : ""}${h.photo ? ` · ${t(h.pack ? "포장 사진" : "사진 기억")}` : ""}${vision ? `<br>${it.kcal == null ? "-" : Math.round(it.kcal)} kcal · Na ${it.na == null ? "-" : Math.round(it.na).toLocaleString("en-US")} mg` : ""}</small></span>
       <span class="cd-pct">${t("일치 {n}%", { n: Math.round(h.score * 100) })}</span>
     </button>`;
   }).join("");

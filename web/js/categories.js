@@ -3,8 +3,9 @@
    새 카테고리를 넣으려면 CATS·LABEL·RULES 에 한 줄씩만 추가한다. 기존 라면 DB 항목은 cat 이 없으면 전부 ramen. */
 (function () {
   // 식품군(자동 추론). can 은 예전 저장분 호환용 옛 이름이다(of() 가 음료/통조림으로 풀어 준다).
-  const CATS = ["ramen", "snack", "bakery", "drink", "dairy", "porridge", "canned", "sauce", "alcohol", "other"];
-  const LABEL = { ramen: "면·라면류", snack: "스낵·과자", bakery: "빵·베이커리", drink: "음료·커피", dairy: "유제품", porridge: "간편식·죽", canned: "통조림·가공육", sauce: "소스·양념", alcohol: "주류", other: "기타 식품" };
+  // dish: 포장 상품이 아닌 흔한 음식(요리) 1인분(data/dishes_kr.json). 자동 분류(classify)로는 붙지 않고 앱이 만든 음식 항목에만 쓴다.
+  const CATS = ["ramen", "snack", "bakery", "drink", "dairy", "porridge", "canned", "sauce", "alcohol", "dish", "other"];
+  const LABEL = { ramen: "면·라면류", snack: "스낵·과자", bakery: "빵·베이커리", drink: "음료·커피", dairy: "유제품", porridge: "간편식·죽", canned: "통조림·가공육", sauce: "소스·양념", alcohol: "주류", dish: "음식(1인분)", other: "기타 식품" };
 
   /* ---------- 1. 자동 분류 ---------- */
   // OFF categories_tags 우선, 그다음 제품명·글자 키워드. ORDER 에서 먼저 맞는 식품군을 쓴다.
@@ -73,6 +74,7 @@
     canned: { title: "통조림·가공육", weights: [["na", 45, 300, 1200], ["fat", 25, 5, 25], ["sat_fat", 20, 2, 8], ["kcal", 10, 150, 400]], drain: { na: 0.7, fat: 0.6, sat_fat: 0.6, kcal: 0.8 }, portions: [["1/2캔", 0.5], ["1캔", 1]], focus: ["na", "fat", "sat_fat"] },   // drain: 기름·국물을 빼면 줄어드는 비율(추정)
     sauce: { title: "소스·양념", weights: [["na", 55, 200, 1500], ["sugar", 30, 2, 15], ["kcal", 15, 30, 200]], portions: [["1/2회", 0.5], ["1회 제공량", "serving"], ["1개", 1]], focus: ["na", "sugar", "kcal"] },
     alcohol: { title: "주류", weights: [["alc", 45, 10, 40], ["kcal", 30, 80, 400], ["sugar", 25, 3, 20]], portions: [["1/2병", 0.5], ["1병", 1]], alcohol: true, focus: ["alc", "kcal", "sugar"] },
+    dish: { title: "음식(1인분)", weights: [["na", 40, 600, 2500], ["kcal", 25, 400, 1000], ["sat_fat", 15, 3, 12], ["sugar", 10, 5, 25]], good: [["pro", 15, 10, 30]], portions: [["1/2인분", 0.5], ["1인분", 1], ["1.5인분", 1.5]], focus: ["na", "kcal", "pro"] },
     other: { title: "일반 식품", weights: [["kcal", 25, 200, 600], ["na", 25, 300, 1200], ["sugar", 20, 5, 25], ["sat_fat", 20, 3, 12], ["fat", 10, 10, 35]], good: [["pro", 8, 4, 20]], portions: [["1/2개", 0.5], ["1개", 1], ["1회 제공량", "serving"]], focus: ["kcal", "na", "sugar", "fat", "pro"] },
   };
   // 상세 화면 강조 카드: 키 → [라벨, 단위, 하루 기준]. 기준은 일반적인 성인 권장·상한(참고용).
@@ -90,6 +92,7 @@
     canned: { forms: [], sorts: [["na", "나트륨순"], ["kcal", "열량순"], ["name", "이름순"], ["score", "점수순"]], low: "저나트륨", sum: ["na", "kcal"], cols: ["kcal", "na"] },
     sauce: { forms: [], sorts: [["na", "나트륨순"], ["sugar", "당류순"], ["name", "이름순"], ["score", "점수순"]], low: "저나트륨", sum: ["na", "sugar"], cols: ["na", "sugar"] },
     alcohol: { forms: [], sorts: [["abv", "도수순"], ["vol", "용량순"], ["name", "이름순"], ["score", "점수순"]], low: "저도수", sum: ["abv", "count"], cols: ["abv", "vol"] },
+    dish: { forms: [], sorts: [["na", "나트륨순"], ["kcal", "열량순"], ["name", "이름순"], ["score", "점수순"]], low: "저나트륨", sum: ["na", "kcal"], cols: ["kcal", "na"] },
     other: { forms: [], sorts: [["kcal", "열량순"], ["na", "나트륨순"], ["name", "이름순"], ["score", "점수순"]], low: "저나트륨", sum: ["kcal", "na"], cols: ["kcal", "na"] },
   };
   function subForm(item) {
