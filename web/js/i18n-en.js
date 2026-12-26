@@ -764,3 +764,7 @@ Object.assign(window.RAMEN_EN, { "국·찌개": "Soups & stews", "밥·김밥": 
   "최근 먹은 음식": "Recently eaten", "포장 없는 음식이면 메뉴에서 고르기": "No package? Pick the dish from the menu", "식약처 음식 자료(추정)": "MFDS dish data (estimate)",
   "식약처 음식 자료 중간값": "Median of MFDS dish data", "1인분 무게는 흔한 양(추정)": "serving size is a typical portion (estimate)",
   "고른 사진은 기억해 두었다가 다음에 비슷한 사진이면 후보로 보여 줍니다.": "The photo you pick is remembered and shown as a candidate for similar photos next time." });
+Object.assign(window.RAMEN_EN, { "이 음식까지 먹으면 오늘 나트륨 {pct}% ({total}/{limit}mg).": "With this dish, today's sodium is {pct}% ({total}/{limit}mg).",
+  "국·찌개는 나트륨이 국물에 많이 있습니다. 건더기 위주로 먹고 국물을 남기면 줄어듭니다.": "In soups and stews most of the sodium is in the broth. Eat the solids and leave some broth.",
+  "반만 먹으면 오늘 {pct}% ({total}/{limit}mg).": "Eating half brings today to {pct}% ({total}/{limit}mg).", "이미 DB에 있는 식품입니다.": "This food is already in the database." });
+

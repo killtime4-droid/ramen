@@ -18,9 +18,9 @@ const STORE = {
   aiUse: "ramen-ai-use",       // { day, count } 이 휴대폰의 하루 AI 호출 수
 };
 // 앱 버전: version.json 과 다르면 묵은 캐시를 버리고 새로 받는다. 배포할 때 version.json·sw.js 와 같이 올린다.
-const APP_VERSION = "2027.03.07-gen77";
+const APP_VERSION = "2027.03.08-gen78";
 // sw.js 의 CACHE 번호와 같게 올린다. 드로어 하단에 v4.0 처럼 보인다.
-const CACHE_NO = 105;
+const CACHE_NO = 106;
 const CFG = window.RAMEN_CONFIG || {};
 // 기기 지역: 첫 실행에서만 감지해 저장하고, 국가별 1일 나트륨 기준을 엔진에 연결한다(사용자가 바꾼 값이 항상 우선).
 const Region = window.RamenRegion || null;
@@ -274,13 +274,22 @@ function waterItems() {
 // 사진에서 못 찾으면 '음식 고르기'에서 한 번에 고르고, 고른 사진은 학습 사진으로 기억한다(다음엔 후보로). 값은 식약처 음식 자료 중간값(1인분 무게는 흔한 양).
 const DISH_GROUPS = [["soup", "국·찌개"], ["rice", "밥·김밥"], ["main", "고기·반찬"], ["noodle", "면 요리"], ["snack", "분식·간식"]];
 const DISH_NOTE = "식약처 음식 자료 중간값 · 1인분 무게는 흔한 양(추정)";
+const DISH_BROTH = new Set(["짬뽕", "물냉면", "잔치국수", "우동", "콩국수"]);   // 국·찌개 칸 말고도 국물이 있는 음식
+// 음식(요리) 조언: 라면용 '면을 줄이고 국물·소스를 남기면' 문장 대신 1인분·국물 기준으로 말한다
+function dishBrief(src, report, limit, today) {
+  const na = report.values.na || 0, total = today + na, pct = Math.round((total / limit) * 100);
+  const out = [{ level: total <= limit ? "ok" : total <= limit * 1.2 ? "warn" : "bad", text: t("이 음식까지 먹으면 오늘 나트륨 {pct}% ({total}/{limit}mg).", { pct, total: Math.round(total).toLocaleString(), limit: limit.toLocaleString() }) }];
+  if (src.dishBroth) out.push({ level: "warn", text: t("국·찌개는 나트륨이 국물에 많이 있습니다. 건더기 위주로 먹고 국물을 남기면 줄어듭니다.") });
+  else if (total > limit) { const half = today + na / 2; out.push({ level: "warn", text: t("반만 먹으면 오늘 {pct}% ({total}/{limit}mg).", { pct: Math.round((half / limit) * 100), total: Math.round(half).toLocaleString(), limit: limit.toLocaleString() }) }); }
+  return out;
+}
 let dishRaw = null, dishMemo = null;
 function dishItems() {
   if (dishMemo) return dishMemo;
   if (!dishRaw || !Array.isArray(dishRaw.items)) return [];
   return (dishMemo = dishRaw.items.map(([n, en, g, group, cnt, kcal, na, carbo, sugar, fat, sat, pro]) => {
     const x = (v) => (v == null ? null : Math.round((v * g) / 10) / 10);
-    return { name: `${n} (1인분)`, name_en: `${en} (1 serving)`, dishName: n, brand: "", country: "한국", cat: "porridge", dish: true, dishGroup: group, dishN: cnt,
+    return { name: `${n} (1인분)`, name_en: `${en} (1 serving)`, dishName: n, brand: "", country: "한국", cat: "porridge", dish: true, dishGroup: group, dishBroth: group === "soup" || DISH_BROTH.has(n), dishN: cnt,
       weight: g, unit: "g", pack_g: g, serving_g: g, kcal: Math.round((kcal * g) / 100), na: Math.round((na * g) / 100), carbo: x(carbo), sugar: x(sugar), fat: x(fat), sat_fat: x(sat), pro: x(pro),
       note: DISH_NOTE, vsrc: "dish" };
   }));
@@ -1363,7 +1372,7 @@ function askRegisterPhoto(name, source, done) {
   wrap.innerHTML = `
     <div class="modal" role="dialog" aria-modal="true" aria-labelledby="pm-title">
       <img class="modal-img" src="${preview}" alt="">
-      <p id="pm-title"><b>${esc(t("이미 DB에 있는 라면입니다."))}</b><br>${esc(t("이 사진을 대표 이미지로 등록할까요?"))}</p>
+      <p id="pm-title"><b>${esc(t(findItem(name) && (findItem(name).cat || "ramen") !== "ramen" ? "이미 DB에 있는 식품입니다." : "이미 DB에 있는 라면입니다."))}</b><br>${esc(t("이 사진을 대표 이미지로 등록할까요?"))}</p>
       <div class="modal-name">${esc(dn(findItem(name) || { name }))}</div>
       <label class="opt-row" style="margin-top:8px"><input type="checkbox" id="pm-never"><span><b>${esc(t("이 제품은 다시 묻지 않기"))}</b></span></label>
       <div class="actions" style="margin-top:10px">
@@ -1621,6 +1630,8 @@ function renderDetail() {
     : noNa
     ? [{ level: "warn", text: t("나트륨 정보 없음 · 포장 영양성분표를 찍어 보완하면 분석됩니다.") }]
       .concat(A.allergyHits(report.allergy, ctx.mine).length ? [{ level: "bad", text: t("알레르기 주의: {list} 포함.", { list: A.allergyHits(report.allergy, ctx.mine).map(tv).join(", ") }) }] : [])
+    : src.dish
+    ? dishBrief(src, report, ctx.ref.na, baseNa).concat(A.allergyHits(report.allergy, ctx.mine).length ? [{ level: "bad", text: t("알레르기 주의: {list} 포함.", { list: A.allergyHits(report.allergy, ctx.mine).map(tv).join(", ") }) }] : [])
     : A.briefDetail(report, Object.assign(ctx, { todayNa: baseNa, todayKcal: baseKcal }));
   const catX = window.RamenCategories && window.RamenCategories.of(src) !== "ramen";   // 과자·죽·캔·주류는 국물 시뮬레이션 대신 카테고리 옵션
   const sim = noNa || catX ? null : A.simulate(report, { ref: ctx.ref, todayNa: baseNa, evo: ctx.evo });
@@ -3141,7 +3152,11 @@ function enName(text) {
     if (n.includes(k) && !add.some((a) => a.k.includes(k))) add.push({ k, ko });
     if (add.length >= 6) break;
   }
-  return add.length ? `${text}\n${add.map((a) => a.ko).join(" ")}` : text;
+  if (!add.length) return text;
+  // 한글 이름으로 바꾼 영문 단어는 원문에서 뺀다: 남겨 두면 '맞지 않은 단어'로 쳐져 'Chapagetti'만 읽혀도 짜파게티가 44%에 그친다
+  const used = (w) => { const c = w.normalize("NFKC").toLowerCase().replace(/[^a-z0-9]/g, ""); return c.length >= 3 && /[a-z]/.test(c) && add.some((a) => a.k.includes(c)); };
+  const rest = String(text).split("\n").map((ln) => ln.split(/\s+/).filter((w) => w && !used(w)).join(" ")).filter(Boolean).join("\n");
+  return `${rest ? `${rest}\n` : ""}${add.map((a) => a.ko).join(" ")}`;
 }
 function aliasList() { let own = []; try { own = window.RamenEvolution ? window.RamenEvolution.aliases() : []; } catch (_) { own = []; } return own.concat(alcoholAliases()); }
 // 앞면 판독을 일찍 멈춰도 될 만큼 확실한가(75%+). 55%짜리 일치에서 멈추면 '새우탕'만 읽고 '큰사발면'을 못 읽은 채 끝난다.

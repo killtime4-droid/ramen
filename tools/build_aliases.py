@@ -134,10 +134,12 @@ cupnoodlesstirfryteriyakichicken nissincupnoodlesgalinhacaipira campfiresmorescu
 cupnoodlesextramysterymeat cupnoodlesteriyakichicken cupnoodlesgalinhacaipira beefflavorcupnoodles cupnoodlebeefflavour cupnoodlecrabflavour
 cupnoodlesbeefflavor cupnoodlescheddar gamingcupnoodle cupnoodlescrab koreansojuzerosugarapricotflavor koreansojuzerosugarkiwiflavor
 gooddaystrawberrysoju gooddaypeachsoju cookiecreamicecreamsandwich chickenbreastcubescharcoalgalbi lemondressingmadewithlemonjuice""".split())
+BRAND_FIX = {norm(k): v for k, v in BRANDS.items()}
 out = []
 for k, c in pairs.items():
     if k in BAD: continue
     best = [v for v, _ in c.most_common(2)]
+    if k in BRAND_FIX: best = [BRAND_FIX[k]]   # 직접 적은 짝은 그것만(둘째 후보 '농심 신라면 소컵'처럼 한 가지 제품으로 쏠리지 않게)
     if len(c) > 4 and c.most_common(1)[0][1] < 3 and k not in {norm(x) for x in BRANDS}: continue   # 같은 영문이 여러 제품에 흩어져 있으면 뜻이 흐리다
     out.append([k, " ".join(dict.fromkeys(best))])
 out.sort(key=lambda x: (-len(x[0]), x[0]))   # 긴 영문부터(앱에서 먼저 맞춘다)
