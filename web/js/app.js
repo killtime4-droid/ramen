@@ -18,9 +18,9 @@ const STORE = {
   aiUse: "ramen-ai-use",       // { day, count } 이 휴대폰의 하루 AI 호출 수
 };
 // 앱 버전: version.json 과 다르면 묵은 캐시를 버리고 새로 받는다. 배포할 때 version.json·sw.js 와 같이 올린다.
-const APP_VERSION = "2027.03.09-gen79";
+const APP_VERSION = "2027.03.10-gen80";
 // sw.js 의 CACHE 번호와 같게 올린다. 드로어 하단에 v4.0 처럼 보인다.
-const CACHE_NO = 107;
+const CACHE_NO = 108;
 const CFG = window.RAMEN_CONFIG || {};
 // 기기 지역: 첫 실행에서만 감지해 저장하고, 국가별 1일 나트륨 기준을 엔진에 연결한다(사용자가 바꾼 값이 항상 우선).
 const Region = window.RamenRegion || null;
@@ -274,6 +274,7 @@ function waterItems() {
 // 사진에서 못 찾으면 '음식 고르기'에서 한 번에 고르고, 고른 사진은 학습 사진으로 기억한다(다음엔 후보로). 값은 식약처 음식 자료 중간값(1인분 무게는 흔한 양).
 const DISH_GROUPS = [["soup", "국·찌개"], ["rice", "밥·김밥"], ["main", "고기·반찬"], ["noodle", "면 요리"], ["snack", "분식·간식"]];
 const DISH_NOTE = "식약처 음식 자료 중간값 · 1인분 무게는 흔한 양(추정)";
+const DISH_NOTE_RECIPE = "흔한 조리법 기준 대략값 · 1인분 무게는 흔한 양(추정)";   // 식약처 자료에 원료(마른 면·떡)만 있는 음식(dishN 0)
 const DISH_BROTH = new Set(["짬뽕", "물냉면", "잔치국수", "우동", "콩국수"]);   // 국·찌개 칸 말고도 국물이 있는 음식
 // 음식(요리) 조언: 라면용 '면을 줄이고 국물·소스를 남기면' 문장 대신 1인분·국물 기준으로 말한다
 function dishBrief(src, report, limit, today) {
@@ -291,7 +292,7 @@ function dishItems() {
     const x = (v) => (v == null ? null : Math.round((v * g) / 10) / 10);
     return { name: `${n} (1인분)`, name_en: `${en} (1 serving)`, dishName: n, brand: "", country: "한국", cat: "porridge", dish: true, dishGroup: group, dishBroth: group === "soup" || DISH_BROTH.has(n), dishN: cnt,
       weight: g, unit: "g", pack_g: g, serving_g: g, kcal: Math.round((kcal * g) / 100), na: Math.round((na * g) / 100), carbo: x(carbo), sugar: x(sugar), fat: x(fat), sat_fat: x(sat), pro: x(pro),
-      note: DISH_NOTE, vsrc: "dish" };
+      note: cnt ? DISH_NOTE : DISH_NOTE_RECIPE, vsrc: "dish" };
   }));
 }
 async function loadDishes() {
@@ -877,7 +878,7 @@ function srcBadge0(item) {
   if (item.source === "mfds") return `<span class="src mfds">${t("식약처 공식 DB")}</span>`;
   if (item.custom) return `<span class="src mine">${t("내 DB")}</span>`;
   if (item.water) return `<span class="src manual">${t("먹는샘물 표시 기준")}</span>`;
-  if (item.dish) return `<span class="src manual">${t("식약처 음식 자료(추정)")}</span>`;
+  if (item.dish) return `<span class="src manual">${t(item.dishN ? "식약처 음식 자료(추정)" : "흔한 조리법 대략값(추정)")}</span>`;
   if (item.alc) return `<span class="src ${item.alcSrc === "off" ? "off" : "manual"}">${t(item.alcSrc === "off" ? "오픈푸드DB 주류" : item.alcSrc === "est" ? "주류 도수 추정" : "주류 라벨 기준")}</span>`;   // 생수는 실측이 아니라 표시 기준(열량·당·지방 0)으로 넣은 값
   return `<span class="src manual">${t("수동검증")}</span>`;
 }
@@ -3377,19 +3378,20 @@ function candCards(list, vision) {
   }).join("");
 }
 // 음식별 대표 색(앞쪽일수록 많이 보이는 색): 사진 가운데의 색 분포와 견주어 '사진과 비슷한 음식'을 먼저 추린다(자동 확정 아님, 고를 후보만)
-// 색 6가지: r 빨강·주황 국물/양념 · y 노랑(계란·카레·튀김옷) · b 갈색(구이·간장·된장) · d 검정·아주 어두움(짜장·김·족발) · w 흰색·뽀얀 국물·밥 · g 초록(나물·채소)
+// 색 7가지: r 빨강·주황 국물/양념 · y 노랑(계란·카레) · t 밝은 황갈색(튀김옷·노릇한 겉면) · b 진한 갈색(구이·간장·된장·조림) · d 검정·아주 어두움(짜장·김·족발) · w 흰색·뽀얀 국물·밥 · g 초록(나물·채소)
 const DISH_COLOR = {
   김치찌개: "r", 된장찌개: "bg", 순두부찌개: "rw", 부대찌개: "rb", 미역국: "db", 육개장: "r", 갈비탕: "wb", 설렁탕: "w", 삼계탕: "wy", 감자탕: "rb",
   콩나물국밥: "wy", 순대국: "wb", 곰탕: "w", 북엇국: "wy",
-  비빔밥: "wgry", 김치볶음밥: "ry", 볶음밥: "yb", 제육덮밥: "rw", 카레라이스: "yb", 오므라이스: "yr", 김밥: "dgw", 참치김밥: "dwg", 유부초밥: "by", 주먹밥: "wd",
+  떡국: "wy", 돈부리: "yt", 돈까스: "ty", 냉면: "bw", 칼국수: "wy", 쫄면: "ry", 스파게티: "ry",
+  비빔밥: "wgry", 김치볶음밥: "ry", 볶음밥: "yb", 제육덮밥: "rw", 카레라이스: "yb", 오므라이스: "yr", 김밥: "dgw", 참치김밥: "dwg", 유부초밥: "tb", 주먹밥: "wd",
   불고기덮밥: "bw", 쌀밥: "w",
   제육볶음: "r", 불고기: "bd", 닭갈비: "r", 삼겹살: "bw", 갈비찜: "bd", 닭볶음탕: "rb", 오징어볶음: "r", 잡채: "bdg", 계란말이: "y", 계란찜: "y",
   고등어구이: "bd", 떡갈비: "bd", 족발: "db", 보쌈: "wb",
   짜장면: "d", 짬뽕: "r", 물냉면: "bw", 비빔냉면: "rb", 잔치국수: "wy", 비빔국수: "r", 우동: "wb", 라볶이: "r", 콩국수: "w",
-  떡볶이: "r", 순대: "d", 만두: "w", 군만두: "by", 어묵: "by", 후라이드치킨: "by", 양념치킨: "rb", 피자: "yr", 햄버거: "bg", 토스트: "yb",
-  샌드위치: "wgy", 핫도그: "by", 호떡: "b", 김치전: "ry", 파전: "yg", 튀김: "yb", 닭강정: "rb", 탕수육: "by",
+  떡볶이: "rw", 순대: "d", 만두: "w", 군만두: "ty", 어묵: "tb", 후라이드치킨: "ty", 양념치킨: "rt", 피자: "yr", 햄버거: "bg", 토스트: "ty",
+  샌드위치: "wgy", 핫도그: "ty", 호떡: "tb", 김치전: "rt", 파전: "tyg", 튀김: "ty", 닭강정: "rt", 탕수육: "ty",
 };
-const DISH_FAM = "rybdwg";
+const DISH_FAM = "rytbdwg";
 // 사진 가운데 60%를 32칸으로 줄여 각 점을 6가지 색으로 나눈다(채도 낮은 회색·그릇 테두리는 빼고). 한 사진에 한 번만 센다.
 function plateColors(img) {
   if (!img) return null;
@@ -3400,7 +3402,7 @@ function plateColors(img) {
     const N = 32, cv = document.createElement("canvas"); cv.width = N; cv.height = N;
     const x = cv.getContext("2d", { willReadFrequently: true });
     x.drawImage(img, W * 0.2, H * 0.2, W * 0.6, H * 0.6, 0, 0, N, N);
-    const px = x.getImageData(0, 0, N, N).data, cnt = { r: 0, y: 0, b: 0, d: 0, w: 0, g: 0 };
+    const px = x.getImageData(0, 0, N, N).data, cnt = { r: 0, y: 0, t: 0, b: 0, d: 0, w: 0, g: 0 };
     let total = 0;
     for (let i = 0; i < px.length; i += 4) {
       const R = px[i] / 255, G = px[i + 1] / 255, B = px[i + 2] / 255, mx = Math.max(R, G, B), mn = Math.min(R, G, B), v = mx, sat = mx ? (mx - mn) / mx : 0;
@@ -3408,12 +3410,13 @@ function plateColors(img) {
       if (mx !== mn) h = mx === R ? (60 * ((G - B) / (mx - mn)) + 360) % 360 : mx === G ? 60 * ((B - R) / (mx - mn)) + 120 : 60 * ((R - G) / (mx - mn)) + 240;
       let f = "";
       if (v < 0.2) f = "d";
-      else if (sat < 0.14 && v > 0.72) f = "w";
+      else if ((sat < 0.14 && v > 0.72) || (sat < 0.26 && v > 0.82)) f = "w";   // 아주 밝은 크림색(밥·떡·뽀얀 국물)도 흰색
       else if (sat < 0.18) f = v < 0.35 ? "d" : "";              // 회색(그릇·식탁)은 세지 않는다
       else if (h < 18 || h >= 335) f = v < 0.32 ? "d" : sat > 0.5 ? "r" : "b";
       else if (h < 40) f = v < 0.32 ? "d" : h < 26 && sat > 0.7 && v > 0.7 ? "r" : "b";   // 주황빛 양념은 빨강, 황갈색 튀김·구이는 갈색
       else if (h < 68) f = v > 0.55 && sat > 0.35 ? "y" : "b";
       else if (h < 170) f = "g";
+      if (f === "b" && v > 0.62 && sat >= 0.3 && sat < 0.8) f = "t";   // 밝은 갈색 = 노릇한 튀김옷·부침
       if (f) { cnt[f] += 1; total += 1; }
     }
     if (total < N * N * 0.15) return (img.__plate = null);
@@ -3425,7 +3428,7 @@ function plateColors(img) {
 function dishColorSim(name, pc) {
   const code = DISH_COLOR[name];
   if (!code || !pc) return 0;
-  const w = { r: 0, y: 0, b: 0, d: 0, w: 0, g: 0 };
+  const w = { r: 0, y: 0, t: 0, b: 0, d: 0, w: 0, g: 0 };
   [...code].forEach((c, i) => { w[c] = [1, 0.6, 0.35][i] || 0.2; });
   let ab = 0, aa = 0, bb = 0;
   for (const k of DISH_FAM) { ab += w[k] * pc[k]; aa += w[k] * w[k]; bb += pc[k] * pc[k]; }

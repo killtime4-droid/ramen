@@ -55,6 +55,13 @@ EN = {"김치찌개": "Kimchi stew", "된장찌개": "Soybean paste stew", "순�
       "튀김": "Fritters", "닭강정": "Sweet crispy chicken", "탕수육": "Sweet and sour pork"}
 # 같은 이름이라도 마른 면·분말·소스 원료(100g당 열량·나트륨이 조리한 음식보다 훨씬 큼)는 뺀다
 MAX_KCAL = {"soup": 160, "noodle": 200, "rice": 260, "main": 350, "snack": 400}
+# 식약처 자료에 조리한 음식이 없고 원료(마른 면·떡국떡·소스)만 있는 음식: 흔한 조리법 1인분을 100g당으로 환산한 대략값.
+# n=0 으로 저장 → 앱에서 '흔한 조리법 기준 대략값'이라고 알린다. "=이름"은 그 음식 값을 그대로 쓴다.
+FALLBACK = {   # kcal, 나트륨, 탄수, 당, 지방, 포화, 단백 (100g당)
+    "떡국": [85, 260, 14, 0.5, 1.8, 0.6, 3.5], "돈부리": [155, 330, 22, 4, 4.5, 1.5, 6.5], "돈까스": [270, 420, 22, 3, 15, 4, 12],
+    "칼국수": [75, 370, 13, 0.8, 1, 0.3, 3], "쫄면": [125, 330, 24, 6, 2, 0.4, 3.5], "스파게티": [150, 280, 22, 3.5, 4.5, 1.5, 5],
+    "냉면": "=물냉면",
+}
 KEYS = ["kcal", "sodium_mg", "carbs_g", "sugars_g", "fat_g", "sat_fat_g", "protein_g"]
 
 
@@ -82,11 +89,16 @@ def main():
                 for w, n in want.items():
                     if k.endswith(w) and len(k) - len(w) <= 3:
                         loose[n].append(r)
-    out = []
+    out, later = [], []
     for n, g, grp in DISHES:
         rs = rows[n] if len(rows[n]) >= 3 else rows[n] + loose[n]
         rs = [r for r in rs if r[col["kcal"]] <= MAX_KCAL[grp]]
         if len(rs) < 3:
+            fb = FALLBACK.get(n)
+            if isinstance(fb, str):
+                later.append((n, g, grp, fb[1:]))
+            elif fb:
+                out.append([n, EN.get(n, n), g, grp, 0] + list(fb))
             continue
         vals = []
         for k in KEYS:
@@ -95,6 +107,10 @@ def main():
         if vals[0] is None or vals[1] is None:
             continue
         out.append([n, EN.get(n, n), g, grp, len(rs)] + vals)
+    for n, g, grp, same in later:   # 다른 음식 값을 그대로 쓰는 것(냉면 = 물냉면)은 모두 만든 뒤에
+        src = next((o for o in out if o[0] == same), None)
+        if src:
+            out.insert(next(i for i, o in enumerate(out) if o[0] == same), [n, EN.get(n, n), g, grp, src[4]] + src[5:])
     with open(OUT, "w", encoding="utf-8", newline="\n") as fh:
         fh.write(json.dumps({"v": 1, "keys": ["name", "name_en", "serving_g", "group", "n"] + KEYS, "items": out}, ensure_ascii=False, separators=(",", ":")))
     miss = [n for n, _, _ in DISHES if n not in {o[0] for o in out}]
