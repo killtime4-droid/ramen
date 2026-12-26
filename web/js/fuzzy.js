@@ -113,6 +113,15 @@
     }
     return false;
   }
+  // 굵은 글씨는 모음·받침이 뭉개져도 첫소리는 남는다('불닭볶음면' → '브드뽀으며': ㅂㄷㅂㅇㅁ). 된소리는 예사소리로 본다(ㅃ→ㅂ). 네 글자+ 이름, 브랜드가 읽혔을 때만.
+  const TENSE = { 1: 0, 4: 3, 8: 7, 10: 9, 13: 12 };
+  const choSkel = (s) => s.replace(/[가-힣]/g, (c) => { const k = Math.floor((c.charCodeAt(0) - 0xac00) / 588); return String.fromCharCode(0x1100 + (TENSE[k] == null ? k : TENSE[k])); });
+  let skText = null, skVal = "";
+  function choNear(text, tok) {
+    if (tok.length < 4 || hangulCount(tok) !== tok.length) return false;
+    if (text !== skText) { skText = text; skVal = (text.match(/[가-힣]{4,}/g) || []).map(choSkel).join("|"); }
+    return skVal.includes(choSkel(tok));
+  }
   function finalLoose(text, tok) {
     if (hangulCount(tok) < 3) return twoLoose(text, tok);
     const nt = noFinal(tok);
@@ -278,6 +287,7 @@
         // 브랜드가 든 이름 조각('오뚜기밥')이 브랜드만 읽혀서('오뚜기') 비슷하게 맞은 것은 인정하지 않는다: 나머지('밥')도 글자에 있어야 한다
         if (q > 0 && d > 0 && brandN.length >= 2 && t.tok !== brandN && t.tok.includes(brandN) && !text.includes(t.tok.split(brandN).join("")) && !oneSlip(text, t.tok.split(brandN).join(""))) q = 0;
         if (!q && bh === 1 && !t.generic && jamoNear(text, t.tok)) { q = 0.6; d = 1; }
+        if (!q && bh === 1 && !t.generic && choNear(text, t.tok)) { q = 0.55; d = 2; }
         // 글자에 읽힌 다른 브랜드로 시작하는 이름 조각('양반김'·'오뚜기진짜장')도 같다: 브랜드 뒤 글자('김'·'진짜장')가 글자에 없으면 비슷하게 맞은 것으로 치지 않는다('양반 전복' ≠ 양반김)
         if (q > 0 && d > 0) for (const k of brandsInText) if (k.length >= 2 && t.tok !== k && t.tok.startsWith(k)) { const rest = t.tok.slice(k.length); if (!text.includes(rest) && !oneSlip(text, rest)) q = 0; break; }
         // 정확히 맞았어도 더 긴 낱말의 일부일 뿐이고, 남는 글자(2자+)를 이 제품의 다른 단어·브랜드로 설명할 수 없으면 덜 믿는다
@@ -363,6 +373,14 @@
     return [top, ...res.filter((h) => h.name !== top.name)].slice(0, (opts && opts.limit) || 6);
   }
   let brandFor = null, brandLen = -1, brandAll = new Set();
+  let goodsSig = "", goodsOk = new WeakSet();
+  const sigOf = (items) => { let n = 0, len = 0, a = "", z = ""; for (const it of items) { if (it.dish) continue; n += 1; len += String(it.name).length; if (!a) a = it.name; z = it.name; } return `${n}|${len}|${a}|${z}`; };
+  function sameGoods(items) {
+    if (goodsOk.has(items)) return true;
+    if (!goodsSig || sigOf(items) !== goodsSig) return false;
+    goodsOk.add(items);   // 요리만 다르다: 브랜드 목록·첫 낱말 표는 그대로 쓴다(요리는 브랜드가 없다)
+    return true;
+  }
   // 이름 첫 낱말 → 그 낱말로 시작하는 제품의 회사 수: '우유'·'김밥'처럼 여러 회사가 쓰는 낱말은 그 낱말만 읽혀도 어느 제품인지 모른다
   let firstBrands = new Map();
   let soloRun = "";   // 글자 속 두 글자+ 한글 낱말이 (브랜드 말고) 모두 같은 낱말이면 그 낱말('[에 햇반 1208 햇반 …' → '햇반')
@@ -385,8 +403,9 @@
     const rawS = String(rawText || "");
     const wantForm = /용기|컵|사발|cup|bowl/i.test(rawS) ? "컵라면" : /봉지/.test(rawS) ? "봉지라면" : "";
     // (속도) 브랜드 목록은 DB가 바뀔 때만 다시 만든다
-    if (brandFor !== items || brandLen !== items.length) {
-      brandFor = items; brandLen = items.length; brandAll = new Set(); cleanBrands = new Set(); brandKeysMemo.clear(); cache.clear(); nameNorms.clear();
+    // (속도) 전체 목록과 '포장 푸드만' 목록(요리 74개만 빠짐)을 번갈아 찾을 때 다시 만들지 않는다: 요리를 뺀 제품이 같으면 같은 목록으로 본다
+    if ((brandFor !== items || brandLen !== items.length) && !sameGoods(items)) {
+      brandFor = items; brandLen = items.length; brandAll = new Set(); goodsSig = sigOf(items); goodsOk = new WeakSet([items]); cleanBrands = new Set(); brandKeysMemo.clear(); cache.clear(); nameNorms.clear();
       for (const it of items) { const b = nb(it.brand); if (b.length >= 2 && !PLANT.test(b)) cleanBrands.add(b); }
       for (const it of items) for (const k of brandKeys(it.brand)) brandAll.add(k);
       firstBrands = new Map();
