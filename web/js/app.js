@@ -18,9 +18,9 @@ const STORE = {
   aiUse: "ramen-ai-use",       // { day, count } 이 휴대폰의 하루 AI 호출 수
 };
 // 앱 버전: version.json 과 다르면 묵은 캐시를 버리고 새로 받는다. 배포할 때 version.json·sw.js 와 같이 올린다.
-const APP_VERSION = "2027.02.24-gen66";
+const APP_VERSION = "2027.02.25-gen67";
 // sw.js 의 CACHE 번호와 같게 올린다. 드로어 하단에 v4.0 처럼 보인다.
-const CACHE_NO = 94;
+const CACHE_NO = 95;
 const CFG = window.RAMEN_CONFIG || {};
 // 기기 지역: 첫 실행에서만 감지해 저장하고, 국가별 1일 나트륨 기준을 엔진에 연결한다(사용자가 바꾼 값이 항상 우선).
 const Region = window.RamenRegion || null;
@@ -278,8 +278,8 @@ const ALC_EST_VOL = "용량은 흔한 크기(추정)입니다. 라벨과 다르�
 function alcoholItems() {
   if (alcMemo) return alcMemo;
   if (!alcRaw || !Array.isArray(alcRaw.items)) return [];
-  return (alcMemo = alcRaw.items.concat(alcMore || []).map(([name, brand, country, abv, vol, kcal, kind, src, barcode, note]) => ({
-    name, brand, country, cat: "alcohol", alc: true, alcSrc: src, abv, vol, weight: vol, unit: "ml", pack_g: vol, serving_g: vol, barcode: barcode || "",
+  return (alcMemo = alcRaw.items.concat(alcMore || []).map(([name, brand, country, abv, vol, kcal, kind, src, barcode, note, alias]) => ({
+    name, brand, country, cat: "alcohol", alc: true, alcSrc: src, alcAlias: alias || "", abv, vol, weight: vol, unit: "ml", pack_g: vol, serving_g: vol, barcode: barcode || "",
     kcal, na: Math.round(((ALC_NA[kind] || 0) * vol) / 100), sugar: null, carbo: null, fat: null, sat_fat: null, pro: null, vsrc: "alcohol",
     alcNote: src === "est" ? (!note || /추정: 도수/.test(note) ? ALC_EST : ALC_EST_VOL) : src === "kr" ? (note && /기사|표기/.test(note) ? "도수는 최근 기사·판매 표기 기준입니다. 라벨과 다르면 위 도수·용량을 고쳐 주세요." : "도수는 라벨 대표값입니다. 라벨과 다르면 위 도수·용량을 고쳐 주세요.") : "오픈푸드DB에 등록된 도수·용량입니다.",
     alcKcalNote: src === "kr" ? "총 열량은 알코올 열량에 탄수화물 열량(종류별 대략값)을 더한 추정값입니다." : "",
@@ -379,7 +379,11 @@ function rebuildItems() {
   const present = new Set(state.items.map((item) => item.country));
   // 국가 드롭다운: 주요 세계 국가를 항상 보여 주고(데이터가 없으면 선택 즉시 자동 수급), 그 밖에 내장 DB에만 있는 나라는 뒤에 붙인다.
   const MAIN = window.RamenWorld ? window.RamenWorld.COUNTRIES : ["한국", "일본", "미국", "베트남", "태국", "중국", "프랑스", "독일", "영국"];
-  state.countries = [...MAIN, ...order.filter((country) => present.has(country) && !MAIN.includes(country))];
+  const listed = [...MAIN, ...order.filter((country) => present.has(country) && !MAIN.includes(country))];
+  // 그 밖에 주류 목록 등에만 있는 나라(스위스·폴란드 등)도 제품이 많은 순으로 뒤에 붙인다
+  const extra = new Map();
+  for (const item of state.items) if (item.country && !listed.includes(item.country) && item.country !== "전체") extra.set(item.country, (extra.get(item.country) || 0) + 1);
+  state.countries = [...listed, ...[...extra].filter(([, n]) => n >= 5).sort((a, b) => b[1] - a[1]).map(([c]) => c)];
   if (state.cat !== "all" && window.RamenCategories && !window.RamenCategories.present(state.items).some(([c]) => c === state.cat)) { state.cat = "all"; state.sub = "전체"; }   // 사라진 식품군 칩에 머물지 않게
 }
 
@@ -3033,7 +3037,23 @@ function ocrExtraLang(code) {
   } catch (_) { return ""; }
 }
 function regionIsKr() { try { return Region && Region.current().code === "KR" ? true : undefined; } catch (_) { return undefined; } }
-function aliasList() { try { return window.RamenEvolution ? window.RamenEvolution.aliases() : []; } catch (_) { return []; } }
+// 사진 글자 별칭: 사용자가 가르친 것 + 술 라벨의 영문·로마자 이름(Chamisul Fresh → 참이슬 후레쉬). 모두 기기 안에서만 비교한다(API 아님).
+let alcAliasMemo = null, alcAliasFor = null;
+function alcoholAliases() {
+  const list = alcoholItems();
+  if (alcAliasFor === list) return alcAliasMemo;
+  const seen = new Set(), out = [];
+  for (const it of list) {
+    if (!it.alcAlias) continue;
+    const base = it.name.replace(/\s*\(\d+ml\)$/, "");
+    if (seen.has(base)) continue;   // 같은 술의 여러 용량 중 첫 번째(작은 병)로 연결, 용량은 상세에서 고친다
+    seen.add(base);
+    for (const k of it.alcAlias.split("|")) if (k.trim().length >= 3) out.push({ k: k.trim(), to: it.name });
+  }
+  alcAliasFor = list; alcAliasMemo = out;
+  return out;
+}
+function aliasList() { let own = []; try { own = window.RamenEvolution ? window.RamenEvolution.aliases() : []; } catch (_) { own = []; } return own.concat(alcoholAliases()); }
 // 앞면 판독을 일찍 멈춰도 될 만큼 확실한가(75%+). 55%짜리 일치에서 멈추면 '새우탕'만 읽고 '큰사발면'을 못 읽은 채 끝난다.
 /* 사진 글자 → 식약처 전체 자료(약 30만)에서도 후보 찾기: 기본 5만 건에서 또렷한 일치(85%+)가 없을 때만.
    이름 색인으로 후보를 좁혀(packs.fullPool) 상위 10개만 받아 같은 점수로 견주고, 후보에 든 제품은 기기에 저장한다(고르면 바로 열리게). */

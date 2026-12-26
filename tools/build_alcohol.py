@@ -55,18 +55,18 @@ ABV_RANGE = {"맥주": (2, 15), "와인": (5, 22), "사케": (8, 22), "소주": 
 KCAL100 = {"맥주": (15, 110), "와인": (40, 180), "사케": (60, 160), "소주": (60, 330), "막걸리": (25, 110), "위스키·증류주": (140, 400), "과실주·리큐르": (20, 380), "사이다·기타": (20, 120), "청주·약주": (60, 160)}
 
 items, names = [], set()
-def add(name, brand, country, abv, vol, kcal, kind, src, barcode="", note=""):
+def add(name, brand, country, abv, vol, kcal, kind, src, barcode="", note="", alias=""):
     nm = f"{name} ({int(round(vol))}ml)"
     if nm in names: return
     names.add(nm)
-    items.append([nm, brand, country, abv, int(round(vol)), kcal, KIND[kind][0], src, barcode, note])
+    items.append([nm, brand, country, abv, int(round(vol)), kcal, KIND[kind][0], src, barcode, note] + ([alias] if alias else []))
 
 # ① 국내 주요 술(손으로 정리, 라벨 대표값)
 with open(KR_CSV, encoding="utf-8") as h:
     for r in csv.DictReader(h):
         k = r["종류"]; abv = float(r["도수"])
         for v in r["용량ml"].split("/"):
-            add(r["제품명"], r["제조사"], "한국", abv, float(v), kcal_of(abv, float(v), KIND[k][1]), k, "kr", "", r["근거"])
+            add(r["제품명"], r["제조사"], "한국", abv, float(v), kcal_of(abv, float(v), KIND[k][1]), k, "kr", "", r["근거"], (r.get("별칭") or "").strip())
 # 오픈푸드DB에서 이름·용량이 확실히 맞는 국내 제품 바코드(수출용·묶음 상자 바코드는 넣지 않는다)
 BARCODE = {"테라 (355ml)": "8801119740038", "하이트 엑스트라 콜드 (355ml)": "8801119854407", "안동소주 (400ml)": "8809317431024", "자몽에이슬 (360ml)": "8801048921010"}
 for it in items:
@@ -191,7 +191,7 @@ for real, korea, sc, name, brand, country, abv, vol, kcal, k, code, est, vest in
         if code: seen_bc.add(code)
         n_off += 1
 
-FIELDS = ["name", "brand", "country", "abv", "vol", "kcal", "kind", "src", "barcode", "note"]
+FIELDS = ["name", "brand", "country", "abv", "vol", "kcal", "kind", "src", "barcode", "note", "alias"]   # alias: 사진 글자(영문·로마자)로 찾는 별칭, '|'로 구분
 OUT.write_text(json.dumps({"v": 2, "fields": FIELDS, "items": items}, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
 MORE.write_text(json.dumps({"v": 2, "fields": FIELDS, "items": more}, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
 print(f"국내 주요 {n_kr} · 한국 바코드 술 {n_kr_off}(+추정 {n_kr_est}) · 오픈푸드DB 도수 있음 {n_off} · 기본 합계 {len(items)} ({OUT.stat().st_size // 1024}KB)"
