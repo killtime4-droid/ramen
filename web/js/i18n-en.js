@@ -727,3 +727,24 @@ Object.assign(window.RAMEN_EN, { "사진이 너무 작습니다({w}×{h}). 글�
 Object.assign(window.RAMEN_EN, { "틀린 사진 기억을 지웠습니다.": "Removed the wrong photo memory." });
 Object.assign(window.RAMEN_EN, { "큰 글씨 색 덩어리": "Large text (color clusters)", "큰 글씨 색 덩어리 7": "Large text (7 color clusters)", "큰 글씨 기울기 보정": "Large text (deskewed)" });
 Object.assign(window.RAMEN_EN, { "먹는샘물": "Bottled water", "열량·당류·지방 0": "0 kcal · 0 sugar · 0 fat", "나트륨은 L당 수 mg(표시 기준상 0)": "sodium a few mg per L (shown as 0 by labeling rules)", "무기물 함량은 라벨 참고": "see the label for mineral content", "먹는샘물 표시 기준": "Bottled-water label rule", "식약처 전체 자료 후보": "MFDS full-data candidates", "오픈푸드DB 이름으로 찾은 후보": "Candidates from the Open Food Facts name" });
+Object.assign(window.RAMEN_EN, { "오늘 목표": "Today's goals", "목표 설정": "Set goals", "목표 저장": "Save goals", "내 기준으로 자동 계산": "Calculate from my profile", "목표 체중": "Goal weight",
+  "{n}{u} 남음": "{n}{u} left", "{n}{u} 초과": "{n}{u} over", "{n}건은 값 없음": "{n} without data",
+  "내 기준 권장 열량을 탄수화물 55% · 단백질 20% · 지방 25%로 나눈 값입니다.": "Your recommended calories split into 55% carbs · 20% protein · 25% fat.", "직접 정한 목표입니다.": "Goals you set yourself.",
+  "체중": "Weight", "오늘 체중 (kg)": "Today's weight (kg)", "체중 기록": "Log", "체중 수정": "Update", "체중 변화 그래프": "Weight trend chart",
+  "목표 체중에 도달했어요": "You reached your goal weight", "목표까지 {n} kg": "{n} kg to goal",
+  "두 번 이상 기록하면 그래프가 보입니다.": "Log at least twice to see the chart.", "체중을 기록하면 변화가 그래프로 보입니다.": "Log your weight to see the trend.",
+  "체중은 20~300kg 사이로 입력해 주세요.": "Enter a weight between 20 and 300 kg.", "목표 값을 숫자로 입력해 주세요.": "Enter the goals as numbers.",
+  "목표를 저장했습니다.": "Goals saved.", "체중을 기록했습니다.": "Weight logged.", "이 체중 기록을 지울까요?": "Delete this weight entry?" });
+Object.assign(window.RAMEN_EN, { "QR 코드": "QR code", "제품 홈페이지 주소입니다. 영양정보는 포장 글자나 바코드로 찾습니다.": "This is the product's website. Nutrition is found from the package text or barcode.", "QR 안에 든 글입니다.": "Text inside the QR code.", "열기": "Open",
+  "바코드·QR을 가운데 띠에 맞추세요": "Line up the barcode or QR in the middle band",
+  "잘 찍는 법": "How to take a good photo", "정확도가 올라갑니다": "for better accuracy",
+  "제품 이름": "Product name", "앞면 이름이 화면 가운데에 크게 오게 찍기": "Fill the center of the frame with the name on the front",
+  "영양정보 표": "Nutrition table", "표 전체가 들어오고 숫자가 읽힐 만큼 가까이": "Get the whole table in, close enough to read the numbers",
+  "바코드 · QR": "Barcode · QR", "가로로 놓고 한 뼘 거리에서 화면 가운데에": "Hold it level, about a hand's width away, in the center",
+  "빛과 흔들림": "Light and shake", "반사·그림자를 피하고, 잠깐 멈춘 뒤 찍기": "Avoid glare and shadows, and hold still before shooting",
+  "사진 품질": "Photo quality",
+  "사진이 어둡습니다. 밝은 곳에서 다시 찍으면 더 정확합니다.": "The photo is dark. Retaking it in better light improves accuracy.",
+  "사진이 너무 밝습니다. 빛을 조금 피해서 찍으면 더 정확합니다.": "The photo is too bright. Moving out of direct light improves accuracy.",
+  "빛 반사가 있습니다. 비스듬히 기울여 반사를 피하면 더 정확합니다.": "There is glare. Tilting the package to avoid it improves accuracy.",
+  "사진이 흐리거나 흔들렸습니다. 잠깐 멈추고 초점이 맞은 뒤 찍으면 더 정확합니다.": "The photo is blurry. Hold still until it focuses for better accuracy.",
+  "성공 (QR)": "Success (QR)" });

@@ -18,9 +18,9 @@ const STORE = {
   aiUse: "ramen-ai-use",       // { day, count } 이 휴대폰의 하루 AI 호출 수
 };
 // 앱 버전: version.json 과 다르면 묵은 캐시를 버리고 새로 받는다. 배포할 때 version.json·sw.js 와 같이 올린다.
-const APP_VERSION = "2027.02.20-gen62";
+const APP_VERSION = "2027.02.21-gen63";
 // sw.js 의 CACHE 번호와 같게 올린다. 드로어 하단에 v4.0 처럼 보인다.
-const CACHE_NO = 90;
+const CACHE_NO = 91;
 const CFG = window.RAMEN_CONFIG || {};
 // 기기 지역: 첫 실행에서만 감지해 저장하고, 국가별 1일 나트륨 기준을 엔진에 연결한다(사용자가 바꾼 값이 항상 우선).
 const Region = window.RamenRegion || null;
@@ -1723,6 +1723,7 @@ function saveAnalyzedMeal(report, meal) {
     kcal: v.kcal == null ? 0 : v.kcal,   // 하루 합계용 숫자. 모르는 값이었다는 사실은 unk 에 남겨 화면에서 '정보 없음'으로 보인다
     na: v.na == null ? 0 : v.na,
   };
+  for (const k of ["carbo", "pro", "fat"]) if (v[k] != null) entry[k] = v[k];   // 목표 카드(탄·단·지)용 숫자. 모르면 칸을 두지 않는다
   const unk = ["kcal", "na"].filter((k) => v[k] == null);
   if (unk.length) entry.unk = unk;
   list.push(entry);
@@ -1814,6 +1815,7 @@ function renderDiary() {
         <div><div class="k">${t("끼니")}</div><div class="v">${done.length}<small class="sub">/${shown.length}</small></div></div>
       </div>
       <div class="bar" style="margin:0 0 10px"><i class="${naPct > 100 ? "over" : naPct > 80 ? "hot" : ""}" style="width:${Math.min(100, naPct)}%"></i></div>
+      ${window.RamenGoals ? window.RamenGoals.cards(ref, done) : ""}
       ${A.render(brief, t("오늘 요약"))}
       ${window.RamenAcc ? window.RamenAcc.bar([["report", true], ["d-trend", true], ["d-type", false], ["d-time", false]]) : ""}
       ${window.RamenGenesis ? window.RamenGenesis.reportCard() : ""}
@@ -1865,6 +1867,7 @@ function renderDiary() {
     ${body}`;
   C.bindReport();
   bindQuick();
+  if (window.RamenGoals) window.RamenGoals.bindCards(renderDiary, ref);   // 목표·체중 카드
   if ($("recent")) $("recent").onclick = (event) => { const chip = event.target.closest("[data-recent]"); if (chip) addRecent(Number(chip.dataset.recent)); };
   $("diary-tabs").onclick = (event) => {
     const button = event.target.closest("button");
@@ -2025,6 +2028,7 @@ async function startCamera() {
   state.crop = null;
   state.photoFor = null;
   state.scan = null;
+  state.qr = null;
   try {
     cam.stream = await navigator.mediaDevices.getUserMedia({
       video: { facingMode: { ideal: "environment" }, width: { ideal: 1920 }, height: { ideal: 1080 } },
@@ -2079,6 +2083,16 @@ function scanFrame() {
         diagLog(`${t("스캔")}: ${t(info.reason)} · ${Math.round(info.ms || 0)}ms`);
       } else paintDiag();
       if (code && info.used !== "원본") diagLog(`${t("전처리")}: ${window.RamenEnhance.summary(info.passes)}`);
+    }
+    if (!code && cam.tick % 3 === 0 && !cam.qrBusy && window.RamenQR) {
+      // QR: 바코드 번호가 든 QR 이면 바코드처럼 찾고, 주소 QR 은 카드만 보여 주고 계속 스캔한다
+      cam.qrBusy = true;
+      window.RamenQR.read(video, 960).then((raw) => {
+        const p = raw ? window.RamenQR.parse(raw) : null;
+        if (!p || !cam.stream) return;
+        if (p.gtin) { stopCamera(); handleBarcode(p.gtin, null); return; }
+        if (!state.qr || state.qr.raw !== p.raw) { state.qr = p; paintQr(); diagLog(`QR: ${p.raw.slice(0, 80)}`); }
+      }).catch(() => {}).finally(() => { cam.qrBusy = false; });
     }
     if (code) {
       // 카메라를 끄기 전에 지금 화면을 한 장 잡아 둔다(이미 DB에 있는 제품이면 대표 사진 후보로 쓴다).
@@ -2146,6 +2160,71 @@ function resolveLocalBarcode(code) {
   const P = window.RamenPacks;
   return { item: hit, from: hit.mfds && !hit.custom ? "식약처 공식 DB" : hit.pack ? `foods_${(P && P.FILE[hit.country]) || "xx"}.json` : hit.fetched ? "실시간 Open Food Facts (저장본)" : "로컬 DB" };
 }
+/* ---------- QR · 촬영 안내 ---------- */
+// 바코드(EAN)를 못 읽었을 때 QR 을 본다. 바코드 번호(GTIN)가 든 QR 이면 그 번호를 돌려주고, 주소·글 QR 은 카드로만 보여 준다.
+async function qrCode(img) {
+  if (!window.RamenQR) return "";
+  let p = null;
+  try { p = window.RamenQR.parse(await window.RamenQR.read(img, 1200)); } catch (_) { p = null; }
+  if (!p) return "";
+  diagLog(`QR: ${p.raw.slice(0, 80)}`);
+  if (p.gtin) return p.gtin;
+  state.qr = p;
+  paintQr();
+  return "";
+}
+function qrHtml() {
+  const q = state.qr;
+  if (!q) return "";
+  const url = q.url && /^https?:\/\//i.test(q.url) ? q.url : "";
+  let host = "";
+  try { host = url ? new URL(url).hostname : ""; } catch (_) { host = ""; }
+  return `<div class="qrbox" role="status">
+    <div><b>${t("QR 코드")}</b><span>${t(url ? "제품 홈페이지 주소입니다. 영양정보는 포장 글자나 바코드로 찾습니다." : "QR 안에 든 글입니다.")}</span><code>${esc(url ? host || url : q.text)}</code></div>
+    ${url ? `<a class="ghost qr-open" href="${esc(url)}" target="_blank" rel="noopener noreferrer">${t("열기")}</a>` : ""}
+  </div>`;
+}
+function paintQr() { if ($("qrbox")) $("qrbox").innerHTML = qrHtml(); }
+// 찍은 사진이 너무 어둡거나 밝거나, 빛 반사·흔들림이 크면 다시 찍기를 권한다(분석은 그대로 진행)
+function photoQuality(src) {
+  try {
+    const sw = src.naturalWidth || src.width, sh = src.naturalHeight || src.height;
+    if (!sw || !sh) return "";
+    const k = Math.min(1, 400 / Math.max(sw, sh)), w = Math.max(8, Math.round(sw * k)), h = Math.max(8, Math.round(sh * k));
+    const cv = document.createElement("canvas"); cv.width = w; cv.height = h;
+    const ctx = cv.getContext("2d", { willReadFrequently: true });
+    ctx.drawImage(src, 0, 0, w, h);
+    const px = ctx.getImageData(0, 0, w, h).data, g = new Float32Array(w * h);
+    let sum = 0, hot = 0;
+    for (let i = 0; i < w * h; i += 1) { const v = (px[i * 4] * 77 + px[i * 4 + 1] * 150 + px[i * 4 + 2] * 29) >> 8; g[i] = v; sum += v; if (v >= 250) hot += 1; }
+    const mean = sum / (w * h);
+    if (mean < 50) return "사진이 어둡습니다. 밝은 곳에서 다시 찍으면 더 정확합니다.";
+    if (mean > 235) return "사진이 너무 밝습니다. 빛을 조금 피해서 찍으면 더 정확합니다.";
+    if (hot / (w * h) > 0.08 && mean < 200) return "빛 반사가 있습니다. 비스듬히 기울여 반사를 피하면 더 정확합니다.";
+    let s = 0, s2 = 0, n = 0;
+    for (let y = 1; y < h - 1; y += 1) for (let x = 1; x < w - 1; x += 1) {
+      const i = y * w + x, l = 4 * g[i] - g[i - 1] - g[i + 1] - g[i - w] - g[i + w];
+      s += l; s2 += l * l; n += 1;
+    }
+    const varL = s2 / n - (s / n) * (s / n);
+    if (varL < 25) return "사진이 흐리거나 흔들렸습니다. 잠깐 멈추고 초점이 맞은 뒤 찍으면 더 정확합니다.";
+  } catch (_) { /* 검사 실패는 무시 */ }
+  return "";
+}
+const SHOT_N = "ramen-shot-n";   // 찍은 사진 수(처음 몇 번은 촬영 안내를 펼쳐 둔다)
+function shootTipsHtml(open) {
+  const tips = [
+    ["제품 이름", "앞면 이름이 화면 가운데에 크게 오게 찍기"],
+    ["영양정보 표", "표 전체가 들어오고 숫자가 읽힐 만큼 가까이"],
+    ["바코드 · QR", "가로로 놓고 한 뼘 거리에서 화면 가운데에"],
+    ["빛과 흔들림", "반사·그림자를 피하고, 잠깐 멈춘 뒤 찍기"],
+  ];
+  return `<details class="shoot-tips" ${open ? "open" : ""}>
+    <summary>${t("잘 찍는 법")}<small>${t("정확도가 올라갑니다")}</small></summary>
+    <ol>${tips.map(([k, v]) => `<li><b>${t(k)}</b><span>${t(v)}</span></li>`).join("")}</ol>
+  </details>`;
+}
+
 function scanInfoHtml() {
   const s = state.scan;
   if (!s || !s.code) return "";
@@ -2537,8 +2616,10 @@ async function analyzePhoto(file) {
   state.fail = null;
   state.cands = null;
   state.crop = null;
+  state.qr = null;
   state.view = "camera";
   state.cameraMsg = "";
+  try { localStorage.setItem(SHOT_N, String((Number(localStorage.getItem(SHOT_N)) || 0) + 1)); } catch (_) { /* 무시 */ }
   if (window.RamenPacks && window.RamenPacks.fullWarm && navigator.onLine !== false) window.RamenPacks.fullWarm();   // 사진 판독하는 동안 식약처 전체 이름 색인을 미리 받아 둔다(한 번 받으면 저장)
   try { setPhotoUrl(URL.createObjectURL(file)); } catch (_) { setPhotoUrl(""); }   // 고르자마자 미리보기부터
   state.busy = true;
@@ -2553,9 +2634,12 @@ async function analyzePhoto(file) {
     if (blob !== file) setPhotoUrl(URL.createObjectURL(blob));
     // 바로 인식하지 않고, 영양성분표 부분만 맞추는 가벼운 단계를 먼저 보여 준다(전체 인식도 고를 수 있다).
     stopCamera();
-    const crop = { img, raw, pending: pendingBarcode, box: { x: 0.08, y: 0.22, w: 0.84, h: 0.56 } };
+    const crop = { img, raw, pending: pendingBarcode, box: { x: 0.08, y: 0.22, w: 0.84, h: 0.56 }, warn: photoQuality(raw || img) };
+    if (crop.warn) diagLog(`${t("사진 품질")}: ${t(crop.warn)}`);
     // Gemini 키가 있으면 AI 가 먼저 본다(포장지 숫자 보정은 표를 직접 맞추는 화면이 먼저). 안 되면 이유와 함께 아래 기본 인식으로.
-    if (Vis && Vis.hasKey() && !pendingBarcode) { await runVision(crop, true); return; }
+    // QR 은 자르기 전에 먼저 본다: 바코드 번호가 든 QR 이면 바로 제품 찾기, 주소 QR 이면 카드를 띄워 두고 계속
+    if (!pendingBarcode) { const g = await qrCode(img); if (g) { state.busy = false; handleBarcode(g, null); return; } }
+    if (Vis && Vis.hasKey() && !pendingBarcode) { if (crop.warn) toast(t(crop.warn)); await runVision(crop, true); return; }
     showCrop(crop, Vis && !Vis.hasKey() ? Vis.REASON.no_key : "");
   } catch (error) {
     photoFail((error && error.message) || t("사진을 분석하지 못했습니다."), pendingBarcode ? { barcode: pendingBarcode.barcode, draft: pendingBarcode.draft } : null);
@@ -2589,6 +2673,7 @@ async function runVision(crop, withBarcode) {
     if (withBarcode && !code) {
       const info = {};
       code = window.RamenBarcode.readFrom(img, 1400, null, info) || (window.RamenBarcode.readDeep ? window.RamenBarcode.readDeep(img, info).code : "") || "";
+      if (!code) code = await qrCode(img);   // 바코드가 없으면 QR(바코드 번호가 든 QR 만 제품 찾기에 쓴다)
       if (code) {
         await primeBarcode(code);
         if (resolveLocalBarcode(code)) { await analyzeImage(img, null); return; }   // DB 에 있는 바코드: AI 를 부르지 않는다
@@ -2732,6 +2817,7 @@ function aiKeyBind(repaint) {
 function cropBody() {
   const b = state.crop.box, pc = (v) => `${(v * 100).toFixed(2)}%`;
   return `<div class="crop">
+    ${state.crop.warn ? `<div class="warnbox crop-warn" role="status">${esc(t(state.crop.warn))}</div>` : ""}
     ${state.crop.note ? `<div class="tip crop-note" role="status">${esc(t(state.crop.note))}</div>` : ""}
     <b>${t("영양성분표에 네모를 맞춰 주세요")}</b>
     <p>${t("표만 잘라 읽으면 훨씬 정확합니다. 제품명이나 바코드 사진이면 전체 인식을 누르세요.")}</p>
@@ -2815,6 +2901,7 @@ async function analyzeTable(c) {
   if (!pending) {
     const info = {};
     code = window.RamenBarcode.readFrom(c.img, 1400, null, info) || (window.RamenBarcode.readDeep ? window.RamenBarcode.readDeep(c.img, info).code : "") || "";
+    if (!code) code = await qrCode(c.img);
   }
   let base = (pending && pending.draft) || null, ref = (pending && pending.ref) || null, keepName = (pending && pending.keepName) || "";
   if (code && !ref) {
@@ -3125,6 +3212,7 @@ async function analyzeImage(img, pendingBarcode) {
     const deep = window.RamenBarcode.readDeep(img, photoInfo);
     if (deep.code) { code = deep.code; photoInfo.reason = `성공 (${deep.used})`; }
     diagLog(`${t("바코드 영역 탐색")}: ${deep.tried.map((x) => `${t(x.label)} ${x.ok ? "✓" : "–"}`).join(" ")}`);
+    if (!code) { code = await qrCode(img); if (code) photoInfo.reason = "성공 (QR)"; }
   }
   if (!pendingBarcode) {
     photoInfo.area = "사진";
@@ -3672,6 +3760,7 @@ function renderCamera() {
           <button class="ghost" id="pf-retake">${A.icon("camera")}${t("영양표만 가까이 찍기")}</button>
         </div>
         <button class="ghost block" id="pf-manual" style="margin-top:8px">${t("직접 입력")}</button>
+        ${shootTipsHtml(true)}
         ${ocrTextBox(f.text, f.barcode)}
       </div>`;
   } else if (link) {
@@ -3694,6 +3783,7 @@ function renderCamera() {
         <div class="viewfinder">
           <video id="video" autoplay playsinline muted></video>
           <div class="guide"><i></i></div>
+          <div class="vf-hint">${t("바코드·QR을 가운데 띠에 맞추세요")}</div>
           ${diag.on ? `<div class="diag-body diag-overlay" id="diag-body">${diagBody()}</div>` : ""}
         </div>
         <div class="actions" style="margin-top:8px">
@@ -3709,6 +3799,7 @@ function renderCamera() {
       </div>
       <p class="sub shoot-hint">${t("기기 설정에 따라 카메라·갤러리 선택창이 열립니다")}</p>
       <p class="sub" style="margin:6px 2px 0">${t("바코드·성분표·포장 사진을 찍으면 자동으로 찾아 줍니다.")}</p>
+      ${shootTipsHtml((Number(localStorage.getItem(SHOT_N)) || 0) < 3)}
       ${(() => {
         const learned = window.RamenSources.learnedCount(loadJSON(STORE.learn, null));
         const mine = loadJSON(STORE.custom, []).length;
@@ -3725,6 +3816,7 @@ function renderCamera() {
     <input id="file-cam" type="file" accept="image/*" capture="environment" hidden>
     <div class="pipe" id="pipe">${pipeHtml()}</div>
     <div id="scaninfo">${scanInfoHtml()}</div>
+    <div id="qrbox">${qrHtml()}</div>
     ${state.cameraMsg ? `<div class="warnbox" id="cam-msg" style="margin:0 0 8px">${esc(state.cameraMsg)}</div>` : `<div id="cam-msg" hidden></div>`}
     ${diagPanel(live && !review && !link)}
     ${body}`;
@@ -4376,6 +4468,7 @@ async function boot() {
     try { state.base = await C.within(window.RamenAutoUpdate.applyAtBoot(state.base), 4000, state.base); } catch (_) { /* 저장본이 깨져도 번들 DB 로 계속 */ }
   }
   if (window.RamenEvolution) window.RamenEvolution.bind({ meals: () => meals(), lookup: (name) => findItem(name) });
+  if (window.RamenGoals) window.RamenGoals.bind({ toast: (m) => toast(m) });
   if (window.RamenGenesis) {
     window.RamenGenesis.bind({
       meals: () => meals(), saveMeals, lookup: (name) => findItem(name), items: () => state.items, baseItems: () => state.base.items,
@@ -4452,7 +4545,7 @@ boot().catch((error) => {
 /* ---------- 배포 갱신 ----------
    1) 서비스 워커는 HTTP 캐시를 거치지 않고(updateViaCache: none) 확인하고, 새 워커가 자리 잡으면 한 번 새로고침.
    2) version.json 을 캐시 없이 받아 APP_VERSION 과 다르면 앱 파일을 강제로 다시 받고 새로고침. */
-const APP_FILES = ["./", "index.html", "app.css", "js/config.js", "js/i18n-en.js", "js/region.js", "js/i18n.js", "js/ko-data.js", "js/ko.js", "js/thumbs.js", "js/engine.js", "js/enhance.js", "js/barcode.js", "js/sources.js", "js/agent.js", "js/evolution.js", "js/genesis.js", "js/charts.js", "js/acc.js", "js/ui.js", "js/fuzzy.js", "js/autoupdate.js", "js/categories.js", "js/worldsync.js", "js/packs.js", "js/vision.js", "js/insight.js", "js/coach.js", "js/vault.js", "js/app.js", "data/ramen.json", "data/db-version.json"];
+const APP_FILES = ["./", "index.html", "app.css", "js/config.js", "js/i18n-en.js", "js/region.js", "js/i18n.js", "js/ko-data.js", "js/ko.js", "js/thumbs.js", "js/engine.js", "js/enhance.js", "js/barcode.js", "js/sources.js", "js/agent.js", "js/evolution.js", "js/genesis.js", "js/charts.js", "js/acc.js", "js/ui.js", "js/fuzzy.js", "js/autoupdate.js", "js/categories.js", "js/worldsync.js", "js/packs.js", "js/vision.js", "js/insight.js", "js/coach.js", "js/goals.js", "js/qr.js", "js/vault.js", "js/app.js", "data/ramen.json", "data/db-version.json"];
 let waitingWorker = null;
 function registerWorker() {
   if (!("serviceWorker" in navigator)) return;
