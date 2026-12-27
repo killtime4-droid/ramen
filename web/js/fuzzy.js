@@ -237,8 +237,12 @@
     // ' · 서울우유협동조합안산공장' 같은 꼬리(같은 이름 구분용)는 제품명 단어가 아니다
     const raw = String(variant || "").replace(/\s+·\s+.*$/, "").replace(/\([^)]*\)/g, " ");
     const keys = brandKeys(item.brand);
-    const toks0 = raw.split(/[\s·_\-/]+/).map(norm).filter(Boolean)
-      .filter((tk, i) => !(i === 0 && keys.has(tk)));
+    const toks00 = raw.split(/[\s·_\-/]+/).map(norm).filter(Boolean);
+    // 이름 첫 낱말이 회사 이름이면 뺀다 · 단 이름이 회사 이름뿐인 제품('경주법주'·'서울우유')은 그 낱말이 곧 제품 이름이다
+    const toks1 = toks00.filter((tk, i) => !(i === 0 && keys.has(tk)));
+    // 원래 이름에 회사 이름 말고 다른 글자(일본어·한자 포함)가 하나라도 있으면 회사 이름뿐인 제품이 아니다('농심 辛ラーメン')
+    const onlyBrand = toks1.length !== toks00.length && raw.trim().split(/[\s·_\-/]+/).slice(1).every((w) => /^[\d.,]*$/.test(w));
+    const toks0 = onlyBrand && !toks1.some((tk) => !/^\d+$/.test(tk) && tk.length >= 2) ? toks00 : toks1;
     let toks = toks0.filter((tk) => !/^\d+$/.test(tk) && !EN_FILLER.has(tk));
     // 브랜드의 영문·한글 짝('삼양 Samyang Ramen …'의 samyang)은 제품명 핵심이 아니다: 다른 단어가 남을 때만 뺀다
     const brandAlt = new Set([...keys].flatMap((k) => BRAND_ALIAS.get(k) || []));
@@ -246,6 +250,7 @@
     const out = toks.filter((tok) => tok.length >= 2 && !(/^[a-z]+$/.test(tok) && tok.length < 3)).map((tok) => ({ tok, generic: GENERIC.has(tok), w: GENERIC.has(tok) ? 0.3 : Math.min(tok.length, 5) }));
     // 이름 전체(숫자·한 글자 단어 포함)를 이어 붙인 꼴: 글자에 그대로 순서대로 있으면 더 믿는다('74 봉어묵' ≠ '54 봉어묵', '스무디요거트' ≠ '요거트 스무디')
     out.full = toks0.join("");
+    out.selfBrand = toks0 === toks00 && toks1.length !== toks00.length;   // 이름이 회사 이름뿐('경주법주'): 회사 이름이 읽힌 것이 곧 제품 이름이 읽힌 것
     cache.set(key, out);
     return out;
   }
@@ -293,10 +298,11 @@
         // 글자에 읽힌 다른 브랜드로 시작하는 이름 조각('양반김'·'오뚜기진짜장')도 같다: 브랜드 뒤 글자('김'·'진짜장')가 글자에 없으면 비슷하게 맞은 것으로 치지 않는다('양반 전복' ≠ 양반김)
         if (q > 0 && d > 0) for (const k of brandsInText) if (k.length >= 2 && t.tok !== k && t.tok.startsWith(k)) { const rest = t.tok.slice(k.length); if (!text.includes(rest) && !oneSlip(text, rest)) q = 0; break; }
         // 정확히 맞았어도 더 긴 낱말의 일부일 뿐이고, 남는 글자(2자+)를 이 제품의 다른 단어·브랜드로 설명할 수 없으면 덜 믿는다
+        // (남는 글자가 이름 뒤에 붙은 종류 말뿐이면('하이트맥주') 설명된 것으로 본다 · 앞에 붙은 말은 다른 이름: '초코바닐라' ≠ 바닐라)
         const emb = q === 1 && t.tok.length <= 5 && /^[가-힣]+$/.test(t.tok) ? embedIn(t.tok) : null;
         if (emb) {
           let un = 99;
-          for (const w of emb) { let rest = w.split(t.tok).join(""); for (const o of ts) if (o !== t) rest = rest.split(o.tok).join(""); for (const k of keys) rest = rest.split(k).join(""); un = Math.min(un, rest.length); }
+          for (const w of emb) { let rest = w.split(t.tok).join(""); for (const o of ts) if (o !== t) rest = rest.split(o.tok).join(""); for (const k of keys) rest = rest.split(k).join(""); if (KIND_WORDS.has(rest) && w.startsWith(t.tok)) rest = ""; un = Math.min(un, rest.length); }
           if (un >= 2) q = Math.max(0.6, t.tok.length / (t.tok.length + un));
         }
         M += t.w * q;
@@ -319,7 +325,7 @@
       const ex = Math.min(1, (chars + (bh ? bLen : 0)) / Math.max(3, Math.min(text.length, 14)));
       let score = 0.62 * (M / W) + 0.2 * ex + 0.12 * bh;
       // 회사 이름이 곧 제품 이름 앞 낱말이고('하이트진로'의 '하이트 엑스트라 콜드') 그 낱말(한글 3자+)만 또렷이 읽혔으면 회사 이름만 맞은 것으로 보지 않는다(그 계열 후보로)
-      const lineName = shortExact && hit[0] === ts[0].tok && hangulCount(ts[0].tok) >= 3 && ts[0].tok !== brandN && !keys.has(ts[0].tok);
+      const lineName = (ts.selfBrand && hit.length > 0) || shortExact && hit[0] === ts[0].tok && hangulCount(ts[0].tok) >= 3 && ts[0].tok !== brandN && !keys.has(ts[0].tok);
       // 글자가 짧고 깨끗한데 전부 설명되면(예: "너구리") 제품명에 맛 같은 단어가 더 있어도 후보로 올린다.
       if (ex >= 0.95 && coreHit && coreOnly(hit, item) && M / W >= 0.7) score = Math.max(score, 0.6 + 0.2 * (M / W));
       // 제품 이름의 앞 낱말(시리즈 이름, 한글 3자+)이 그대로 읽히고 글자가 그것으로 다 설명되면, 맛 이름이 더 붙은 제품('꼬깔콘 스트로베리')도 후보로 올린다(어느 맛인지 고르게)
@@ -387,7 +393,12 @@
     return true;
   }
   // 이름 첫 낱말 → 그 낱말로 시작하는 제품의 회사 수: '우유'·'김밥'처럼 여러 회사가 쓰는 낱말은 그 낱말만 읽혀도 어느 제품인지 모른다
-  let firstBrands = new Map();
+  let firstBrands = new Map(), firstToks = new Set();   // firstToks: 모든 제품 이름 첫 낱말
+  // 포장에 이름 옆에 흔히 인쇄되는 종류 말('하이트 맥주', '햇반 즉석밥', '새우깡 스낵'): '그 이름만 읽혔다'를 볼 때 빼고 본다
+  const KIND_WORDS = new Set(["맥주", "생맥주", "흑맥주", "라거", "소주", "막걸리", "와인", "위스키", "하이볼", "탄산주", "과실주", "전통주", "청주", "약주", "라면", "컵라면", "봉지라면", "용기면", "국수", "냉면", "우동", "과자", "스낵", "비스킷", "쿠키", "크래커", "캔디", "사탕", "젤리", "초콜릿", "껌", "빵", "케이크", "우유", "가공유", "발효유", "요구르트", "요거트", "치즈", "아이스크림", "빙과", "음료", "음료수", "탄산음료", "이온음료", "주스", "커피", "생수", "먹는샘물", "즉석밥", "햇쌀밥", "즉석죽", "죽", "만두", "소시지", "햄", "참치", "김", "조미김", "소스", "양념", "장", "고추장", "된장", "간장", "식품", "제품", "신제품", "오리지널", "정품", "맛", "제로", "캔", "병", "페트", "멀티팩", "대용량", "기획", "증정"]);
+  const KIND_TAIL = [...KIND_WORDS].filter((k) => k.length >= 2).sort((x, y) => y.length - x.length);
+  const dropKind = (w) => { if (KIND_WORDS.has(w) || firstToks.has(w)) return w;   // 그 자체가 제품 이름 첫 낱말이면 그대로('서울우유'·'토마토주스')
+    for (const k of KIND_TAIL) if (w.length - k.length >= 2 && w.endsWith(k)) return w.slice(0, -k.length); return w; };
   let soloRun = "";   // 글자 속 두 글자+ 한글 낱말이 (브랜드 말고) 모두 같은 낱말이면 그 낱말('[에 햇반 1208 햇반 …' → '햇반')
   function searchCore(items, rawText, opts) {
     const o = opts || {};
@@ -414,10 +425,11 @@
       for (const it of items) { const b = nb(it.brand); if (b.length >= 2 && !PLANT.test(b)) cleanBrands.add(b); }
       for (const it of items) for (const k of brandKeys(it.brand)) brandAll.add(k);
       firstBrands = new Map();
-      for (const it of items) { const f = parts(it, it.name)[0]; if (!f || f.tok.length !== 2) continue; let st = firstBrands.get(f.tok); if (!st) firstBrands.set(f.tok, (st = new Set())); if (st.size < 9) st.add(nb(it.brand).slice(0, 4)); }
+      firstToks = new Set();
+      for (const it of items) { const f = parts(it, it.name)[0]; if (f) firstToks.add(f.tok); if (!f || f.tok.length !== 2) continue; let st = firstBrands.get(f.tok); if (!st) firstBrands.set(f.tok, (st = new Set())); if (st.size < 9) st.add(nb(it.brand).slice(0, 4)); }
     }
     const brandsInText = new Set([...brandAll].filter((b) => text.includes(b)));
-    { const all = String(rawText || "").match(/[가-힣]{2,}/g) || [], nb2 = all.filter((w) => !brandsInText.has(w)), runs = nb2.length ? nb2 : all; soloRun = runs.length && runs.every((w) => w === runs[0]) ? runs[0] : ""; }   // '햇반'처럼 브랜드이기도 한 낱말만 있으면 그대로
+    { const all = (String(rawText || "").match(/[가-힣]{2,}/g) || []).map(dropKind), nb1 = all.filter((w) => !brandsInText.has(w)), nb2 = nb1.filter((w) => !KIND_WORDS.has(w)).length ? nb1.filter((w) => !KIND_WORDS.has(w)) : nb1, runs = nb2.length ? nb2 : all; soloRun = runs.length && runs.every((w) => w === runs[0]) ? runs[0] : ""; }   // '햇반'처럼 브랜드이기도 한 낱말만 있으면 그대로
     const byName = new Map();
     for (const item of items) {
       // 글자에 있는 브랜드 중 이 제품 브랜드가 아닌 것만 scoreItem 이 본다(이름에 든 브랜드 글자는 거기서 예외 처리)
