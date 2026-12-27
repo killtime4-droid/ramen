@@ -18,9 +18,9 @@ const STORE = {
   aiUse: "ramen-ai-use",       // { day, count } 이 휴대폰의 하루 AI 호출 수
 };
 // 앱 버전: version.json 과 다르면 묵은 캐시를 버리고 새로 받는다. 배포할 때 version.json·sw.js 와 같이 올린다.
-const APP_VERSION = "2027.03.17-gen87";
+const APP_VERSION = "2027.03.18-gen88";
 // sw.js 의 CACHE 번호와 같게 올린다. 드로어 하단에 v4.0 처럼 보인다.
-const CACHE_NO = 115;
+const CACHE_NO = 116;
 const CFG = window.RAMEN_CONFIG || {};
 // 기기 지역: 첫 실행에서만 감지해 저장하고, 국가별 1일 나트륨 기준을 엔진에 연결한다(사용자가 바꾼 값이 항상 우선).
 const Region = window.RamenRegion || null;
@@ -3728,10 +3728,13 @@ async function analyzeRest(ctx) {
   if (state.view !== "camera") return;
   // 열량·나트륨을 하나도 못 읽고 AI 도 못 썼다면 빈 폼 대신 안내 화면(미리보기 + 다시 촬영 / 직접 입력 / DB에서 찾기)
   // 글자는 읽혔는데 숫자만 못 찾았고 비슷한 제품 후보도 없으면, 막다른 안내 화면 대신 읽힌 원문과 함께 입력 폼을 열어 숫자만 고쳐 저장하게 한다.
-  const hasText = String(ocrText || "").replace(/\s+/g, "").length >= 3;
+  // '읽힌 글자'는 뜻이 있는 글자만 친다: 한글 두 글자+ 덩어리 합 4자+, 영어 낱말(4자+) 2개+, 또는 영양표 낱말.
+  // 'L Co wi) Y oy. NI 기 ve' 같은 잡글자만 읽혔으면 빈 입력 폼 대신 검색·바코드·다시 찍기 안내로 간다.
+  const ocrS = String(ocrText || "");
+  const hasText = ((ocrS.match(/[가-힣]{2,}/g) || []).join("").length >= 4 || (ocrS.match(/[A-Za-z]{4,}/g) || []).length >= 2 || /열량|나트륨|탄수화물|단백질|kcal|sodium|calories/i.test(ocrS));
   const nearBy = (hits || []).some((h) => h.score >= 0.45);
   if (!present(draft.kcal) && !present(draft.na) && !aiUsed && (!hasText || nearBy)) {
-    photoFail(dropNote || aiError || ocrError || (String(ocrText || "").replace(/\s+/g, "").length >= 3 ? t("제품명을 DB에서 확신할 수 없습니다. 읽힌 글자를 확인하고 직접 검색해 주세요.") : t("바코드와 영양성분을 찾지 못했습니다. 표가 크고 반듯하게 보이도록 다시 찍어 주세요.")), { barcode: code, draft: Object.keys(draft).length ? draft : null, text: ocrText, hits, img });
+    photoFail(dropNote || aiError || ocrError || (!hasText && ocrS.replace(/\s+/g, "").length >= 3 ? t("포장 글자를 거의 읽지 못했어요. 과자·캔디처럼 반짝이는 포장은 뒷면 바코드를 찍으면 가장 정확해요. 아니면 제품명을 검색해 주세요.") : String(ocrText || "").replace(/\s+/g, "").length >= 3 ? t("제품명을 DB에서 확신할 수 없습니다. 읽힌 글자를 확인하고 직접 검색해 주세요.") : t("바코드와 영양성분을 찾지 못했습니다. 표가 크고 반듯하게 보이도록 다시 찍어 주세요.")), { barcode: code, draft: Object.keys(draft).length ? draft : null, text: ocrText, hits, img });
     return;
   }
   setPipe({ note: "완료" });
@@ -4121,7 +4124,6 @@ function renderCamera() {
         <input class="search" id="pf-q" type="search" autocomplete="off" placeholder="${esc(t("제품명 · 제조사 검색"))}" aria-label="${esc(t("제품명 · 제조사 검색"))}">
         <div id="pf-list" class="cand-list"></div>
         ${near.length ? `<div class="sub" style="margin:0">${t("비슷한 후보")}</div><div class="cand-list" id="fail-cands">${candCards(near)}</div>` : ""}
-        ${f.barcode ? "" : dishPickHtml()}
         <div class="actions">
           <button class="primary" id="pf-scan" ${cameraSupported() ? "" : "disabled"}>${A.icon("scan")}${t("실시간 바코드 스캔")}</button>
           <button class="ghost" id="pf-retake">${A.icon("camera")}${t("영양표만 가까이 찍기")}</button>
@@ -4131,6 +4133,7 @@ function renderCamera() {
           <button class="ghost" id="cd-shoot">${A.icon("camera")}${t("다시 찍기")}</button>
           <button class="ghost" id="cd-pick">${A.icon("image")}${t("앨범/파일 선택")}</button>
         </div>
+        ${f.barcode ? "" : dishPickHtml()}
         ${shootTipsHtml(true)}
         ${ocrTextBox(f.text, f.barcode)}
       </div>`;

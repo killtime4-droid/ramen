@@ -46,7 +46,9 @@ BRANDS = {"nongshim": "농심", "ottogi": "오뚜기", "samyang": "삼양", "pal
           "sesameramen": "참깨라면", "chamggaeramen": "참깨라면", "jinjjamppong": "진짬뽕", "jinjjambbong": "진짬뽕", "snackmyun": "스낵면",
           "paldobibimmyun": "팔도 비빔면", "paldobibimmen": "팔도 비빔면", "kokomyun": "꼬꼬면", "teumsaeramyun": "틈새라면", "wangttukkeong": "왕뚜껑",
           "doshirak": "도시락", "dosirak": "도시락", "nagasakijjamppong": "나가사끼 짬뽕", "saeutang": "새우탕", "shrimpbowlnoodle": "새우탕",
-          "ojingeojjamppong": "오징어짬뽕", "squidjjamppong": "오징어짬뽕", "squidchampong": "오징어짬뽕", "chapaguri": "짜파구리", "jjapaghetti": "짜파게티"}
+          "ojingeojjamppong": "오징어짬뽕", "squidjjamppong": "오징어짬뽕", "squidchampong": "오징어짬뽕", "chapaguri": "짜파구리", "jjapaghetti": "짜파게티",
+          # 과자·캔디(영문 포장 글자)
+          "scotchcandy": "스카치캔디", "butterscotchcandy": "스카치캔디", "lottescotch": "스카치캔디"}
 STOP = {"korea", "korean", "product", "food", "foods", "flavor", "flavour", "original", "premium", "spicy", "taste", "style", "brand", "fresh",
         "classic", "sauce", "snack", "drink", "water", "with", "and", "the", "for", "made", "from", "pack", "family", "mini", "super", "best"}
 
