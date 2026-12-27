@@ -338,7 +338,8 @@
       else if (coreChars < 3 && !bh && !shortExact) score = Math.min(score, 0.5);
       // 브랜드만 맞고 제품명 핵심 단어는 안 맞으면 높은 점수를 주지 않는다.
       else if (!coreOnly(hit, item)) score = Math.min(score, 0.45);
-      if (conflict) score *= 0.6;
+      // 다른 브랜드 글자가 있어도 이 제품 이름 전체(한글 4자+)가 그대로 읽혔으면 약하게만 감점: '즐거운 하루 되세요 보리건빵'의 '하루'(브랜드 낱말)에 보리건빵이 밀리지 않게
+      if (conflict) score *= ts.full && hangulCount(ts.full) >= 4 && text.includes(ts.full) ? 0.85 : 0.6;
       // 한글이 많이 읽혔거나 국가 설정이 KR이면 한국 제품 우대, 해외 제품은 감점
       if (want) score *= item.country === want ? (item.source === "off" ? 1 : 1.05) : 0.7;
       // 국내 모드: 같은 이름이면 수출용 해외DB(OFF) 값보다 국내 검증 제품을 앞세운다

@@ -18,9 +18,9 @@ const STORE = {
   aiUse: "ramen-ai-use",       // { day, count } 이 휴대폰의 하루 AI 호출 수
 };
 // 앱 버전: version.json 과 다르면 묵은 캐시를 버리고 새로 받는다. 배포할 때 version.json·sw.js 와 같이 올린다.
-const APP_VERSION = "2027.03.16-gen86";
+const APP_VERSION = "2027.03.17-gen87";
 // sw.js 의 CACHE 번호와 같게 올린다. 드로어 하단에 v4.0 처럼 보인다.
-const CACHE_NO = 114;
+const CACHE_NO = 115;
 const CFG = window.RAMEN_CONFIG || {};
 // 기기 지역: 첫 실행에서만 감지해 저장하고, 국가별 1일 나트륨 기준을 엔진에 연결한다(사용자가 바꾼 값이 항상 우선).
 const Region = window.RamenRegion || null;
@@ -3385,11 +3385,15 @@ function candEvidence(h, text) {
   const words2 = name.match(/[가-힣]{2,}/g) || [], brandK = String(h.item.brand || "").normalize("NFKC").toLowerCase().replace(/[^가-힣a-z0-9]/g, "");
   // 그 제품의 회사 이름이 글자에 또렷이 있고 이름 조각도 맞았으면(자모 한두 개 오독: '농심 내우깜' → 새우깡) 근거로 친다
   if (brandK.length >= 2 && /[가-힣]/.test(brandK) && raw.replace(/[^가-힣a-z0-9]/g, "").includes(brandK) && (h.hit || []).length) return true;
-  for (const run of raw.match(/[가-힣]{2,}/g) || []) {
+  const runsAll = raw.match(/[가-힣]{2,}/g) || [], brandRead = brandK.length >= 2 && raw.replace(/[^가-힣a-z0-9]/g, "").includes(brandK);
+  for (const run of runsAll) {
     for (let i = 0; i + 3 <= run.length; i += 1) if (name.includes(run.slice(i, i + 3))) return true;
     for (let i = 0; i + 2 <= run.length; i += 1) {
       const bg = run.slice(i, i + 2);
-      if (words2.some((w) => w.startsWith(bg) && (w.length >= 3 || run === w || (brandK.length >= 2 && raw.replace(/[^가-힣a-z0-9]/g, "").includes(brandK))))) return true;   // 두 글자 이름('카스'·'햇반')은 그 낱말이 따로 읽혔을 때
+      // 잘려 읽힌 이름('육개' → 육개장)은 덩어리 맨 앞에서 시작한다. 낱말 가운데 두 글자('세가지맛'의 '가지' → 가지찜)나,
+      // 문구 속 흔한 두 글자 낱말('즐거운 하루 되세요'의 '하루' → 하루결)은 근거로 치지 않는다.
+      const cut = i === 0 && !(run.length === 2 && runsAll.length >= 3);
+      if (words2.some((w) => w.startsWith(bg) && ((w.length >= 3 && cut) || run === w || brandRead))) return true;   // 두 글자 이름('카스'·'햇반')은 그 낱말이 따로 읽혔을 때
     }
   }
   const words = new Set(name.match(/[a-z]{5,}/g) || []);
@@ -4099,6 +4103,10 @@ function renderCamera() {
         <div class="cand-list">${candCards(c.list, !!(c.ctx && c.ctx.vision))}</div>
         <button class="ghost block" id="cd-none">${t("이 중에 없어요")}</button>
         <button class="ghost block" id="cd-find">${A.icon("list")}${t("직접 검색하기")}</button>
+        <div class="actions shoot-row" style="margin-top:8px">
+          <button class="ghost" id="cd-shoot">${A.icon("camera")}${t("다시 찍기")}</button>
+          <button class="ghost" id="cd-pick">${A.icon("image")}${t("앨범/파일 선택")}</button>
+        </div>
         ${c.low && !(c.ctx && (c.ctx.code || c.ctx.vision)) ? dishPickHtml() : ""}
         ${c.ctx && c.ctx.vision ? "" : ocrTextBox(c.text, c.ctx && c.ctx.code)}
       </div>`;
@@ -4119,6 +4127,10 @@ function renderCamera() {
           <button class="ghost" id="pf-retake">${A.icon("camera")}${t("영양표만 가까이 찍기")}</button>
         </div>
         <button class="ghost block" id="pf-manual" style="margin-top:8px">${t("직접 입력")}</button>
+        <div class="actions shoot-row" style="margin-top:8px">
+          <button class="ghost" id="cd-shoot">${A.icon("camera")}${t("다시 찍기")}</button>
+          <button class="ghost" id="cd-pick">${A.icon("image")}${t("앨범/파일 선택")}</button>
+        </div>
         ${shootTipsHtml(true)}
         ${ocrTextBox(f.text, f.barcode)}
       </div>`;
@@ -4202,6 +4214,9 @@ function renderCamera() {
   }
   if ($("cam-on")) $("cam-on").onclick = startCamera;
   if ($("pick-file")) $("pick-file").onclick = () => $("file").click();
+  // 후보·실패 화면에서 새 사진: 이전 결과는 새 사진을 고른 뒤에 비운다(취소하면 그대로 남는다)
+  if ($("cd-shoot")) $("cd-shoot").onclick = () => { state.photoFor = null; $("file-cam").click(); };
+  if ($("cd-pick")) $("cd-pick").onclick = () => { state.photoFor = null; $("file").click(); };
   if ($("pf-retake")) $("pf-retake").onclick = () => { const f = state.fail; state.photoFor = f && f.barcode ? { barcode: f.barcode, draft: f.draft } : null; $("file-cam").click(); };
   if ($("pf-manual")) $("pf-manual").onclick = () => { const f = state.fail; state.fail = null; openReview((f && f.draft) || {}, { source: "manual", barcode: (f && f.barcode) || "", basis: t("포장 1개 전체 기준으로 입력") }); };
   if ($("pf-scan")) $("pf-scan").onclick = startCamera;
@@ -4791,12 +4806,22 @@ window.RamenUI.bind({
   notice: () => showNotice(true),
   redetect: redetectRegion,
   // 가운데 + 시트: 스캔 화면으로 가서 해당 버튼을 바로 누른다(사용자 터치 직후라 파일 선택창도 열린다).
-  isCamera: () => state.view === "camera",
+  // 스캔 첫 화면일 때만 true. 결과(후보·실패·저장 확인) 화면에서는 시트를 띄워 새로 찍거나 고를 수 있게 한다.
+  isCamera: () => state.view === "camera" && !state.cands && !state.fail && !state.review && !state.crop && !state.linking && !state.busy,
   quick: (act) => {
+    if (state.busy) { toast(t("이미지 분석 중...")); return; }
     state.view = "camera";
+    // 결과 화면에는 촬영·앨범 버튼이 없으므로 파일 입력(어느 화면에나 있음)을 직접 연다. 새 사진을 고르면 analyzePhoto 가 이전 결과를 비운다.
+    if (act !== "scan") {
+      render();
+      state.photoFor = null;
+      const input = $(act === "shoot" ? "file-cam" : "file");
+      if (input) { stopCamera(); input.click(); }
+      return;
+    }
+    state.cands = null; state.fail = null; state.review = null; state.crop = null; state.linking = null;
     render();
-    const id = act === "scan" ? "cam-on" : act === "shoot" ? "shoot" : "pick-file";
-    const btn = $(id);
+    const btn = $("cam-on");
     if (btn && !btn.disabled) btn.click();
   },
 });
