@@ -18,9 +18,9 @@ const STORE = {
   aiUse: "ramen-ai-use",       // { day, count } 이 휴대폰의 하루 AI 호출 수
 };
 // 앱 버전: version.json 과 다르면 묵은 캐시를 버리고 새로 받는다. 배포할 때 version.json·sw.js 와 같이 올린다.
-const APP_VERSION = "2027.03.18-gen88";
+const APP_VERSION = "2027.03.19-gen89";
 // sw.js 의 CACHE 번호와 같게 올린다. 드로어 하단에 v4.0 처럼 보인다.
-const CACHE_NO = 116;
+const CACHE_NO = 117;
 const CFG = window.RAMEN_CONFIG || {};
 // 기기 지역: 첫 실행에서만 감지해 저장하고, 국가별 1일 나트륨 기준을 엔진에 연결한다(사용자가 바꾼 값이 항상 우선).
 const Region = window.RamenRegion || null;
@@ -3376,7 +3376,50 @@ function withFamily(hits) {
 }
 // 확신 낮은(55% 미만) 글자 후보는 사진 글자에 근거가 있을 때만 남긴다: 이름의 한글 두 글자가 이어서 읽혔거나 5글자 이상 영문 단어가 그대로 읽혔을 때
 // (사진 기억·포장 사진·별칭·RAMYUN 단서는 그대로). 흐린 사진의 잡글자('Ts'·'개 는')로 엉뚱한 제품이 50%로 뜨지 않게 한다.
+// 줄별 다시 찾기: 여러 판독을 합친 글자는 잡글자가 많아 점수가 깎인다(' 오리온 카칩 … Kl 0 ln …' 32%).
+// 전체로 찾은 1등이 약하면, 한글이 많은 줄(최대 4줄)만 따로 찾아 더 나은 후보를 합친다(조금 낮춰서: 줄 하나만 본 것이므로).
+function lineRescue(hits, text) {
+  if (hits.length && hits[0].score >= FUZZY_OK) return hits;
+  const seen = new Set();
+  // 회사 이름과 제품 이름이 다른 줄로 갈라져 읽히곤 한다('오리온' ⏎ '카칩'): 읽힌 회사 이름을 다른 줄 앞에 붙인 줄도 만든다
+  const raw = String(text || "").split(/\n+/).map((l) => l.replace(/\s+/g, " ").trim()).filter(Boolean);
+  const brand = PACK_BRANDS.find((b) => raw.some((l) => l.includes(b)));
+  const cand = [];
+  for (const l of raw) {
+    const hg = (l.match(/[가-힣]{2,}/g) || []).join("");
+    if (hg.length >= 3) cand.push(l);
+    if (brand && !l.includes(brand) && hg.length >= 2) cand.push(`${brand} ${l}`);
+  }
+  const lines = cand.filter((l) => !seen.has(l) && seen.add(l));
+  if (!lines.length) return hits;
+  const pick = lines.map((l) => [l, (l.match(/[가-힣]/g) || []).length / Math.max(4, l.length)]).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([l]) => l);
+  const byName = new Map(hits.map((h) => [h.item.name, h]));
+  for (const l of pick) {
+    let got = [];
+    try { got = window.RamenFuzzy.search(packItems(), l, { aliases: aliasList(), limit: 4, kr: regionIsKr(), country: originCountry(l, "", true) }); } catch (_) { got = []; }
+    for (const h of got) {
+      // 회사 이름만 맞은 것('오리온' 줄 → 오리온 카스타드)은 줄별 찾기로 올리지 않는다
+      const toks = (h.hit || []).map((x) => String(x).replace(/\s+/g, ""));
+      if (!toks.length || toks.every((x) => PACK_BRANDS.some((b) => x === b || x.startsWith(b)) || (h.item.brand && String(h.item.brand).replace(/\s+/g, "").includes(x)))) continue;
+      const sc = h.score * 0.97, old = byName.get(h.item.name);
+      if (!old || sc > old.score) byName.set(h.item.name, Object.assign({}, h, { score: sc, line: l }));
+    }
+  }
+  return [...byName.values()].sort((a, b) => b.score - a.score).slice(0, 8);
+}
+// 반사가 사진의 3% 넘게 하얗게 날아갔으면 찍는 법을 먼저 알려 준다
+function glareHint(img) {
+  const g = window.RamenSources && window.RamenSources.glareRatio ? window.RamenSources.glareRatio(img) : 0;
+  return g >= 0.03 ? t("빛 반사가 많아요({p}%). 형광등 바로 아래를 피해 봉지를 살짝 기울이거나 창가에서 다시 찍어 보세요. ", { p: Math.round(g * 100) }) : "";
+}
 function candEvidence(h, text) {
+  // 회사 이름만 맞은 후보('오뚜기' → 오뚜기 깐메추리알, '오리온' + 잡글자 → 오리온 카스타드)는 근거로 치지 않는다: 아무 제품이나 고르는 셈
+  // (주류는 회사 이름이 곧 제품 이름이라 예외: '진로' → 진로 is back·진로 골드)
+  if (h && h.item && !h.photo && !h.pack && !h.learned && !h.hint && h.score < 0.7 && !(window.RamenCategories && window.RamenCategories.of(h.item) === "alcohol")) {
+    const toks = (h.hit || []).map((x) => String(x).replace(/\s+/g, ""));
+    const core = String(h.item.name).replace(/\([^)]*\)/g, "").replace(/\s+/g, "");
+    if (toks.length && toks.every((x) => PACK_BRANDS.includes(x) && core !== x && !core.startsWith(x + "오리지널"))) return false;   // 이름이 회사 이름 그 자체인 제품('하이트'·'진로')은 예외
+  }
   if (!h || !h.item || h.score >= FUZZY_OK || h.photo || h.pack || h.learned || h.hint) return true;
   const raw = String(text || "").normalize("NFKC").toLowerCase();
   const name = `${h.item.name} ${h.item.name_ko || ""} ${dn(h.item)}`.normalize("NFKC").toLowerCase().replace(/\([^)]*\)/g, " ");
@@ -3386,6 +3429,9 @@ function candEvidence(h, text) {
   // 그 제품의 회사 이름이 글자에 또렷이 있고 이름 조각도 맞았으면(자모 한두 개 오독: '농심 내우깜' → 새우깡) 근거로 친다
   if (brandK.length >= 2 && /[가-힣]/.test(brandK) && raw.replace(/[^가-힣a-z0-9]/g, "").includes(brandK) && (h.hit || []).length) return true;
   const runsAll = raw.match(/[가-힣]{2,}/g) || [], brandRead = brandK.length >= 2 && raw.replace(/[^가-힣a-z0-9]/g, "").includes(brandK);
+  // 반사에 가려 첫·끝 글자 하나가 빠진 이름('롯데 깔콘' → 꼬깔콘): 그 회사 이름(앞 두 글자)이 읽혔을 때만
+  const rawN = raw.replace(/[^가-힣a-z0-9]/g, ""), brand2 = /^[가-힣]{2}/.test(brandK) ? brandK.slice(0, 2) : "";
+  if (brand2 && rawN.includes(brand2) && runsAll.some((run) => run !== brand2 && words2.some((w) => w.length >= 3 && w.length <= 6 && (w.slice(1) === run || w.slice(0, -1) === run)))) return true;
   for (const run of runsAll) {
     for (let i = 0; i + 3 <= run.length; i += 1) if (name.includes(run.slice(i, i + 3))) return true;
     for (let i = 0; i + 2 <= run.length; i += 1) {
@@ -3645,6 +3691,7 @@ async function analyzeImage(img, pendingBarcode) {
     try { hits = window.RamenFuzzy.search(packItems(), ocrText, { aliases: aliasList(), limit: 6, kr: regionIsKr(), country: originCountry(ocrText, code, true) }); } catch (_) { hits = []; }
     // 바코드가 없거나, 읽힌 바코드가 어디에도 없는 제품이면 식약처 전체 자료에서도 찾는다(고르면 그 바코드를 이 제품에 잇는다)
     if (!tiedPhoto(pendingBarcode) && (!code || !localHit)) hits = await withFullMfds(hits, ocrText, code);
+    try { hits = lineRescue(hits, ocrText); } catch (_) { /* 줄별 찾기 실패는 무시 */ }
     diagLog(`${t("2순위 로컬 DB 이름 검색")}: ${hits.length ? hits.slice(0, 3).map((h) => `${dn(h.item)} ${Math.round(h.score * 100)}%`).join(", ") : t("없음")}`);
   }
   if (!tiedPhoto(pendingBarcode) && !code) hits = withFamily(withPhotoMem(hits, img, ocrText));   // 글자로 못 찾아도 예전에 고른 사진과 비슷하면 후보로
@@ -3734,7 +3781,7 @@ async function analyzeRest(ctx) {
   const hasText = ((ocrS.match(/[가-힣]{2,}/g) || []).join("").length >= 4 || (ocrS.match(/[A-Za-z]{4,}/g) || []).length >= 2 || /열량|나트륨|탄수화물|단백질|kcal|sodium|calories/i.test(ocrS));
   const nearBy = (hits || []).some((h) => h.score >= 0.45);
   if (!present(draft.kcal) && !present(draft.na) && !aiUsed && (!hasText || nearBy)) {
-    photoFail(dropNote || aiError || ocrError || (!hasText && ocrS.replace(/\s+/g, "").length >= 3 ? t("포장 글자를 거의 읽지 못했어요. 과자·캔디처럼 반짝이는 포장은 뒷면 바코드를 찍으면 가장 정확해요. 아니면 제품명을 검색해 주세요.") : String(ocrText || "").replace(/\s+/g, "").length >= 3 ? t("제품명을 DB에서 확신할 수 없습니다. 읽힌 글자를 확인하고 직접 검색해 주세요.") : t("바코드와 영양성분을 찾지 못했습니다. 표가 크고 반듯하게 보이도록 다시 찍어 주세요.")), { barcode: code, draft: Object.keys(draft).length ? draft : null, text: ocrText, hits, img });
+    photoFail(dropNote || aiError || ocrError || (!hasText && ocrS.replace(/\s+/g, "").length >= 3 ? (glareHint(img) + t("포장 글자를 거의 읽지 못했어요. 과자·캔디처럼 반짝이는 포장은 뒷면 바코드를 찍으면 가장 정확해요. 아니면 제품명을 검색해 주세요.")) : String(ocrText || "").replace(/\s+/g, "").length >= 3 ? t("제품명을 DB에서 확신할 수 없습니다. 읽힌 글자를 확인하고 직접 검색해 주세요.") : t("바코드와 영양성분을 찾지 못했습니다. 표가 크고 반듯하게 보이도록 다시 찍어 주세요.")), { barcode: code, draft: Object.keys(draft).length ? draft : null, text: ocrText, hits, img });
     return;
   }
   setPipe({ note: "완료" });

@@ -544,8 +544,9 @@
           s90[0].rot = "90"; s270[0].rot = "270";
           const q = (t) => (String(t || "").match(/[가-힣]|[A-Za-z]{3,}/g) || []).length;
           const sideInv = { label: "큰 글씨 반전 누운 쪽", make: () => titleVariants(img, q(rotTxt["90"]) >= q(rotTxt["270"]) ? 90 : -90)[2].make() };
-          const tvs = [up[0], ...cm5, s90[0], s270[0], sideInv, ...cm7, up[1], up[2], up[3], ...s90.slice(1), ...s270.slice(1), ...skew];
-          const minIdx = 1 + cm5.length;   // 색 덩어리 첫 묶음까지는 읽고 멈춘다('새우탕'만 보고 '큰사발면'을 놓치지 않게)
+          const dg = up.filter((v) => v.glare);
+          const tvs = [up[0], ...dg, ...cm5, s90[0], s270[0], sideInv, ...cm7, up[1], up[2], up[3], ...s90.slice(1), ...s270.slice(1), ...skew];
+          const minIdx = 1 + dg.length + cm5.length;   // 색 덩어리 첫 묶음까지는 읽고 멈춘다('새우탕'만 보고 '큰사발면'을 놓치지 않게)
           for (const [ti, tv] of tvs.entries()) {
             if (performance.now() > deadline) break;   // 시간 상한을 넘기면 더 읽지 않는다
             const im = tv.make();
@@ -619,6 +620,39 @@
       for (let i = 0; i < lab.length; i += 1) { const v = lab[i] === j ? 0 : 255; o.data[i * 4] = o.data[i * 4 + 1] = o.data[i * 4 + 2] = v; o.data[i * 4 + 3] = 255; }
       x.putImageData(o, 0, 0); return rotate(c, angle);
     };
+    // 유광 비닐 반사: 거의 흰(가장 어두운 채널 > 225)·무채색 점 덩어리를, 둘레(약 1/30 크기 네모)의 반사 아닌 점 평균 밝기로 메운다.
+    // 흰 바탕 포장(흰 점이 35% 넘음)이거나 반사가 거의 없으면(0.4% 미만) 만들지 않는다.
+    const deglare = () => {
+      const a = src(), N = w * h, m = new Uint8Array(N), lum = new Float64Array(N);
+      let n = 0;
+      for (let i = 0, j = 0; i < N; i += 1, j += 4) {
+        const r = a[j], g = a[j + 1], b = a[j + 2], lo = Math.min(r, g, b), hi = Math.max(r, g, b);
+        lum[i] = 0.299 * r + 0.587 * g + 0.114 * b;
+        if (lo > 225 && hi - lo < 28) { m[i] = 1; n += 1; }
+      }
+      if (n < N * 0.004 || n > N * 0.35) return null;
+      // 반사 자리를 조금 넓힌다(가장자리 번짐)
+      const m2 = m.slice();
+      for (let y = 1; y < h - 1; y += 1) for (let x = 1; x < w - 1; x += 1) { const i = y * w + x; if (!m[i] && (m[i - 1] || m[i + 1] || m[i - w] || m[i + w])) m2[i] = 1; }
+      const r = Math.max(6, Math.round(Math.max(w, h) / 30)), W = w + 1, S = new Float64Array(W * (h + 1)), C = new Float64Array(W * (h + 1));
+      for (let y = 0; y < h; y += 1) { let rs = 0, rc = 0; for (let x = 0; x < w; x += 1) { const i = y * w + x, ok = m2[i] ? 0 : 1; rs += ok * lum[i]; rc += ok; S[(y + 1) * W + x + 1] = S[y * W + x + 1] + rs; C[(y + 1) * W + x + 1] = C[y * W + x + 1] + rc; } }
+      const c = document.createElement("canvas"); c.width = w; c.height = h;
+      const x2 = c.getContext("2d"), o = x2.createImageData(w, h);
+      for (let y = 0; y < h; y += 1) {
+        const y0 = Math.max(0, y - r), y1 = Math.min(h, y + r + 1);
+        for (let x = 0; x < w; x += 1) {
+          const i = y * w + x;
+          let v = lum[i];
+          if (m2[i]) { const x0 = Math.max(0, x - r), x1 = Math.min(w, x + r + 1), cnt = C[y1 * W + x1] - C[y0 * W + x1] - C[y1 * W + x0] + C[y0 * W + x0]; v = cnt ? (S[y1 * W + x1] - S[y0 * W + x1] - S[y1 * W + x0] + S[y0 * W + x0]) / cnt : 128; }
+          o.data[i * 4] = o.data[i * 4 + 1] = o.data[i * 4 + 2] = v; o.data[i * 4 + 3] = 255;
+        }
+      }
+      x2.putImageData(o, 0, 0);
+      // 메운 판의 대비를 다시 편다(반사가 빠지면 글자와 바탕 차이가 작아 보인다)
+      const X = window.RamenEnhance;
+      if (X && X.stretch) { const g = new Uint8ClampedArray(N); const d = x2.getImageData(0, 0, w, h).data; for (let i = 0; i < N; i += 1) g[i] = d[i * 4]; return rotate(X.grayToCanvas(X.stretch(g), w, h), angle); }
+      return rotate(c, angle);
+    };
     return [
       { label: "큰 글씨", make: () => paint((r, g, b) => 0.299 * r + 0.587 * g + 0.114 * b) },
       { label: "큰 글씨 밝기 반전", make: () => paint((r, g, b) => 255 - (0.299 * r + 0.587 * g + 0.114 * b)) },   // 검정 바탕 노랑 글씨
@@ -626,6 +660,7 @@
       { label: "큰 글씨 색 분리", make: () => { const [R, G, B] = bgColor(); return paint((r, g, b) => Math.max(0, 255 - Math.sqrt((r - R) ** 2 + (g - G) ** 2 + (b - B) ** 2) * 1.6)); } },
       { label: "큰 글씨 색 덩어리", make: () => colorMask(5, 0), group: [5, 4] },   // 5색: 최대 4판
       { label: "큰 글씨 색 덩어리 7", make: () => colorMask(7, 0), group: [7, 5] },  // 7색: 최대 5판
+      { label: "큰 글씨 반사 지움", make: () => deglare(), glare: true },   // 반짝이는 비닐: 하얗게 날아간 반사 자리를 주변 색으로 메운 판(반사가 없으면 null)
     ].flatMap((v) => (v.group ? Array.from({ length: v.group[1] }, (_, n) => ({ label: v.label, make: () => colorMask(v.group[0], n), cm: v.group[0] })) : [v]));
   }
 
@@ -1411,5 +1446,19 @@
     return Object.keys(learned.aliases || {}).length + suf + Object.keys(learned.decimal || {}).length;
   }
 
-  window.RamenSources = { kjSlip, recognizeTable, parseNutritionMulti, checkNutrition, barcodeVariants, ocrReady, warmOCR: (lang) => getWorker(null, lang).catch(() => null), lookupOFF, searchOFFCategory, searchOFFText, lookupItemByBarcode, worldPage, ownCountry, diag, offToDraft, recognize, parseNutrition, normalize, loadTesseract, learnFromCorrection, learnedCount, emptyLearned, listRules, forgetRule, mergeLearned };
+  // 사진의 빛 반사 비율(거의 흰·무채색 점, 흰 바탕 포장이면 0): 글자를 못 읽었을 때 '비스듬히 다시 찍기' 안내에 쓴다
+  function glareRatio(img) {
+    try {
+      const w0 = img.naturalWidth || img.videoWidth || img.width, h0 = img.naturalHeight || img.videoHeight || img.height;
+      const k = Math.min(1, 200 / Math.max(w0, h0)), w = Math.max(1, Math.round(w0 * k)), h = Math.max(1, Math.round(h0 * k));
+      const c = document.createElement("canvas"); c.width = w; c.height = h;
+      const x = c.getContext("2d", { willReadFrequently: true }); x.drawImage(img, w0 * 0.1, h0 * 0.1, w0 * 0.8, h0 * 0.8, 0, 0, w, h);
+      const a = x.getImageData(0, 0, w, h).data;
+      let n = 0;
+      for (let j = 0; j < a.length; j += 4) { const lo = Math.min(a[j], a[j + 1], a[j + 2]), hi = Math.max(a[j], a[j + 1], a[j + 2]); if (lo > 225 && hi - lo < 28) n += 1; }
+      const r = n / (w * h);
+      return r > 0.35 ? 0 : r;
+    } catch (_) { return 0; }
+  }
+  window.RamenSources = { glareRatio, kjSlip, recognizeTable, parseNutritionMulti, checkNutrition, barcodeVariants, ocrReady, warmOCR: (lang) => getWorker(null, lang).catch(() => null), lookupOFF, searchOFFCategory, searchOFFText, lookupItemByBarcode, worldPage, ownCountry, diag, offToDraft, recognize, parseNutrition, normalize, loadTesseract, learnFromCorrection, learnedCount, emptyLearned, listRules, forgetRule, mergeLearned };
 })();

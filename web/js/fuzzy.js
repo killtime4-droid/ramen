@@ -288,6 +288,8 @@
         if (q > 0 && d > 0 && brandN.length >= 2 && t.tok !== brandN && t.tok.includes(brandN) && !text.includes(t.tok.split(brandN).join("")) && !oneSlip(text, t.tok.split(brandN).join(""))) q = 0;
         if (!q && bh === 1 && !t.generic && jamoNear(text, t.tok)) { q = 0.6; d = 1; }
         if (!q && bh === 1 && !t.generic && choNear(text, t.tok)) { q = 0.55; d = 2; }
+        // 반사·손가락에 가려 첫 글자나 끝 글자 하나가 빠진 이름('오리온 카칩' → 포카칩, '롯데 깔콘' → 꼬깔콘, '오리온 코파이' → 초코파이): 회사 이름이 읽혔을 때만
+        if (q < 0.6 && bh === 1 && !t.generic && t.tok.length >= 3 && t.tok.length <= 6 && hangulCount(t.tok) === t.tok.length && (text.includes(t.tok.slice(1)) || text.includes(t.tok.slice(0, -1)))) { q = 0.6; d = 1; }
         // 글자에 읽힌 다른 브랜드로 시작하는 이름 조각('양반김'·'오뚜기진짜장')도 같다: 브랜드 뒤 글자('김'·'진짜장')가 글자에 없으면 비슷하게 맞은 것으로 치지 않는다('양반 전복' ≠ 양반김)
         if (q > 0 && d > 0) for (const k of brandsInText) if (k.length >= 2 && t.tok !== k && t.tok.startsWith(k)) { const rest = t.tok.slice(k.length); if (!text.includes(rest) && !oneSlip(text, rest)) q = 0; break; }
         // 정확히 맞았어도 더 긴 낱말의 일부일 뿐이고, 남는 글자(2자+)를 이 제품의 다른 단어·브랜드로 설명할 수 없으면 덜 믿는다
