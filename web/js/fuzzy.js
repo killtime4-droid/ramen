@@ -318,10 +318,12 @@
       if (!bh && brandsInText.size) { let nm = nameNorms.get(v); if (nm === undefined) { nm = norm(v); nameNorms.set(v, nm); } for (const k of brandsInText) if (!keys.has(k) && !nm.includes(k) && !(BRAND_ALIAS.get(k) || []).some((a) => nm.includes(a) || keys.has(a))) { conflict = true; break; } }
       const ex = Math.min(1, (chars + (bh ? bLen : 0)) / Math.max(3, Math.min(text.length, 14)));
       let score = 0.62 * (M / W) + 0.2 * ex + 0.12 * bh;
+      // 회사 이름이 곧 제품 이름 앞 낱말이고('하이트진로'의 '하이트 엑스트라 콜드') 그 낱말(한글 3자+)만 또렷이 읽혔으면 회사 이름만 맞은 것으로 보지 않는다(그 계열 후보로)
+      const lineName = shortExact && hit[0] === ts[0].tok && hangulCount(ts[0].tok) >= 3 && ts[0].tok !== brandN && !keys.has(ts[0].tok);
       // 글자가 짧고 깨끗한데 전부 설명되면(예: "너구리") 제품명에 맛 같은 단어가 더 있어도 후보로 올린다.
       if (ex >= 0.95 && coreHit && coreOnly(hit, item) && M / W >= 0.7) score = Math.max(score, 0.6 + 0.2 * (M / W));
       // 제품 이름의 앞 낱말(시리즈 이름, 한글 3자+)이 그대로 읽히고 글자가 그것으로 다 설명되면, 맛 이름이 더 붙은 제품('꼬깔콘 스트로베리')도 후보로 올린다(어느 맛인지 고르게)
-      else if ((ex >= 0.95 || shortExact || (bh === 1 && hangulCount(ts[0] ? ts[0].tok : "") >= 3)) && coreHit && coreOnly(hit, item) && ts[0] && !ts[0].generic && (hangulCount(ts[0].tok) >= 3 || shortExact) && text.includes(ts[0].tok)) score = Math.max(score, 0.56 + 0.1 * (M / W));
+      else if ((ex >= 0.95 || shortExact || (bh === 1 && hangulCount(ts[0] ? ts[0].tok : "") >= 3)) && coreHit && (coreOnly(hit, item) || lineName) && ts[0] && !ts[0].generic && (hangulCount(ts[0].tok) >= 3 || shortExact) && text.includes(ts[0].tok)) score = Math.max(score, 0.56 + 0.1 * (M / W));
       // 짧은 제목 글자에서는 그 글자를 제품 이름이 얼마나 설명하나도 본다: '치즈블라썸 스테이크 피자 크림치즈'를 '스테이크 피자'보다 앞세운다
       if (text.length <= 48) {
         const fullIn = ts.full && ts.full.length >= 3 && text.includes(ts.full);
@@ -339,7 +341,7 @@
       if (!coreHit) score = Math.min(score * 0.3, 0.28);   // 일반어만 겹치면 30% 미만
       else if (coreChars < 3 && !bh && !shortExact) score = Math.min(score, 0.5);
       // 브랜드만 맞고 제품명 핵심 단어는 안 맞으면 높은 점수를 주지 않는다.
-      else if (!coreOnly(hit, item)) score = Math.min(score, 0.45);
+      else if (!coreOnly(hit, item) && !lineName) score = Math.min(score, 0.45);
       // 다른 브랜드 글자가 있어도 이 제품 이름 전체(한글 4자+)가 그대로 읽혔으면 약하게만 감점: '즐거운 하루 되세요 보리건빵'의 '하루'(브랜드 낱말)에 보리건빵이 밀리지 않게
       if (conflict) score *= ts.full && hangulCount(ts.full) >= 4 && text.includes(ts.full) ? 0.85 : 0.6;
       // 한글이 많이 읽혔거나 국가 설정이 KR이면 한국 제품 우대, 해외 제품은 감점
