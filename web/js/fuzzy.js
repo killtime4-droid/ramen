@@ -398,7 +398,11 @@
   const KIND_WORDS = new Set(["맥주", "생맥주", "흑맥주", "라거", "소주", "막걸리", "와인", "위스키", "하이볼", "탄산주", "과실주", "전통주", "청주", "약주", "라면", "컵라면", "봉지라면", "용기면", "국수", "냉면", "우동", "과자", "스낵", "비스킷", "쿠키", "크래커", "캔디", "사탕", "젤리", "초콜릿", "껌", "빵", "케이크", "우유", "가공유", "발효유", "요구르트", "요거트", "치즈", "아이스크림", "빙과", "음료", "음료수", "탄산음료", "이온음료", "주스", "커피", "생수", "먹는샘물", "즉석밥", "햇쌀밥", "즉석죽", "죽", "만두", "소시지", "햄", "참치", "김", "조미김", "소스", "양념", "장", "고추장", "된장", "간장", "식품", "제품", "신제품", "오리지널", "정품", "맛", "제로", "캔", "병", "페트", "멀티팩", "대용량", "기획", "증정"]);
   const KIND_TAIL = [...KIND_WORDS].filter((k) => k.length >= 2).sort((x, y) => y.length - x.length);
   const dropKind = (w) => { if (KIND_WORDS.has(w) || firstToks.has(w)) return w;   // 그 자체가 제품 이름 첫 낱말이면 그대로('서울우유'·'토마토주스')
-    for (const k of KIND_TAIL) if (w.length - k.length >= 2 && w.endsWith(k)) return w.slice(0, -k.length); return w; };
+    for (const k of KIND_TAIL) if (w.length - k.length >= 2 && w.endsWith(k)) return w.slice(0, -k.length);
+    // 한 글자 종류 말('경주식빵', '맛살김', '전복죽'): 뗀 앞부분(3자+)이 어떤 제품 이름 첫 낱말일 때만(이름 속 글자와 헷갈리지 않게)
+    const one = w.slice(-1), head = w.slice(0, -1);
+    if (KIND_WORDS.has(one) && head.length >= 3 && firstToks.has(head)) return head;
+    return w; };
   let soloRun = "";   // 글자 속 두 글자+ 한글 낱말이 (브랜드 말고) 모두 같은 낱말이면 그 낱말('[에 햇반 1208 햇반 …' → '햇반')
   function searchCore(items, rawText, opts) {
     const o = opts || {};
@@ -601,5 +605,5 @@
     if (country) return { country, code: CODE[country], by: "text" };
     return { country: "", code: /[a-z]{4,}/i.test(t) ? "GLOBAL" : "", by: "text", weak: true };
   }
-  window.RamenFuzzy = { search, evidence, norm, approx, core, brandKo, detectCountry, countryFromBarcode };
+  window.RamenFuzzy = { kinds: KIND_WORDS, search, evidence, norm, approx, core, brandKo, detectCountry, countryFromBarcode };
 })();

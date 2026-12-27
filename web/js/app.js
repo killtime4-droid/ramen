@@ -18,9 +18,9 @@ const STORE = {
   aiUse: "ramen-ai-use",       // { day, count } 이 휴대폰의 하루 AI 호출 수
 };
 // 앱 버전: version.json 과 다르면 묵은 캐시를 버리고 새로 받는다. 배포할 때 version.json·sw.js 와 같이 올린다.
-const APP_VERSION = "2027.03.21-gen91";
+const APP_VERSION = "2027.03.22-gen92";
 // sw.js 의 CACHE 번호와 같게 올린다. 드로어 하단에 v4.0 처럼 보인다.
-const CACHE_NO = 119;
+const CACHE_NO = 120;
 const CFG = window.RAMEN_CONFIG || {};
 // 기기 지역: 첫 실행에서만 감지해 저장하고, 국가별 1일 나트륨 기준을 엔진에 연결한다(사용자가 바꾼 값이 항상 우선).
 const Region = window.RamenRegion || null;
@@ -3208,6 +3208,24 @@ async function withFullMfds(hits, ocrText, code) {
 }
 // 촬영·바코드로 찾는 것은 포장 푸드(상품)뿐: 요리(음식 1인분)는 사용자가 '포장 없는 요리'를 눌러 직접 고를 때만
 let packMemo = null, packFor = null;
+/* 이름 검색 칸(사진 실패 화면·바코드 연결): 사진 판독과 같은 이름 맞추기(점수순) → 글자 그대로 든 것 → 낱말이 모두 든 것(종류 말 '맥주'·'빵' 등은 빼고) 순으로 찾는다 */
+function findByQuery(q, limit) {
+  const Q = String(q || "").trim().toLowerCase();
+  if (!Q) return [];
+  const out = [], seen = new Set();
+  const add = (it) => { if (it && out.length < limit && !seen.has(it.name)) { seen.add(it.name); out.push(it); } };
+  const hay = (it) => `${it.name} ${it.brand} ${it.name_ko || ""} ${it.brand_ko || ""}`.toLowerCase();
+  // 사진 판독과 같은 이름 맞추기(점수순)를 먼저: '하이트 맥주' → 하이트 엑스트라 콜드(회사 이름 '하이트진로'만 든 매화수·석수보다 앞)
+  if (Q.length >= 2 && window.RamenFuzzy) {
+    try { for (const h of RamenFuzzy.search(packItems(), Q, { aliases: aliasList(), limit, kr: regionIsKr(), min: 0.5 })) add(h.item); } catch (_) { /* 무시 */ }
+  }
+  for (const it of state.items) { if (out.length >= limit) break; if (hay(it).includes(Q)) add(it); }
+  const K = (window.RamenFuzzy && window.RamenFuzzy.kinds) || new Set();
+  const cut = (w) => { if (K.has(w)) return ""; for (const k of K) if (k.length >= 2 && w.length - k.length >= 2 && w.endsWith(k)) return w.slice(0, -k.length); return w; };
+  const ws = Q.split(/\s+/).map(cut).filter(Boolean);
+  if (out.length < limit && ws.length && (ws.length > 1 || ws[0] !== Q)) for (const it of state.items) { if (out.length >= limit) break; const h = hay(it).replace(/\s+/g, ""); if (ws.every((w) => h.includes(w))) add(it); }
+  return out;
+}
 function packItems() { if (packFor !== state.items) { packFor = state.items; packMemo = state.items.filter((i) => !i.dish); } return packMemo; }
 function fuzzySure(text) {
   text = enName(text);
@@ -4108,12 +4126,12 @@ function bindReview() {
 function renderLinking() {
   const link = state.linking;
   const q = (link.query || "").trim().toLowerCase();
-  const items = state.items.filter((item) => !q || `${item.name} ${item.brand} ${item.name_ko || ""} ${item.brand_ko || ""}`.toLowerCase().includes(q));
+  const items = q ? findByQuery(q, 30) : state.items;
   $("link-list").innerHTML = items.slice(0, 30).map((item) => `
     <button class="card product link-pick" data-name="${esc(item.name)}">
       <b>${esc(dn(item))}</b>
       <div class="meta"><span class="pill">${esc(tv(item.country))}</span><span class="pill">${esc(tv(item.form))}</span></div>
-    </button>`).join("") || `<div class="empty">${t("맞는 라면이 없습니다. 영양성분표를 찍어 새로 등록하세요.")}</div>`;
+    </button>`).join("") || `<div class="empty">${t("이름 일부만 써 보세요(예: '하이트', '새우깡'). 그래도 없을 때만 영양성분표를 찍어 저장하세요.")}</div>`;
   $("link-list").querySelectorAll(".link-pick").forEach((button) => {
     button.onclick = () => {
       if (link.barcode) { linkBarcode(link.barcode, button.dataset.name); toast(t("바코드 연결")); }
@@ -4277,13 +4295,14 @@ function renderCamera() {
       const q = $("pf-q").value.trim().toLowerCase();
       const list = $("pf-list");
       if (!q) { list.innerHTML = ""; return; }
-      const found = state.items.filter((it) => `${it.name} ${it.brand} ${it.name_ko || ""} ${it.brand_ko || ""}`.toLowerCase().includes(q)).slice(0, 8);
-      list.innerHTML = found.map((it, i) => `<button type="button" class="cand" data-i="${i}"><span class="cd-nm"><b>${esc(dn(it))}</b><small>${esc(dbrand(it))} · ${esc(tv(it.country))}</small></span></button>`).join("") || `<div class="empty">${t("맞는 라면이 없습니다. 영양성분표를 찍어 새로 등록하세요.")}</div>`;
+      const found = findByQuery(q, 8);
+      list.innerHTML = found.map((it, i) => `<button type="button" class="cand" data-i="${i}"><span class="cd-nm"><b>${esc(dn(it))}</b><small>${esc(dbrand(it))} · ${esc(tv(it.country))}</small></span></button>`).join("") || `<div class="empty">${t("이름 일부만 써 보세요(예: '하이트', '새우깡'). 그래도 없을 때만 영양성분표를 찍어 저장하세요.")}</div>`;
       list.querySelectorAll(".cand").forEach((b) => {
         b.onclick = () => { const it = found[Number(b.dataset.i)]; state.fail = null; if (it) chooseCandidate(it.name, f.text, { img: f.img, code: f.barcode }); };
       });
     };
-    $("pf-q").addEventListener("input", paint);
+    let pfT = 0;
+    $("pf-q").addEventListener("input", () => { clearTimeout(pfT); pfT = setTimeout(paint, 180); });   // 이름 맞추기는 무거워서 타자가 멈춘 뒤에
     setTimeout(() => { try { $("pf-q") && $("pf-q").focus({ preventScroll: true }); } catch (_) { /* 무시 */ } }, 50);
   }
   if ($("fail-cands")) $("fail-cands").querySelectorAll(".cand").forEach((b) => {
@@ -4316,7 +4335,8 @@ function renderCamera() {
   if (review) bindReview();
   else if (state.crop && $("crop-box")) bindCrop();
   if (link) {
-    $("link-q").addEventListener("input", (event) => { link.query = event.target.value; renderLinking(); });
+    let lkT = 0;
+    $("link-q").addEventListener("input", (event) => { link.query = event.target.value; clearTimeout(lkT); lkT = setTimeout(renderLinking, 180); });
     renderLinking();
     $("link-photo").onclick = () => { state.photoFor = { barcode: link.barcode, draft: link.draft }; $("file").click(); };
     $("link-manual").onclick = () => openReview(link.draft || {}, { source: "manual", barcode: link.barcode, basis: t("포장 1개 전체 기준으로 입력") });
