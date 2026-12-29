@@ -18,9 +18,9 @@ const STORE = {
   aiUse: "ramen-ai-use",       // { day, count } 이 휴대폰의 하루 AI 호출 수
 };
 // 앱 버전: version.json 과 다르면 묵은 캐시를 버리고 새로 받는다. 배포할 때 version.json·sw.js 와 같이 올린다.
-const APP_VERSION = "2027.03.23-gen93";
+const APP_VERSION = "2027.03.24-gen94";
 // sw.js 의 CACHE 번호와 같게 올린다. 드로어 하단에 v4.0 처럼 보인다.
-const CACHE_NO = 121;
+const CACHE_NO = 122;
 const CFG = window.RAMEN_CONFIG || {};
 // 기기 지역: 첫 실행에서만 감지해 저장하고, 국가별 1일 나트륨 기준을 엔진에 연결한다(사용자가 바꾼 값이 항상 우선).
 const Region = window.RamenRegion || null;
@@ -2870,7 +2870,8 @@ async function analyzePhoto(file) {
     // Gemini 키가 있으면 AI 가 먼저 본다(포장지 숫자 보정은 표를 직접 맞추는 화면이 먼저). 안 되면 이유와 함께 아래 기본 인식으로.
     // QR 은 자르기 전에 먼저 본다: 바코드 번호가 든 QR 이면 바로 제품 찾기, 주소 QR 이면 카드를 띄워 두고 계속
     if (!pendingBarcode) { const g = await qrCode(img); if (g) { state.busy = false; handleBarcode(g, null); return; } }
-    if (Vis && Vis.hasKey() && !pendingBarcode) { if (crop.warn) toast(t(crop.warn)); await runVision(crop, true); return; }
+    // 바코드가 읽혔어도 DB에 없는 제품이면 AI가 본다(전에는 바코드가 있으면 AI를 건너뛰어 기기 글자 인식만 돌았다)
+    if (Vis && Vis.hasKey() && !(pendingBarcode && resolveLocalBarcode(pendingBarcode.barcode))) { if (crop.warn) toast(t(crop.warn)); await runVision(crop, true); return; }
     showCrop(crop, Vis && !Vis.hasKey() ? Vis.REASON.no_key : "");
   } catch (error) {
     photoFail((error && error.message) || t("사진을 분석하지 못했습니다."), pendingBarcode ? { barcode: pendingBarcode.barcode, draft: pendingBarcode.draft } : null);
@@ -2943,7 +2944,10 @@ async function runVision(crop, withBarcode) {
 async function visionMatch(ctx) {
   const { ai, img, code, pending, live } = ctx;
   const readLabel = ai.kind === "label";
-  if (ai.name && !pending) {
+  // AI가 회사를 못 읽었으면 바코드 앞자리로 안 회사(8801043… → 농심)를 쓴다
+  if (code && !ai.brand) { const gb = gs1Brand(code); if (gb) ai.brand = gb; }
+  // DB에 없는 바코드라도 AI가 읽은 이름으로 DB에서 찾는다(고르면 그 바코드가 제품에 이어진다)
+  if (ai.name) {
     // 요리는 이름이 똑같을 때만(‘김치찌개’ 사진을 ‘김치찌개라면’ 으로 보지 않게), 시판 제품 DB 는 보지 않는다
     const min = ai.kind === "dish" ? 0.99 : 0.66;
     const TIERS = [
