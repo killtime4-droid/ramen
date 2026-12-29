@@ -183,7 +183,7 @@ window.RAMEN_EN = {
   "저장 · 분석": "Save & analyze", "다시 찍기": "Retake", "목록 제품과 연결": "Link to listed product",
   "AI 보조로 다시 읽기": "Re-read with AI assist", "OCR 원문": "OCR text",
   "제품명을 입력하세요.": "Enter a product name.", "열량이나 나트륨 중 하나는 있어야 분석할 수 있습니다.": "Calories or sodium is needed to analyze.",
-  "저장 전 이름: {name}": "Unsaved name: {name}", "맞는 라면이 없습니다. 영양성분표를 찍어 새로 등록하세요.": "No match. Scan the nutrition label to add it.", "이름 일부만 써 보세요(예: '하이트', '새우깡'). 그래도 없을 때만 영양성분표를 찍어 저장하세요.": "Try part of the name (e.g. 'Hite', 'Saeukkang'). Scan the nutrition label only if it still isn't found.",
+  "저장 전 이름: {name}": "Unsaved name: {name}", "맞는 라면이 없습니다. 영양성분표를 찍어 새로 등록하세요.": "No match. Scan the nutrition label to add it.", "바코드 앞자리로 보면 {b} 제품이에요. 아래에서 고르거나 이름을 써 보세요.": "By its barcode prefix this is a {b} product. Pick it below or type part of the name.", "바코드 앞자리 회사": "Company from barcode prefix", "이름 일부만 써 보세요(예: '하이트', '새우깡'). 그래도 없을 때만 영양성분표를 찍어 저장하세요.": "Try part of the name (e.g. 'Hite', 'Saeukkang'). Scan the nutrition label only if it still isn't found.",
   "바코드 연결": "Barcode linked", "미등록": "Not registered", "영양성분표 OCR": "Nutrition label OCR", "다시 스캔": "Scan again",
   "이름 검색": "Search by name", "성분표 OCR": "Label OCR", "끄기": "Stop", "바코드 스캔": "Scan barcode",
   "HTTPS에서만 카메라 사용 가능": "Camera needs HTTPS", "성분표 사진 · 앨범": "Label photo · album", "바코드": "Barcodes", "OCR 학습": "OCR learning",

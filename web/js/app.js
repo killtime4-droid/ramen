@@ -18,9 +18,9 @@ const STORE = {
   aiUse: "ramen-ai-use",       // { day, count } 이 휴대폰의 하루 AI 호출 수
 };
 // 앱 버전: version.json 과 다르면 묵은 캐시를 버리고 새로 받는다. 배포할 때 version.json·sw.js 와 같이 올린다.
-const APP_VERSION = "2027.03.22-gen92";
+const APP_VERSION = "2027.03.23-gen93";
 // sw.js 의 CACHE 번호와 같게 올린다. 드로어 하단에 v4.0 처럼 보인다.
-const CACHE_NO = 120;
+const CACHE_NO = 121;
 const CFG = window.RAMEN_CONFIG || {};
 // 기기 지역: 첫 실행에서만 감지해 저장하고, 국가별 1일 나트륨 기준을 엔진에 연결한다(사용자가 바꾼 값이 항상 우선).
 const Region = window.RamenRegion || null;
@@ -2294,6 +2294,87 @@ async function primeBarcode(code) {
   })();
   try { await Promise.race([work, new Promise((r) => setTimeout(r, 4000))]); } catch (_) { /* 연결 실패: 다음 순서로 */ }
 }
+/* 바코드 앞 7자리(한국 880…: 회사 번호) → 회사 이름. DB에 이미 있는 바코드들로 만든다(데이터 파일 없음).
+   바코드가 DB에 없어도 '농심 제품'인 줄은 알 수 있다: 8801043… → 농심, 8801047… → 동원, 8801045… → 오뚜기 */
+let gs1For = null, gs1Map = null;
+// 영문·하위 브랜드 → 회사 이름(제품 DB의 회사 이름 칸에 들어 있는 낱말)
+const GS1_CO = { ottogi: "오뚜기", otoki: "오뚜기", nongshim: "농심", samyang: "삼양", buldak: "삼양", paldo: "팔도", orion: "오리온", dryou: "오리온", lotte: "롯데", haitai: "해태", crown: "크라운",
+  cj: "씨제이", bibigo: "씨제이", beksul: "씨제이", cjcheiljedang: "씨제이", hetbahn: "씨제이", pulmuone: "풀무원", pulmone: "풀무원", binggrae: "빙그레", maeil: "매일", namyang: "남양",
+  daesang: "대상", chungjungone: "대상", ofood: "대상", sajo: "사조", sempio: "샘표", dongwon: "동원", yangban: "동원", samlip: "삼립", spc삼립: "삼립", seoulmilk: "서울우유", seouldairy: "서울우유",
+  harim: "하림", yonsei: "연세우유", yonseimilk: "연세우유", ourhome: "아워홈", dongsuh: "동서", kwangdong: "광동", woongjin: "웅진", hitejinro: "하이트진로", hite: "하이트진로", jinro: "하이트진로" };
+const GS1_KO = [...new Set(Object.values(GS1_CO))];
+function gs1Co(brand) {
+  const raw = String(brand || "");
+  const k = raw.toLowerCase().replace(/[^a-z가-힣]/g, "");
+  if (!k) return "";
+  if (GS1_CO[k]) return GS1_CO[k];
+  const ko = GS1_KO.find((x) => raw.replace(/\s+/g, "").includes(x));   // '(주)농심'·'동원F&B'·'씨제이제일제당(주)'
+  if (ko) return ko;
+  const kw = Object.keys(GS1_CO).find((x) => x.length >= 4 && k.startsWith(x));   // 'lottechilsungbeverage' → 롯데
+  if (kw) return GS1_CO[kw];
+  return /^[가-힣]{2,}/.test(k) ? k.replace(/(주식회사|농업회사법인|유한회사)/g, "").replace(/(공장|센터).*$/, "") : "";
+}
+function gs1Brand(code) {
+  const c = String(code || "").replace(/\D/g, "");
+  if (!/^880\d{10}$/.test(c)) return "";
+  if (gs1For !== state.items) {
+    gs1For = state.items;
+    const cnt = new Map();
+    for (const it of state.items) {
+      const b = String(it.barcode || "");
+      if (!/^880\d{10}$/.test(b) || !it.brand) continue;
+      const co = gs1Co(it.brand_ko) || gs1Co(it.brand);
+      if (!co || co.length < 2) continue;
+      const k = b.slice(0, 7);
+      let m = cnt.get(k);
+      if (!m) cnt.set(k, (m = new Map()));
+      m.set(co, (m.get(co) || 0) + 1);
+    }
+    gs1Map = new Map();
+    for (const [k, m] of cnt) {
+      const arr = [...m].sort((x, y) => y[1] - x[1]), tot = arr.reduce((n, x) => n + x[1], 0);
+      if (arr[0][1] >= 2 && arr[0][1] / tot >= 0.6) gs1Map.set(k, arr[0][0]);   // 한 회사가 대부분일 때만(위탁 생산이 섞인 번호는 버린다)
+    }
+  }
+  return gs1Map.get(c.slice(0, 7)) || "";
+}
+// 그 회사 제품인가(회사 이름 칸·이름에 그 회사 낱말)
+const gs1Of = (it, b) => `${it.brand || ""}${it.brand_ko || ""}${it.name || ""}`.replace(/\s+/g, "").includes(b) || gs1Co(it.brand) === b;
+// 바코드 앞자리로 회사를 알면: 그 회사 제품 중 읽힌 한글 낱말(2자+)이 이름에 든 것을 후보로 올리고, 다른 회사 후보는 낮춘다('멸치' + 농심 바코드 → 농심 멸치칼국수)
+function gs1Rescue(hits, text, code) {
+  const b = gs1Brand(code);
+  if (!b) return hits;
+  const K = (window.RamenFuzzy && window.RamenFuzzy.kinds) || new Set();
+  const runs = [...new Set((String(text || "").match(/[가-힣]{2,}/g) || []).filter((w) => w !== b && !b.includes(w) && !K.has(w) && !/^(매운|순한|얼큰|진한|오리지널|매운맛|순한맛|얼큰한맛|고소한|달콤한|새로운|신제품|맛있는|한국|국산)$/.test(w)))];   // 맛·꾸밈 말은 이름 근거가 아니다
+  const out = new Map();
+  for (const h of hits || []) out.set(h.item.name, gs1Of(h.item, b) ? h : Object.assign({}, h, { score: h.score * 0.8 }));
+  if (runs.length) {
+    for (const it of gs1Items(code, 2000)) {
+      const core = String(it.name).replace(/\([^)]*\)/g, "").replace(/\s+/g, "").replace(b, "");
+      if (!core) continue;
+      let best = 0;
+      for (const w of runs) if (core.includes(w) && w.length > best) best = w.length;
+      if (best < 2) continue;
+      const sc = 0.5 + 0.35 * Math.min(1, best / Math.max(3, core.length));
+      const cur = out.get(it.name);
+      if (!cur || cur.score < sc) out.set(it.name, { item: it, name: it.name, score: sc, hit: [], gs1: true });
+    }
+  }
+  return [...out.values()].sort((x, y) => y.score - x.score).slice(0, 8);
+}
+// 바코드는 읽혔는데 DB에 없을 때: 그 회사 이름을 읽은 글자 앞에 붙여 찾는다('멸치' + 바코드 8801043… → '농심 멸치' → 농심 멸치칼국수)
+function withGs1(text, code) {
+  const b = gs1Brand(code);
+  return b && !String(text || "").replace(/\s+/g, "").includes(b) ? `${b}\n${text || ""}` : String(text || "");
+}
+// 그 회사 제품(바코드 연결 목록의 기본 목록)
+function gs1Items(code, limit) {
+  const b = gs1Brand(code);
+  if (!b) return [];
+  const B = b.replace(/\s+/g, "");
+  return packItems().filter((it) => gs1Of(it, B))
+    .sort((x, y) => (x.source === "off") - (y.source === "off") || String(x.name).localeCompare(String(y.name), "ko")).slice(0, limit || 60);
+}
 function resolveLocalBarcode(code) {
   const S = window.RamenSources, vars = S && S.barcodeVariants ? S.barcodeVariants(code) : [String(code)];
   const mine = barcodeIndex().get(bcKey(code));
@@ -3117,7 +3198,7 @@ async function analyzeTable(c) {
 }
 
 /* ---------- 앞면 사진: 로컬 DB 후보 ---------- */
-const OCR_LIMIT_MS = 15000;   // 인식 엔진이 준비된 뒤의 OCR 전체 상한
+const OCR_LIMIT_MS = 30000;   // 휴대폰에서 여러 판(반사 지움 등)을 읽으면 20초를 넘기곤 한다(멸치칼국수 24.5초)   // 인식 엔진이 준비된 뒤의 OCR 전체 상한
 const OCR_FIRST_MS = 75000;   // 처음 한 번은 엔진·언어 데이터를 내려받으므로(느린 망에서 수십 초) 넉넉히 기다린다
 const NA_OK = [100, 4500];    // 라면 1개 나트륨(mg) 정상 범위
 const FUZZY_OK = 0.55;
@@ -3438,7 +3519,7 @@ function candEvidence(h, text) {
     const core = String(h.item.name).replace(/\([^)]*\)/g, "").replace(/\s+/g, "");
     if (toks.length && toks.every((x) => PACK_BRANDS.includes(x) && core !== x && !core.startsWith(x + "오리지널"))) return false;   // 이름이 회사 이름 그 자체인 제품('하이트'·'진로')은 예외
   }
-  if (!h || !h.item || h.score >= FUZZY_OK || h.photo || h.pack || h.learned || h.hint) return true;
+  if (!h || !h.item || h.score >= FUZZY_OK || h.photo || h.pack || h.learned || h.hint || h.gs1) return true;   // gs1: 바코드 회사 + 이름에 든 읽힌 낱말이 근거
   const raw = String(text || "").normalize("NFKC").toLowerCase();
   const name = `${h.item.name} ${h.item.name_ko || ""} ${dn(h.item)}`.normalize("NFKC").toLowerCase().replace(/\([^)]*\)/g, " ");
   // 약한 후보(일치 낮음)의 근거: 글자의 한글 3자 이상이 이름에 그대로 있거나, 두 글자가 이름 낱말의 '앞부분'(육개 → 육개장)일 때만.
@@ -3599,7 +3680,8 @@ function krAlternatives(name, brand, weight, form, country) {
   const grams = (s) => { const set = new Set(); for (let i = 0; i + 1 < s.length; i += 1) set.add(s.slice(i, i + 2)); if (s.length === 1) set.add(s); return set; };
   const want = grams(F.core(name, brand));
   const dice = (it) => { const g = grams(F.core(it.name, it.brand)); if (!g.size || !want.size) return 0; let k = 0; g.forEach((x) => { if (want.has(x)) k += 1; }); return (2 * k) / (g.size + want.size); };
-  return pool.map((it) => ({ item: it, name: it.name, score: Math.min(0.9, 0.6 + dice(it) * 0.3), hit: [], learned: false })).sort((a, b) => b.score - a.score).slice(0, 3);
+  // 이름이 어느 정도 겹쳐야 같은 제품의 국내판이다(회사·무게만 같은 '남문통닭 소스'가 전복죽의 국내판으로 나오던 것)
+  return pool.map((it) => ({ it, d: dice(it) })).filter((x) => x.d >= 0.34).map(({ it, d }) => ({ item: it, name: it.name, score: Math.min(0.9, 0.6 + d * 0.3), hit: [], learned: false })).sort((a, b) => b.score - a.score).slice(0, 3);
 }
 function showCandidates(hits, ctx) {
   state.busy = false;
@@ -3706,14 +3788,17 @@ async function analyzeImage(img, pendingBarcode) {
   let hits = [];
   if (window.RamenFuzzy && ocrText) {
     setPipe({ local: "run", note: "제품/영양성분 매칭 중" });
-    try { hits = window.RamenFuzzy.search(packItems(), ocrText, { aliases: aliasList(), limit: 6, kr: regionIsKr(), country: originCountry(ocrText, code, true) }); } catch (_) { hits = []; }
+    const sq = code && !localHit ? withGs1(ocrText, code) : ocrText;   // DB에 없는 바코드: 앞자리로 안 회사 이름을 붙여 찾는다
+    if (sq !== ocrText) diagLog(`${t("바코드 앞자리 회사")}: ${gs1Brand(code)}`);
+    try { hits = window.RamenFuzzy.search(packItems(), sq, { aliases: aliasList(), limit: 6, kr: regionIsKr(), country: originCountry(sq, code, true) }); } catch (_) { hits = []; }
     // 바코드가 없거나, 읽힌 바코드가 어디에도 없는 제품이면 식약처 전체 자료에서도 찾는다(고르면 그 바코드를 이 제품에 잇는다)
-    if (!tiedPhoto(pendingBarcode) && (!code || !localHit)) hits = await withFullMfds(hits, ocrText, code);
-    try { hits = lineRescue(hits, ocrText); } catch (_) { /* 줄별 찾기 실패는 무시 */ }
+    if (!tiedPhoto(pendingBarcode) && (!code || !localHit)) hits = await withFullMfds(hits, sq, code);
+    try { hits = lineRescue(hits, sq); } catch (_) { /* 줄별 찾기 실패는 무시 */ }
+    if (sq !== ocrText) { try { hits = gs1Rescue(hits, ocrText, code); } catch (_) { /* 무시 */ } }
     diagLog(`${t("2순위 로컬 DB 이름 검색")}: ${hits.length ? hits.slice(0, 3).map((h) => `${dn(h.item)} ${Math.round(h.score * 100)}%`).join(", ") : t("없음")}`);
   }
   if (!tiedPhoto(pendingBarcode) && !code) hits = withFamily(withPhotoMem(hits, img, ocrText));   // 글자로 못 찾아도 예전에 고른 사진과 비슷하면 후보로
-  hits = keepEvidence(hits, ocrText);
+  hits = keepEvidence(hits, code && !localHit ? withGs1(ocrText, code) : ocrText);
   // 영양표만 찍어 숫자가 3개 이상 읽혔는데 이름 일치가 약하면(제품명이 안 찍힌 사진), 엉뚱한 후보 카드 대신 읽은 숫자가 채워진 입력 폼으로 바로 간다.
   const tableOnly = parsed && parsed.found >= 4 && (!hits.length || hits[0].score < 0.75);   // 영양표 숫자(예: 250kcal)가 이름과 우연히 겹친 약한 일치는 무시
   if (!tiedPhoto(pendingBarcode) && !tableOnly && hits.length && hits[0].score >= FUZZY_LOW && pickCands(hits, hits[0].score >= FUZZY_OK ? 0.5 : FUZZY_LOW).length) {
@@ -4126,8 +4211,16 @@ function bindReview() {
 function renderLinking() {
   const link = state.linking;
   const q = (link.query || "").trim().toLowerCase();
-  const items = q ? findByQuery(q, 30) : state.items;
-  $("link-list").innerHTML = items.slice(0, 30).map((item) => `
+  const gi = !q && link.barcode ? gs1Items(link.barcode, 60) : [];
+  let items = q ? findByQuery(q, 30) : gi.length ? gi : state.items;
+  // 이름을 써도 바코드 회사 제품을 먼저('멸치' + 농심 바코드 → 농심 멸치칼국수가 중국산 '멸치'보다 앞)
+  if (q && link.barcode && gs1Brand(link.barcode)) {
+    const Q = q.replace(/\s+/g, "");
+    const mine = gs1Items(link.barcode, 3000).filter((it) => `${it.name}${it.name_ko || ""}`.toLowerCase().replace(/\s+/g, "").includes(Q)).slice(0, 20);
+    items = [...mine, ...items.filter((it) => !mine.includes(it))];
+  }
+  const gHead = gi.length ? `<p class="sub">${esc(t("바코드 앞자리로 보면 {b} 제품이에요. 아래에서 고르거나 이름을 써 보세요.", { b: gs1Brand(link.barcode) }))}</p>` : "";
+  $("link-list").innerHTML = gHead + items.slice(0, gi.length ? 60 : 30).map((item) => `
     <button class="card product link-pick" data-name="${esc(item.name)}">
       <b>${esc(dn(item))}</b>
       <div class="meta"><span class="pill">${esc(tv(item.country))}</span><span class="pill">${esc(tv(item.form))}</span></div>
