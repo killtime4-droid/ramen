@@ -663,6 +663,12 @@ Object.assign(window.RAMEN_EN = window.RAMEN_EN || {}, {
 Object.assign(window.RAMEN_EN = window.RAMEN_EN || {}, {
   "AI 이미지 인식": "AI image recognition",
   "같은 이름의 국내 제품이에요. 맞는 것을 고르면 이 바코드가 연결됩니다.": "Domestic products with the same name. Pick the right one and this barcode will be linked.",
+  "마지막 AI 호출: 아직 없음": "Last AI call: none yet",
+  "마지막 AI 호출 {at}: 성공 · {s}초 · {m}": "Last AI call {at}: success · {s}s · {m}",
+  "마지막 AI 호출 {at}: 실패 · {s}초": "Last AI call {at}: failed · {s}s",
+  "이름으로 바로 찾기": "Search by name now",
+  "기다리지 않고 이름으로 찾기": "Skip waiting and search by name",
+  "아래에 제품 이름 일부를 써서 찾아 주세요.": "Type part of the product name below.",
   "AI 이미지 인식 API 키(Gemini)": "AI image recognition API key (Gemini)",
   "저장됨": "Saved", "오늘 {n}회 사용": "used {n} times today",
   "키가 없으면 바코드·글자 인식만 사용합니다.": "Without a key, only barcode and text recognition are used.",

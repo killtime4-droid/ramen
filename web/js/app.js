@@ -18,9 +18,9 @@ const STORE = {
   aiUse: "ramen-ai-use",       // { day, count } 이 휴대폰의 하루 AI 호출 수
 };
 // 앱 버전: version.json 과 다르면 묵은 캐시를 버리고 새로 받는다. 배포할 때 version.json·sw.js 와 같이 올린다.
-const APP_VERSION = "2027.03.25-gen95";
+const APP_VERSION = "2027.03.26-gen96";
 // sw.js 의 CACHE 번호와 같게 올린다. 드로어 하단에 v4.0 처럼 보인다.
-const CACHE_NO = 123;
+const CACHE_NO = 124;
 const CFG = window.RAMEN_CONFIG || {};
 // 기기 지역: 첫 실행에서만 감지해 저장하고, 국가별 1일 나트륨 기준을 엔진에 연결한다(사용자가 바꾼 값이 항상 우선).
 const Region = window.RamenRegion || null;
@@ -2929,6 +2929,7 @@ async function runVision(crop, withBarcode) {
       }
     }
     if (!live()) return;
+    crop.code = code;
     const cached = !pending && aiCacheGet(aiKeys("", img));
     if (cached) { diagLog(t("AI 캐시: {name} (API 호출 없음)", { name: cached })); openKnownProduct(cached, { source: "photo" }, img); return; }
     setPipe({ barcode: code ? "ok" : "miss", ocr: "skip", ai: "run", note: "AI가 사진을 보는 중" });
@@ -2937,7 +2938,7 @@ async function runVision(crop, withBarcode) {
     catch (error) {
       if (!live()) return;
       const why = t(error && error.code ? error.message : Vis.REASON.busy);
-      diagLog(`Vision AI: ${why}`);
+      diagLog(`Vision AI: ${why}${error && error.status ? ` · HTTP ${error.status}` : ""}${error && error.detail ? ` · ${error.detail}` : ""}`);
       toast(why);
       showCrop(crop, why);
       return;
@@ -3039,11 +3040,22 @@ function aiKeyPanel() {
   return `<div class="aikey">
     <label for="gk-in">${t("AI 이미지 인식 API 키(Gemini)")}</label>
     <p class="upd-st" id="gk-st">${on ? `${t("저장됨")} ${esc(Vis.masked())} · ${t("오늘 {n}회 사용", { n: aiUsage() })}` : t("키가 없으면 바코드·글자 인식만 사용합니다.")}</p>
+    ${on ? `<p class="upd-st" id="gk-last">${esc(aiLastText())}</p>` : ""}
     <input class="input" id="gk-in" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="${esc(on ? t("새 키로 바꾸기") : t("API 키 붙여넣기"))}">
     <div class="actions"><button type="button" class="ghost" id="gk-save">${t("키 저장")}</button><button type="button" class="ghost" id="gk-del" ${on ? "" : "disabled"}>${t("키 삭제")}</button></div>
     <p class="upd-st">${t("키는 이 브라우저에만 저장되고 백업·동기화에 들어가지 않습니다. 켜 두면 고른 사진이 구글 Gemini로 전송되며, 무료 등급에서는 구글의 제품 개선에 쓰일 수 있으니 얼굴·개인정보가 있는 사진은 피하세요. 결제가 연결된 키는 요금이 나올 수 있습니다.")}</p>
     <a class="linkbtn" href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">${t("무료 키 만들기 (Google AI Studio)")}</a>
   </div>`;
+}
+// 마지막 AI 호출이 성공했는지, 실패했다면 왜인지(메뉴의 키 칸 아래)
+function aiLastText() {
+  const l = Vis && Vis.last ? Vis.last() : null;
+  if (!l) return t("마지막 AI 호출: 아직 없음");
+  const d = new Date(l.at), at = `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+  const s = (l.ms / 1000).toFixed(1);
+  if (l.ok) return t("마지막 AI 호출 {at}: 성공 · {s}초 · {m}", { at, s, m: l.model || "" });
+  const why = t(Vis.REASON[l.code] || Vis.REASON.busy);
+  return `${t("마지막 AI 호출 {at}: 실패 · {s}초", { at, s })} · ${why}${l.status ? ` (HTTP ${l.status})` : ""}${l.detail ? ` · ${l.detail}` : ""}`;
 }
 function aiKeyBind(repaint) {
   if (!Vis || !$("gk-save")) return;
@@ -3070,6 +3082,7 @@ function cropBody() {
       <div class="crop-box" id="crop-box" tabindex="0" role="group" aria-label="${esc(t("자를 영역 · 끌어서 옮기기"))}" style="left:${pc(b.x)};top:${pc(b.y)};width:${pc(b.w)};height:${pc(b.h)}"><i data-h="nw"></i><i data-h="ne"></i><i data-h="sw"></i><i data-h="se"></i></div></div></div>
     <button class="primary block" id="crop-ok">${A.icon("scan")}${t("이 영역 인식")}</button>
     ${Vis && Vis.hasKey() ? `<button class="ghost block" id="crop-ai">${A.icon("agent")}${t("AI로 인식")}</button>` : ""}
+    <button class="ghost block" id="crop-name">${A.icon("search")}${t("이름으로 바로 찾기")}</button>
     <div class="actions"><button class="ghost" id="crop-all">${t("전체 인식")}</button><button class="ghost" id="crop-again">${A.icon("camera")}${t("다시 찍기")}</button></div>
   </div>`;
 }
@@ -3116,6 +3129,7 @@ function bindCrop() {
   $("crop-all").onclick = go(() => analyzeImage(c.img, c.pending));
   if ($("crop-ai")) $("crop-ai").onclick = () => runVision(c, false);
   $("crop-again").onclick = () => { state.photoFor = c.pending || null; $("file-cam").click(); };
+  $("crop-name").onclick = () => toNameSearch((c.pending && c.pending.barcode) || c.code || "", c.pending && c.pending.draft);
 }
 // 원본 해상도에서 고른 네모만 잘라 낸다(글자 인식기가 다시 가로 1300px 로 맞춘다).
 function cutTable(raw, b, max) {
@@ -3129,6 +3143,21 @@ function cutTable(raw, b, max) {
 }
 // 자른 영양표 인식: 바코드는 사진 전체에서 찾고, 숫자는 잘라 낸 표에서만 읽는다. 바코드 제품의 DB 값이 있으면 나란히 대조한다.
 // 너무 작은 사진(썸네일·캡처 등): 글자가 몇 픽셀뿐이라 읽을 수 없다. 원본 크기로 다시 찍도록 바로 알린다.
+// 글자 인식을 기다리지 않고 이름 검색으로. 바코드를 알면 고른 제품에 이어 준다
+function toNameSearch(code, draft) {
+  if (state.view !== "camera") return;
+  state.busy = false; state.crop = null; state.review = null; state.cands = null;
+  if (code) { state.fail = null; state.linking = { barcode: code, query: "", note: "", draft: draft || null }; render(); }
+  else photoFail(t("아래에 제품 이름 일부를 써서 찾아 주세요."));
+}
+// 글자 인식 중에 '기다리지 않고 이름으로 찾기' 단추를 누를 수 있게 한다
+function skippable() {
+  const s = { skipped: false };
+  s.wait = new Promise((_, reject) => { state.ocrSkip = () => { s.skipped = true; reject(new Error("skip")); }; });
+  if ($("ocr-skip")) $("ocr-skip").hidden = false;
+  s.end = () => { state.ocrSkip = null; if ($("ocr-skip")) $("ocr-skip").hidden = true; };
+  return s;
+}
 function smallPhotoNote(img) {
   const w = img && (img.naturalWidth || img.width), h = img && (img.naturalHeight || img.height);
   if (!w || !h || Math.max(w, h) >= 500) return "";
@@ -3165,13 +3194,17 @@ async function analyzeTable(c) {
   setPipe({ barcode: code ? "ok" : "miss", ocr: "run", note: "글자 인식 중" });
   const cut = cutTable(c.raw || c.img, c.box, 2600), lang = ocrExtraLang(code), learned = loadJSON(STORE.learn, null);
   let got = null, err = "";
+  const skip = skippable();
   try {
     got = await Promise.race([
-      S.recognizeTable(cut, (msg) => setPipe({ note: msg }), { lang, learned }),
+      skip.wait,
+      S.recognizeTable(cut, (msg) => { if (!skip.skipped) setPipe({ note: msg }); }, { lang, learned }),
       new Promise((_, reject) => setTimeout(() => reject(new Error(t("글자 인식이 너무 오래 걸립니다. 네트워크를 확인하거나 직접 입력해 주세요."))), S.ocrReady(lang) ? 40000 : OCR_FIRST_MS)),
     ]);
     diagLog(`${t("영양표 인식")}: ${got.passes.map((x) => `${t(x.label)} ${x.score}`).join(" → ")} · ${Math.round(got.passes.reduce((n, x) => n + x.ms, 0))}ms`);
   } catch (error) { err = (error && error.message) || t("글자를 읽지 못했습니다."); }
+  skip.end();
+  if (skip.skipped) { toNameSearch(code, base); return; }
   if (tiny) err = err ? `${tiny} · ${err}` : tiny;
   if (state.view !== "camera") return;
   // 숫자를 거의 못 읽었고 바코드 제품도 없으면, 표가 아니라 앞면을 찍은 것일 수 있다: 사진 전체에서 제품명을 찾아 후보 카드를 먼저 보인다
@@ -3780,12 +3813,14 @@ async function analyzeImage(img, pendingBarcode) {
   let ocrText = "";
   let ocrError = "";
   let ocrPasses = [];
+  const skip = skippable();
   try {
     const learned = loadJSON(STORE.learn, null);
     // 숫자를 5개 이상 읽으면 충분, 아니면 보정본으로 최대 1회만 다시 읽는다.
     // 글자 인식 도구를 못 받거나 너무 오래 걸리면(느린 망) 12초 뒤 안내 화면으로 넘어간다.
     const ocr = await Promise.race([
-      window.RamenSources.recognize(img, (msg) => setPipe({ note: msg }), {
+      skip.wait,
+      window.RamenSources.recognize(img, (msg) => { if (!skip.skipped) setPipe({ note: msg }); }, {
         // 숫자를 충분히 읽었거나, 글자가 로컬 DB 제품과 또렷이 맞으면 더 돌리지 않는다.
         score: (text) => Math.max(window.RamenSources.parseNutrition(text, learned).found, fuzzySure(text) ? 5 : 0),
         enough: 5,
@@ -3809,6 +3844,8 @@ async function analyzeImage(img, pendingBarcode) {
     setPipe({ ocr: "fail", note: "OCR 실패" });
     diagLog(`${t("3순위 OCR 실패")}: ${ocrError}`);
   }
+  skip.end();
+  if (skip.skipped) { toNameSearch(code, base); return; }
   if (tiny) ocrError = ocrError ? `${tiny} · ${ocrError}` : tiny;
   if (state.view !== "camera") return;
   // ② 로컬 DB 퍼지 이름 검색: 외부(OFF·AI) 호출보다 먼저. 맞는 후보가 있으면 "이 제품이 맞나요?" 카드부터 보여 준다.
@@ -4274,6 +4311,7 @@ function renderCamera() {
     body = reviewBody();
   } else if (state.busy && state.photoUrl) {
     body = `
+      <button type="button" class="ghost block" id="ocr-skip" ${state.ocrSkip ? "" : "hidden"}>${t("기다리지 않고 이름으로 찾기")}</button>
       <div class="photo-busy" role="status" aria-live="polite">
         <img src="${esc(state.photoUrl)}" alt="">
         <div class="pb-msg"><i class="spin" aria-hidden="true"></i><b>${t("이미지 분석 중...")}</b><span id="pb-step">${esc(t(state.pipe.note || ""))}</span></div>
@@ -4381,6 +4419,7 @@ function renderCamera() {
     ${state.cameraMsg ? `<div class="warnbox" id="cam-msg" style="margin:0 0 8px">${esc(state.cameraMsg)}</div>` : `<div id="cam-msg" hidden></div>`}
     ${diagPanel(live && !review && !link)}
     ${body}`;
+  if ($("ocr-skip")) $("ocr-skip").onclick = () => { if (state.ocrSkip) state.ocrSkip(); };
   $("diag-toggle").onclick = () => {
     diag.on = !diag.on;
     if (diag.on) localStorage.setItem(DIAG_KEY, "1");

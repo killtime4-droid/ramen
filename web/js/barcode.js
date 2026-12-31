@@ -291,6 +291,7 @@
     const h = source.videoHeight || source.naturalHeight || source.height;
     if (!w || !h) return null;
     const c = document.createElement("canvas");
+    const stop = performance.now() + 1200;   // 휴대폰이 느려도 여기까지만
     for (const size of [0.45, 0.3]) {
       const step = size * 0.6, tw = Math.round(w * size), th = Math.round(h * size);
       const k = Math.min(4, 1200 / Math.max(tw, th));
@@ -301,6 +302,7 @@
       const at = (n) => { const out = []; for (let v = 0; v < 1 - size; v += step) out.push(v); out.push(1 - size); return out; };
       for (const y of at()) {
         for (const x of at()) {
+          if (performance.now() > stop) return null;
           g.drawImage(source, Math.round(w * x), Math.round(h * y), tw, th, 0, 0, c.width, c.height);
           const code = readFrom(c, 1200, null, null, true);
           if (code) return code;
@@ -309,7 +311,16 @@
     }
     return null;
   }
+  const deepDone = new WeakMap();   // 같은 사진(AI 실패 뒤 '전체 인식' 등)은 처음 결과를 그대로 쓴다
   function readDeep(source, diag) {
+    const still = source && source.videoWidth === undefined;
+    const had = still && deepDone.get(source);
+    if (had) { if (diag) diag.deep = had.tried; return had; }
+    const out = readDeepOnce(source, diag);
+    if (still) deepDone.set(source, out);
+    return out;
+  }
+  function readDeepOnce(source, diag) {
     const tried = [];
     for (let round = 0; round < 2; round += 1) {
       const src = round === 0 ? source : rotated(source);
