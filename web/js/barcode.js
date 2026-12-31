@@ -285,6 +285,30 @@
     g.drawImage(source, 0, 0, cw, ch);
     return c;
   }
+  // 바코드가 사진에서 작게 찍힌 경우: 겹치는 조각을 잘라 확대해서 읽는다(작은 바코드는 막대 폭이 1~2화소라 전체로는 못 읽는다)
+  function readTiles(source) {
+    const w = source.videoWidth || source.naturalWidth || source.width;
+    const h = source.videoHeight || source.naturalHeight || source.height;
+    if (!w || !h) return null;
+    const c = document.createElement("canvas");
+    for (const size of [0.45, 0.3]) {
+      const step = size * 0.6, tw = Math.round(w * size), th = Math.round(h * size);
+      const k = Math.min(4, 1200 / Math.max(tw, th));
+      c.width = Math.round(tw * k);
+      c.height = Math.round(th * k);
+      const g = c.getContext("2d");
+      g.imageSmoothingQuality = "high";
+      const at = (n) => { const out = []; for (let v = 0; v < 1 - size; v += step) out.push(v); out.push(1 - size); return out; };
+      for (const y of at()) {
+        for (const x of at()) {
+          g.drawImage(source, Math.round(w * x), Math.round(h * y), tw, th, 0, 0, c.width, c.height);
+          const code = readFrom(c, 1200, null, null, true);
+          if (code) return code;
+        }
+      }
+    }
+    return null;
+  }
   function readDeep(source, diag) {
     const tried = [];
     for (let round = 0; round < 2; round += 1) {
@@ -300,7 +324,12 @@
         if (code) { if (diag) diag.deep = tried; return { code, used: label, tried }; }
       }
     }
+    const t1 = performance.now();
+    let tile = null;
+    try { tile = readTiles(source); } catch (_) { tile = null; }
+    tried.push({ label: "확대 조각", ok: !!tile, ms: performance.now() - t1 });
     if (diag) diag.deep = tried;
+    if (tile) return { code: tile, used: "확대 조각", tried };
     return { code: null, used: "", tried };
   }
 

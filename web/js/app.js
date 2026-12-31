@@ -18,9 +18,9 @@ const STORE = {
   aiUse: "ramen-ai-use",       // { day, count } 이 휴대폰의 하루 AI 호출 수
 };
 // 앱 버전: version.json 과 다르면 묵은 캐시를 버리고 새로 받는다. 배포할 때 version.json·sw.js 와 같이 올린다.
-const APP_VERSION = "2027.03.24-gen94";
+const APP_VERSION = "2027.03.25-gen95";
 // sw.js 의 CACHE 번호와 같게 올린다. 드로어 하단에 v4.0 처럼 보인다.
-const CACHE_NO = 122;
+const CACHE_NO = 123;
 const CFG = window.RAMEN_CONFIG || {};
 // 기기 지역: 첫 실행에서만 감지해 저장하고, 국가별 1일 나트륨 기준을 엔진에 연결한다(사용자가 바꾼 값이 항상 우선).
 const Region = window.RamenRegion || null;
@@ -2604,6 +2604,13 @@ async function handleBarcode(code, snap) {
       showCandidates(alts, { img: snap, code, pendingBarcode: null, base: null, parsed: null, ocrText: "", ocrError: "", ocrPasses: [], krNote: true, skipKr: true });
       return;
     }
+    const same = await krByName(off, code);
+    if (state.view !== "camera") return;
+    if (same.length) {
+      setPipe({ local: "ok", note: "국내판 후보 찾음" });
+      showCandidates(same, { img: snap, code, pendingBarcode: null, base: null, parsed: null, ocrText: "", ocrError: "", ocrPasses: [], krNote: true, sameName: true, skipKr: true });
+      return;
+    }
     openReview(off.draft, { source: "off", barcode: code, basis: off.basis, error: off.warn || "" });
     return;
   }
@@ -2914,6 +2921,9 @@ async function runVision(crop, withBarcode) {
           const off = await Promise.race([window.RamenSources.lookupOFF(code), new Promise((_, no) => setTimeout(() => no(new Error("timeout")), 6000))]);
           if (!live()) return;
           setScan(code, off.found ? "실시간 Open Food Facts" : "없음", { via: off.via && off.via.code });
+          const same = off.found ? await krByName(off, code) : [];
+          if (!live()) return;
+          if (same.length) { setPipe({ local: "ok", note: "국내판 후보 찾음" }); showCandidates(same, { img, code, pendingBarcode: null, base: null, parsed: null, ocrText: "", ocrError: "", ocrPasses: [], krNote: true, sameName: true, skipKr: true }); return; }
           if (off.found && off.hasNumbers) { openReview(off.draft, { source: "off", barcode: code, basis: off.basis, img, error: off.warn || "" }); return; }
         } catch (error) { setScan(code, "오류", { err: `Open Food Facts · ${offErrText(error)}` }); }
       }
@@ -3687,6 +3697,19 @@ function krAlternatives(name, brand, weight, form, country) {
   // 이름이 어느 정도 겹쳐야 같은 제품의 국내판이다(회사·무게만 같은 '남문통닭 소스'가 전복죽의 국내판으로 나오던 것)
   return pool.map((it) => ({ it, d: dice(it) })).filter((x) => x.d >= 0.34).map(({ it, d }) => ({ item: it, name: it.name, score: Math.min(0.9, 0.6 + d * 0.3), hit: [], learned: false })).sort((a, b) => b.score - a.score).slice(0, 3);
 }
+// 오픈푸드DB에 이름이 있는 국내 바코드: 같은 회사의 국내(식약처) 같은 이름 제품을 먼저 보여 준다.
+// 회사·무게가 비어 있거나 값이 포장과 다른 경우가 있다(오뚜기 계란야채죽 · 'Rice Porridge with Abalone' → 양반 전복죽)
+async function krByName(off, code) {
+  if (!/^880\d{10}$/.test(String(code || "")) || !window.RamenFuzzy || !off || !off.draft || !off.draft.name) return [];
+  const co = gs1Brand(code) || gs1Co(off.draft.brand);
+  if (!co) return [];
+  const raw = `${co} ${off.draft.name}`, text = enName(raw);
+  if (!/[가-힣]{2}/.test(String(off.draft.name)) && text === raw) return [];
+  let hits = [];
+  try { hits = await withFullMfds(window.RamenFuzzy.search(packItems(), text, { aliases: aliasList(), limit: 8, kr: true, country: "한국" }), text, code); }
+  catch (_) { return []; }
+  return hits.filter((h) => h.score >= FUZZY_OK && gs1Of(h.item, co) && !/\((미국|중국|일본|베트남|수출|코스트코)/.test(h.name)).slice(0, 3);
+}
 function showCandidates(hits, ctx) {
   state.busy = false;
   state.review = null;
@@ -3827,6 +3850,8 @@ async function analyzeRest(ctx) {
       if (off.found && off.hasNumbers && !ctx.skipKr) {
         const alts = krAlternatives(off.draft.name, off.draft.brand, off.draft.weight, off.draft.form, originCountry(ocrText, code));
         if (alts.length) { setPipe({ local: "ok", note: "국내판 후보 찾음" }); showCandidates(alts, Object.assign({}, ctx, { code, base, krNote: true, skipKr: true })); return; }
+        const same = await krByName(off, code);
+        if (same.length) { setPipe({ local: "ok", note: "국내판 후보 찾음" }); showCandidates(same, Object.assign({}, ctx, { code, base, krNote: true, sameName: true, skipKr: true })); return; }
       }
       if (off.found && off.hasNumbers) {
         openReview(off.draft, { source: "off", barcode: code, basis: off.basis, img, error: [off.warn, t("해외판 기준 · 국내 제품과 다를 수 있음")].filter(Boolean).join(" · ") });
@@ -4262,7 +4287,7 @@ function renderCamera() {
         ${state.photoUrl ? `<img src="${esc(state.photoUrl)}" alt="">` : ""}
         <b>${t("이 제품이 맞나요?")}</b>
         ${c.ctx && c.ctx.vision ? `${aiCard(c.ctx.vision.ai)}<p>${c.ctx.vision.src === "내 DB" ? t("내가 전에 저장한 값입니다. 고르면 저장한 값으로 열립니다.") : t("{db}에서 찾은 실제 제품입니다. 고르면 AI 추정 대신 DB 값을 보여 줍니다.", { db: t(c.ctx.vision.src) })}</p>` : ""}
-        ${c.ctx && c.ctx.krNote ? `<p>${t("해외판(수출용) 값이 검색되었습니다. 국내에서 파는 제품이라면 아래 국내판을 선택해 주세요.")}</p>` : ""}
+        ${c.ctx && c.ctx.krNote ? `<p>${t(c.ctx.sameName ? "같은 이름의 국내 제품이에요. 맞는 것을 고르면 이 바코드가 연결됩니다." : "해외판(수출용) 값이 검색되었습니다. 국내에서 파는 제품이라면 아래 국내판을 선택해 주세요.")}</p>` : ""}
         ${c.ctx && /사진이 너무 작습니다|Photo is too small/.test(c.ctx.ocrError || "") ? `<div class="warnbox">${esc(String(c.ctx.ocrError).split(" · ")[0])}</div>` : ""}
         ${c.low ? `<p>${t("글자가 짧거나 흐려 확신이 낮습니다. 맞는 제품이 없으면 제품명이 보이게 다시 촬영하거나 직접 검색해 주세요.")}</p>` : ""}
         <div class="cand-list">${candCards(c.list, !!(c.ctx && c.ctx.vision))}</div>

@@ -351,6 +351,7 @@ Object.assign(window.RAMEN_EN = window.RAMEN_EN || {}, {
   "아래 영역": "Bottom",
   "중앙 영역": "Center",
   "아래 1/3 영역": "Bottom third",
+  "확대 조각": "Enlarged tiles",
   "위 영역": "Top",
   "90° 전체 영역": "90° whole",
   "90° 아래 영역": "90° bottom",
@@ -661,6 +662,7 @@ Object.assign(window.RAMEN_EN = window.RAMEN_EN || {}, {
 /* v6.1 Vision AI */
 Object.assign(window.RAMEN_EN = window.RAMEN_EN || {}, {
   "AI 이미지 인식": "AI image recognition",
+  "같은 이름의 국내 제품이에요. 맞는 것을 고르면 이 바코드가 연결됩니다.": "Domestic products with the same name. Pick the right one and this barcode will be linked.",
   "AI 이미지 인식 API 키(Gemini)": "AI image recognition API key (Gemini)",
   "저장됨": "Saved", "오늘 {n}회 사용": "used {n} times today",
   "키가 없으면 바코드·글자 인식만 사용합니다.": "Without a key, only barcode and text recognition are used.",
