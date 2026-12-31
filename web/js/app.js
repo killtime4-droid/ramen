@@ -18,9 +18,9 @@ const STORE = {
   aiUse: "ramen-ai-use",       // { day, count } 이 휴대폰의 하루 AI 호출 수
 };
 // 앱 버전: version.json 과 다르면 묵은 캐시를 버리고 새로 받는다. 배포할 때 version.json·sw.js 와 같이 올린다.
-const APP_VERSION = "2027.03.26-gen96";
+const APP_VERSION = "2027.03.27-gen97";
 // sw.js 의 CACHE 번호와 같게 올린다. 드로어 하단에 v4.0 처럼 보인다.
-const CACHE_NO = 124;
+const CACHE_NO = 125;
 const CFG = window.RAMEN_CONFIG || {};
 // 기기 지역: 첫 실행에서만 감지해 저장하고, 국가별 1일 나트륨 기준을 엔진에 연결한다(사용자가 바꾼 값이 항상 우선).
 const Region = window.RamenRegion || null;
@@ -2576,6 +2576,7 @@ async function handleBarcode(code, snap) {
   state.view = "camera";
   state.review = null;
   state.linking = null;
+  state.cands = null; state.fail = null; state.crop = null;   // 앞 사진의 후보·실패 화면이 남으면 새 바코드 화면이 깨진다
   state.cameraMsg = "";
   render();
   let off = null;
@@ -2879,6 +2880,8 @@ async function analyzePhoto(file) {
     if (!pendingBarcode) { const g = await qrCode(img); if (g) { state.busy = false; handleBarcode(g, null); return; } }
     // 바코드가 읽혔어도 DB에 없는 제품이면 AI가 본다(전에는 바코드가 있으면 AI를 건너뛰어 기기 글자 인식만 돌았다)
     if (Vis && Vis.hasKey() && !(pendingBarcode && resolveLocalBarcode(pendingBarcode.barcode))) { if (crop.warn) toast(t(crop.warn)); await runVision(crop, true); return; }
+    // 앞면으로 제품을 찾는 사진은 영양표 자르기 화면을 거치지 않는다(기다리기 싫으면 이름 검색 단추)
+    if (pendingBarcode && pendingBarcode.front) { render(); await analyzeImage(img, pendingBarcode); return; }
     showCrop(crop, Vis && !Vis.hasKey() ? Vis.REASON.no_key : "");
   } catch (error) {
     photoFail((error && error.message) || t("사진을 분석하지 못했습니다."), pendingBarcode ? { barcode: pendingBarcode.barcode, draft: pendingBarcode.draft } : null);
@@ -2986,7 +2989,7 @@ async function visionMatch(ctx) {
       const [label, load] = TIERS[k];
       const pool = await load();
       if (!live()) return;
-      const hits = Vis.match(pool, ai, min).filter((h) => h.item.kcal != null || h.item.na != null);
+      const hits = byPackWeight(Vis.match(pool, ai, min).filter((h) => h.item.kcal != null || h.item.na != null), ai.pack_g);
       diagLog(`Vision AI → ${t(label)}: ${hits.length ? hits.slice(0, 3).map((h) => `${dn(h.item)} ${Math.round(h.score * 100)}%`).join(", ") : t("없음")}`);
       if (!hits.length) continue;
       setPipe({ local: label !== "오픈푸드DB" ? "ok" : "miss", off: label === "오픈푸드DB" ? "ok" : "skip", note: "실제 DB에서 찾음" });
@@ -3167,7 +3170,7 @@ function smallPhotoNote(img) {
   return msg;
 }
 // 이어 찍는 사진이 특정 제품에 묶여 있는지(바코드·기준 제품·고정 이름). 확인 화면의 "다시 찍기"처럼 빈 초안만 넘어온 것은 묶이지 않은 새 사진으로 보고 제품 찾기를 한다.
-function tiedPhoto(p) { return !!(p && (p.barcode || p.ref || p.keepName)); }
+function tiedPhoto(p) { return !!(p && !p.front && (p.barcode || p.ref || p.keepName)); }
 async function analyzeTable(c) {
   const pending = c.pending, S = window.RamenSources;
   const tiny = smallPhotoNote(c.raw || c.img);
@@ -3593,9 +3596,24 @@ function candEvidence(h, text) {
   return false;
 }
 function keepEvidence(hits, text) { return (hits || []).filter((h) => candEvidence(h, text)); }
+const ABROAD = /\((미국|중국|일본|베트남|태국|수출[^)]*|코스트코[^)]*)\)/;
+const plainName = (n) => String(n || "").replace(/\([^)]*\)/g, "").replace(/\s+/g, "");
 function pickCands(hits, min) {
   const top = hits && hits[0] ? hits[0].score : 0;
-  return (hits || []).filter((h) => h.score >= (min || 0.5) && h.score >= top - 0.25).slice(0, 3);
+  let list = (hits || []).filter((h) => h.score >= (min || 0.5) && h.score >= top - 0.25);
+  // 국내에서 쓰는 중이고 같은 이름의 국내판이 함께 있으면 해외판은 뺀다(직접 검색에는 그대로 나온다)
+  if (regionIsKr()) {
+    const home = new Set(list.filter((h) => !ABROAD.test(h.name)).map((h) => plainName(h.name)));
+    list = list.filter((h) => !(ABROAD.test(h.name) && home.has(plainName(h.name))));
+  }
+  return list.slice(0, 3);
+}
+// AI가 포장에서 총내용량을 읽었으면, 점수가 거의 같은 후보 중 용량이 가까운 것을 앞에 둔다(285g · 287.5g)
+function byPackWeight(hits, grams) {
+  if (!grams) return hits;
+  const gap = (h) => (h.item.weight ? Math.abs(h.item.weight - grams) : 1e9);
+  const band = (h) => Math.round(h.score * 20);
+  return hits.slice().sort((a, b) => band(b) - band(a) || gap(a) - gap(b) || b.score - a.score);
 }
 function candCards(list, vision) {
   return list.map((h, i) => {
@@ -4368,7 +4386,9 @@ function renderCamera() {
         <div class="brand"><b>${esc(link.barcode || "-")}</b><span class="badge warn">${t("미등록")}</span></div>
         ${link.note ? `<div class="meta"><span class="pill">${esc(link.note)}</span></div>` : ""}
       </div>
-      <button class="primary block" id="link-photo">${A.icon("camera")}${t("영양성분표 OCR")}</button>
+      <p class="sub">${t("① 앞면의 제품 이름을 크게 찍기 → ② 목록에 없으면 영양성분표 찍기. 고르면 이 바코드가 그 제품에 연결됩니다.")}</p>
+      <button class="primary block" id="link-front">${A.icon("camera")}${t("앞면 찍어 제품 찾기")}</button>
+      <button class="ghost block" id="link-photo" style="margin-top:8px">${A.icon("camera")}${t("영양성분표 OCR")}</button>
       <div class="actions" style="margin-top:8px">
         <button class="ghost" id="link-manual">${t("직접 입력")}</button>
         <button class="ghost" id="link-cancel">${A.icon("scan")}${t("다시 스캔")}</button>
@@ -4499,6 +4519,7 @@ function renderCamera() {
     let lkT = 0;
     $("link-q").addEventListener("input", (event) => { link.query = event.target.value; clearTimeout(lkT); lkT = setTimeout(renderLinking, 180); });
     renderLinking();
+    $("link-front").onclick = () => { state.photoFor = { barcode: link.barcode, draft: link.draft, front: true }; $("file-cam").click(); };
     $("link-photo").onclick = () => { state.photoFor = { barcode: link.barcode, draft: link.draft }; $("file").click(); };
     $("link-manual").onclick = () => openReview(link.draft || {}, { source: "manual", barcode: link.barcode, basis: t("포장 1개 전체 기준으로 입력") });
     $("link-cancel").onclick = () => { state.linking = null; startCamera(); };

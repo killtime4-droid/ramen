@@ -669,6 +669,8 @@ Object.assign(window.RAMEN_EN = window.RAMEN_EN || {}, {
   "이름으로 바로 찾기": "Search by name now",
   "기다리지 않고 이름으로 찾기": "Skip waiting and search by name",
   "아래에 제품 이름 일부를 써서 찾아 주세요.": "Type part of the product name below.",
+  "① 앞면의 제품 이름을 크게 찍기 → ② 목록에 없으면 영양성분표 찍기. 고르면 이 바코드가 그 제품에 연결됩니다.": "① Shoot the product name on the front, large → ② if it is not listed, shoot the nutrition table. The product you pick is linked to this barcode.",
+  "앞면 찍어 제품 찾기": "Shoot the front to find it",
   "AI 이미지 인식 API 키(Gemini)": "AI image recognition API key (Gemini)",
   "저장됨": "Saved", "오늘 {n}회 사용": "used {n} times today",
   "키가 없으면 바코드·글자 인식만 사용합니다.": "Without a key, only barcode and text recognition are used.",
