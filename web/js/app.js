@@ -18,9 +18,9 @@ const STORE = {
   aiUse: "ramen-ai-use",       // { day, count } 이 휴대폰의 하루 AI 호출 수
 };
 // 앱 버전: version.json 과 다르면 묵은 캐시를 버리고 새로 받는다. 배포할 때 version.json·sw.js 와 같이 올린다.
-const APP_VERSION = "2027.03.27-gen97";
+const APP_VERSION = "2027.03.28-gen98";
 // sw.js 의 CACHE 번호와 같게 올린다. 드로어 하단에 v4.0 처럼 보인다.
-const CACHE_NO = 125;
+const CACHE_NO = 126;
 const CFG = window.RAMEN_CONFIG || {};
 // 기기 지역: 첫 실행에서만 감지해 저장하고, 국가별 1일 나트륨 기준을 엔진에 연결한다(사용자가 바꾼 값이 항상 우선).
 const Region = window.RamenRegion || null;
@@ -2880,6 +2880,11 @@ async function analyzePhoto(file) {
     if (!pendingBarcode) { const g = await qrCode(img); if (g) { state.busy = false; handleBarcode(g, null); return; } }
     // 바코드가 읽혔어도 DB에 없는 제품이면 AI가 본다(전에는 바코드가 있으면 AI를 건너뛰어 기기 글자 인식만 돌았다)
     if (Vis && Vis.hasKey() && !(pendingBarcode && resolveLocalBarcode(pendingBarcode.barcode))) { if (crop.warn) toast(t(crop.warn)); await runVision(crop, true); return; }
+    // 사진에 아는 바코드가 있으면 자르기 화면 없이 바로 그 제품(AI 키가 없을 때도). 빠른 판독만 하므로 앞면 사진은 늦어지지 않는다
+    if (!pendingBarcode) {
+      const quick = window.RamenBarcode.readFrom(img, 1400) || "";
+      if (quick) { await primeBarcode(quick); if (resolveLocalBarcode(quick)) { render(); await analyzeImage(img, null); return; } }
+    }
     // 앞면으로 제품을 찾는 사진은 영양표 자르기 화면을 거치지 않는다(기다리기 싫으면 이름 검색 단추)
     if (pendingBarcode && pendingBarcode.front) { render(); await analyzeImage(img, pendingBarcode); return; }
     showCrop(crop, Vis && !Vis.hasKey() ? Vis.REASON.no_key : "");
@@ -3147,11 +3152,11 @@ function cutTable(raw, b, max) {
 // 자른 영양표 인식: 바코드는 사진 전체에서 찾고, 숫자는 잘라 낸 표에서만 읽는다. 바코드 제품의 DB 값이 있으면 나란히 대조한다.
 // 너무 작은 사진(썸네일·캡처 등): 글자가 몇 픽셀뿐이라 읽을 수 없다. 원본 크기로 다시 찍도록 바로 알린다.
 // 글자 인식을 기다리지 않고 이름 검색으로. 바코드를 알면 고른 제품에 이어 준다
-function toNameSearch(code, draft) {
+function toNameSearch(code, draft, why) {
   if (state.view !== "camera") return;
   state.busy = false; state.crop = null; state.review = null; state.cands = null;
   if (code) { state.fail = null; state.linking = { barcode: code, query: "", note: "", draft: draft || null }; render(); }
-  else photoFail(t("아래에 제품 이름 일부를 써서 찾아 주세요."));
+  else photoFail(why || t("아래에 제품 이름 일부를 써서 찾아 주세요."));
 }
 // 글자 인식 중에 '기다리지 않고 이름으로 찾기' 단추를 누를 수 있게 한다
 function skippable() {
@@ -3230,6 +3235,11 @@ async function analyzeTable(c) {
       return;
     }
     setPipe({ local: "miss" });
+    // 이름도 숫자도 못 읽었으면(붓글씨 앞면 등) 뜻 없는 글자가 든 빈 입력 폼 대신 이름 검색으로 간다
+    if (!base && !((got && got.parsed && got.parsed.found) >= 2)) {
+      toNameSearch(code, null, t("글자를 읽지 못했어요. 제품 이름 일부를 써서 찾거나 바코드를 찍어 주세요."));
+      return;
+    }
   }
   const parsed = got && got.parsed, draft = Object.assign({}, base || {});
   if (parsed) {
