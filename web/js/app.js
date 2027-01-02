@@ -18,9 +18,9 @@ const STORE = {
   aiUse: "ramen-ai-use",       // { day, count } 이 휴대폰의 하루 AI 호출 수
 };
 // 앱 버전: version.json 과 다르면 묵은 캐시를 버리고 새로 받는다. 배포할 때 version.json·sw.js 와 같이 올린다.
-const APP_VERSION = "2027.03.28-gen98";
+const APP_VERSION = "2027.03.29-gen99";
 // sw.js 의 CACHE 번호와 같게 올린다. 드로어 하단에 v4.0 처럼 보인다.
-const CACHE_NO = 126;
+const CACHE_NO = 127;
 const CFG = window.RAMEN_CONFIG || {};
 // 기기 지역: 첫 실행에서만 감지해 저장하고, 국가별 1일 나트륨 기준을 엔진에 연결한다(사용자가 바꾼 값이 항상 우선).
 const Region = window.RamenRegion || null;
@@ -3046,13 +3046,14 @@ function aiKeyPanel() {
   if (!Vis) return "";
   const on = Vis.hasKey();
   return `<div class="aikey">
-    <label for="gk-in">${t("AI 이미지 인식 API 키(Gemini)")}</label>
+    <label for="gk-in">${t("AI 이미지 인식 API 키(Gemini 또는 Groq)")}</label>
     <p class="upd-st" id="gk-st">${on ? `${t("저장됨")} ${esc(Vis.masked())} · ${t("오늘 {n}회 사용", { n: aiUsage() })}` : t("키가 없으면 바코드·글자 인식만 사용합니다.")}</p>
     ${on ? `<p class="upd-st" id="gk-last">${esc(aiLastText())}</p>` : ""}
     <input class="input" id="gk-in" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="${esc(on ? t("새 키로 바꾸기") : t("API 키 붙여넣기"))}">
     <div class="actions"><button type="button" class="ghost" id="gk-save">${t("키 저장")}</button><button type="button" class="ghost" id="gk-del" ${on ? "" : "disabled"}>${t("키 삭제")}</button></div>
-    <p class="upd-st">${t("키는 이 브라우저에만 저장되고 백업·동기화에 들어가지 않습니다. 켜 두면 고른 사진이 구글 Gemini로 전송되며, 무료 등급에서는 구글의 제품 개선에 쓰일 수 있으니 얼굴·개인정보가 있는 사진은 피하세요. 결제가 연결된 키는 요금이 나올 수 있습니다.")}</p>
+    <p class="upd-st">${t("키는 이 브라우저에만 저장되고 백업·동기화에 들어가지 않습니다. 켜 두면 고른 사진이 구글 Gemini 또는 Groq(키에 따라)로 전송되며, 무료 등급에서는 그 회사의 서비스 개선에 쓰일 수 있으니 얼굴·개인정보가 있는 사진은 피하세요. 결제가 연결된 키는 요금이 나올 수 있습니다.")}</p>
     <a class="linkbtn" href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">${t("무료 키 만들기 (Google AI Studio)")}</a>
+    <a class="linkbtn" href="https://console.groq.com/keys" target="_blank" rel="noopener noreferrer">${t("무료 키 만들기 (Groq)")}</a>
   </div>`;
 }
 // 마지막 AI 호출이 성공했는지, 실패했다면 왜인지(메뉴의 키 칸 아래)
@@ -3073,7 +3074,7 @@ function aiKeyBind(repaint) {
     repaint();
     toast(t("키를 이 기기에 저장했습니다. 확인하는 중…"));
     const r = await Vis.check();
-    toast(t(r === "ok" ? "Gemini 연결 확인 · 이제 사진을 AI가 먼저 봅니다" : r === "bad_key" ? "구글이 이 키를 거절했습니다. 키를 확인해 주세요." : "키는 저장했지만 연결은 확인하지 못했습니다."));
+    toast(t(r === "ok" ? "AI 연결 확인 · 이제 사진을 AI가 먼저 봅니다" : r === "bad_key" ? "이 키가 거절되었습니다. 키를 확인해 주세요." : "키는 저장했지만 연결은 확인하지 못했습니다."));
   };
   $("gk-del").onclick = () => { Vis.removeKey(); repaint(); toast(t("이 기기에서 키를 지웠습니다.")); };
 }
